@@ -14,6 +14,7 @@ No Claude Code (2.1.287 ou superior):
 ## Plugins
 
 - [`rethinking`](plugins/rethinking/): mission control para subagentes, com painel `/rethinking`, orquestrador `rethinking-run` com TDD e seis agentes especializados.
+- [`gitflow`](plugins/gitflow/): protege `main` e `develop` (bloqueia commit, merge e push direto) e impede o agente de fazer merge de PR. Instalação: `/plugin install gitflow@menechini-ai`.
 
 ## Desenvolvimento
 

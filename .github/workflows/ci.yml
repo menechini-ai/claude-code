@@ -40,12 +40,15 @@ jobs:
         run: |
           claude plugin validate .
           claude plugin validate plugins/rethinking
+          claude plugin validate plugins/gitflow
 
       - name: Gating hooks have .catch
         run: node scripts/check-gating-catch.mjs plugins/rethinking
 
       - name: Plugin tests
-        run: claude plugin test plugins/rethinking
+        run: |
+          claude plugin test plugins/rethinking
+          node --test 'plugins/gitflow/scripts/*.test.mjs'
 
   lint:
     name: lint
@@ -65,10 +68,12 @@ jobs:
             | xargs -0 -n1 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))'
 
       - name: Scripts have valid syntax
-        run: node --check scripts/check-gating-catch.mjs
+        run: |
+          node --check scripts/check-gating-catch.mjs
+          node --check plugins/gitflow/scripts/guard.mjs
 
       - name: Lint TypeScript (oxlint)
-        run: npx --yes "oxlint@${OXLINT_VERSION}" plugins/rethinking/mod scripts
+        run: npx --yes "oxlint@${OXLINT_VERSION}" plugins/rethinking/mod plugins/gitflow/scripts scripts
 
   security:
     name: security
