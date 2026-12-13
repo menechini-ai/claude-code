@@ -1,0 +1,498 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { Agent, Beat, Lead, Mission, Msg } from '../types'
+import { swarmSvg } from './card'
+import {
+  addBeat,
+  addMsg,
+  blank,
+  fileOf,
+  ago,
+  elapsed,
+  finish,
+  isFailed,
+  isLive,
+  labelOf,
+  MAIN,
+  MISSION_FILE,
+  nameOf,
+  parseMission,
+  pendingApprovals,
+  progress,
+  reconcile,
+  resolve,
+  shortModel,
+  statusWord,
+  summary,
+  toolEnd,
+  toolStart,
+  tree,
+  upsert,
+  waitingOn,
+} from './model'
+
+const PANE = 'swarm'
+const TITLE = 'Swarm'
+const POLL_MS = 2000
+
+const GOLD = '#c2a87e'
+const GOLD_HI = '#d4a44a'
+const BLUE = '#61A5FA'
+const RED = '#e5484d'
+const GREEN = '#3fb950'
+const INK = '#0B1121'
+
+const agentsAtom = atom({ plugin: 'swarm', key: 'agents' } as const, [] as Agent[])
+const leadAtom = atom({ plugin: 'swarm', key: 'lead' } as const, { busy: false, tools: 0, lastAt: 0, startedAt: 0 } as Lead)
+const msgsAtom = atom({ plugin: 'swarm', key: 'msgs' } as const, [] as Msg[])
+const beatsAtom = atom({ plugin: 'swarm', key: 'beats' } as const, [] as Beat[])
+const missionAtom = atom({ plugin: 'swarm', key: 'mission' } as const, null as Mission | null)
+const selectedAtom = atom({ plugin: 'swarm', key: 'selected' } as const, null as string | null)
+const tickAtom = atom({ plugin: 'swarm', key: 'tick' } as const, 0)
+
+let lastStatus: string | undefined
+let wasLive = 0
+
+const beat = async ($: EngineInterface, who: string, kind: Beat['kind'], text: string) => {
+  const at = await $.clock.now()
+  await update($, beatsAtom, list => addBeat(list, { at, who, kind, text }))
+}
+
+/** "◇ swarm 3 live · 5 done" while anything has run this session. */
+const pushStatus = async ($: EngineInterface) => {
+  const agents = await read($, agentsAtom)
+  const now = await $.clock.now()
+  const s = summary(agents, now)
+  const text = agents.length
+    ? `◇ swarm ${s.live ? `${s.live} live · ` : ''}${s.done} done${s.failed ? ` · ${s.failed} failed` : ''}`
+    : undefined
+  if (s.live === 0 && wasLive > 0 && agents.length > 1) {
+    $.ui.toast(`Swarm stood down: ${agents.length} agents, ${s.tools} tool calls, ${s.first !== undefined && s.last !== undefined ? elapsed(s.last - s.first) : ''} wall. /swarm`, {
+      timeoutMs: 7000,
+    })
+  }
+  wasLive = s.live
+  if (text === lastStatus) return
+  lastStatus = text
+  $.ui.status(text)
+}
+
+/** One read of `$.agent.list()` folded into the tree; redraws only when something moved. */
+const poll = async ($: EngineInterface) => {
+  const now = await $.clock.now()
+  const listed = await $.agent.list().catch(() => [])
+  const prev = await read($, agentsAtom)
+  const { agents, finished } = reconcile(prev, listed, now)
+  if (JSON.stringify(agents) !== JSON.stringify(prev)) await update($, agentsAtom, () => agents)
+  for (const a of finished) await beat($, a.name || a.label, isFailed(a.status) ? 'fail' : 'done', `${statusWord(a.status)} in ${elapsed(now - a.startedAt)}, ${a.tools} tool calls`)
+  if (agents.some(a => isLive(a.status))) await update($, tickAtom, n => n + 1)
+  await pushStatus($)
+}
+
+/** Sample data so the pane can be checked without spending agents. */
+const loadDemo = async ($: EngineInterface) => {
+  const now = await $.clock.now()
+  const mk = (id: string, label: string, type: string, status: string, tools: number, ago: number, extra: Partial<Agent> = {}): Agent => ({
+    ...blank(id, now - ago, { label, type, status, tools, outTokens: status === 'completed' ? 800 : 0, model: 'claude-sonnet-5-5' }),
+    ...(status === 'completed' ? { endedAt: now - ago + 40000 } : { busy: true }),
+    ...extra,
+  })
+  await update($, agentsAtom, () => [
+    mk('d1', 'Plano de divisão dos módulos', 'swarm:swarm-architect', 'completed', 9, 120000, { log: ['lendo model.ts', 'buscando "tree"', 'lendo register.tsx'], result: 'Plano: 3 passos.\n1. model.ts\n2. register.tsx\n3. testes' }),
+    mk('d2', 'Implementar a tela de detalhes', 'swarm:swarm-developer', 'running', 14, 70000, { doing: 'editando register.tsx', files: ['hooks/register.tsx', 'hooks/model.ts'], log: ['lendo register.tsx', 'editando register.tsx'] }),
+    mk('d3', 'Rodar os testes', 'swarm:swarm-tester', 'running', 3, 20000, { doing: 'rodando claude plugin test' }),
+  ])
+  await update($, missionAtom, () => ({
+    goal: 'Tela de detalhes por etapa',
+    status: 'running',
+    tasks: [
+      { id: '1', title: 'Planejar', agent: 'architect', state: 'done' },
+      { id: '2', title: 'Implementar', agent: 'developer', state: 'running' },
+      { id: '3', title: 'Testar', agent: 'tester', depends: ['2'], state: 'pending' },
+      { id: '4', title: 'Revisar', agent: 'reviewer', depends: ['2', '3'], state: 'pending' },
+    ],
+    approvals: [{ id: 'a1', action: 'Fazer push da branch', reason: 'publica código', impact: 'fica visível no GitHub', recommendation: 'aprovar depois do teste' }],
+  }))
+  await update($, tickAtom, n => n + 1)
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'swarm', description: 'Swarm (use /swarm demo para exemplo): live map of subagents and agent teams, who is doing what, who spawned whom, who is talking' })
+    const now = await $.clock.now()
+    await update($, leadAtom, l => (l.startedAt ? l : { ...l, startedAt: now, lastAt: now }))
+    $.clock.every(POLL_MS, () => void poll($).catch(() => undefined))
+    return next(e)
+  })
+
+  on('command.run', { command: 'swarm' }, async ($, e) => {
+    await $.ui.open({ id: PANE, title: TITLE })
+    if (String((e as { args?: string }).args ?? '').trim() === 'demo') {
+      await loadDemo($)
+      return { text: 'Swarm demo: dados de exemplo, nada real rodou.' }
+    }
+    await poll($).catch(() => undefined)
+    const agents = await read($, agentsAtom)
+    const s = summary(agents, await $.clock.now())
+    return { text: agents.length ? `Swarm open: ${s.live} live, ${s.done} done, ${s.failed} failed.` : 'Swarm open. No agents yet this session.' }
+  })
+
+  // A spawn: who launched it, what it runs as, on which model.
+  on('agent.spawn', async ($, e, next) => {
+    const r = await next(e)
+    const now = await $.clock.now()
+    if (r.deny !== undefined) {
+      await beat($, e.name || e.description, 'deny', `spawn refused: ${r.deny}`)
+      return r
+    }
+    if (r.agentId) {
+      const id = r.agentId
+      await update($, agentsAtom, list =>
+        upsert(list, id, now, {
+          label: e.description,
+          type: e.fork ? 'fork' : e.subagentType,
+          ...(e.name ? { name: e.name } : {}),
+          ...(e.parentAgentId ? { parentId: e.parentAgentId } : {}),
+          model: r.model,
+          bg: e.background,
+          toolUseId: e.tool_use_id,
+          status: 'running',
+          startedAt: now,
+        }),
+      )
+      const agents = await read($, agentsAtom)
+      const by = e.parentAgentId ? nameOf(agents, e.parentAgentId) : 'lead'
+      await beat($, e.name || e.description, 'spawn', `spawned by ${by} as ${e.fork ? 'fork' : e.subagentType}${r.model ? ` on ${shortModel(r.model)}` : ''}`)
+      await pushStatus($)
+    }
+    return r
+  })
+
+  // Every tool call, in whichever loop: what each agent is doing right now.
+  on('tool.call', async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
+    const who = e.agentId
+    const now = await $.clock.now()
+    const doing = labelOf(e.tool, input)
+    if (who) await update($, agentsAtom, list => toolStart(list, who, e.tool, doing, now, fileOf(e.tool, input)))
+    else await update($, leadAtom, l => ({ ...l, doing, doingTool: e.tool, busy: true, tools: l.tools + 1, lastAt: now }))
+    let ok = false
+    let handed = ''
+    try {
+      const ran = await next(e)
+      handed = String((ran as { text?: string }).text ?? '')
+      ok = ran.deny === undefined && ran.isError !== true
+      if (ok && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
+        // Only the lead writes the mission file; a subagent can never approve its own action.
+        const m = parseMission(String(input.content ?? ''))
+        if (m) {
+          await update($, missionAtom, () => m)
+          await update($, tickAtom, n => n + 1)
+        }
+      }
+      return ran
+    } finally {
+      const end = await $.clock.now()
+      if (who) {
+        await update($, agentsAtom, list => toolEnd(list, who, ok, end))
+        if (!ok) {
+          const agents = await read($, agentsAtom)
+          await beat($, nameOf(agents, who), 'fail', `${doing} failed`)
+        }
+      } else await update($, leadAtom, l => ({ ...l, busy: false, lastAt: end }))
+      // A foreground Agent call returning means that agent is finished.
+      if (e.tool === 'Agent') {
+        const agents = await read($, agentsAtom)
+        const a = agents.find(x => x.toolUseId === e.tool_use_id)
+        if (a && !a.bg && isLive(a.status)) {
+          await update($, agentsAtom, list => finish(list, a.id, ok ? 'completed' : 'failed', end).map(x => (x.id === a.id && handed ? { ...x, result: handed.replace(/\n{3,}/g, '\n\n').slice(0, 1500) } : x)))
+          await beat($, a.name || a.label, ok ? 'done' : 'fail', `${ok ? 'done' : 'failed'} in ${elapsed(end - a.startedAt)}, ${a.tools} tool calls`)
+          await pushStatus($)
+        }
+      }
+    }
+  })
+
+  // Messages between agents, as they leave.
+  on('session.send', async ($, e, next) => {
+    const r = await next(e)
+    if (r.isDelivered) {
+      const at = await $.clock.now()
+      const agents = await read($, agentsAtom)
+      const from = e.agentId ?? MAIN
+      const to = resolve(agents, e.to)
+      await update($, msgsAtom, list => addMsg(list, { at, from, to, text: e.text }))
+      await beat($, nameOf(agents, from), 'msg', `→ ${nameOf(agents, to)}: ${e.text.replace(/\s+/g, ' ')}`)
+    }
+    return r
+  })
+
+  // Teammates in their own panes write to the team inbox; this process never saw them send.
+  on('session.receive', async ($, e, next) => {
+    const r = await next(e)
+    const o = e.origin as { teammate?: string; isVerified?: boolean }
+    if (typeof o.teammate === 'string' && o.isVerified === false) {
+      const at = await $.clock.now()
+      const agents = await read($, agentsAtom)
+      const from = resolve(agents, o.teammate)
+      const to = e.agentId ?? MAIN
+      await update($, msgsAtom, list => addMsg(list, { at, from, to, text: e.text }))
+      await beat($, o.teammate, 'msg', `→ ${nameOf(agents, to)}: ${e.text.replace(/\s+/g, ' ')}`)
+    }
+    return r
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const id = e.agentId
+    const out = e.usage?.output_tokens ?? 0
+    if (id && out) {
+      const now = await $.clock.now()
+      await update($, agentsAtom, list => {
+        const a = list.find(x => x.id === id)
+        return a ? upsert(list, id, now, { outTokens: a.outTokens + out }) : list
+      })
+    }
+    if (!id) await update($, leadAtom, l => ({ ...l, busy: false, doing: undefined }))
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    await read($, tickAtom)
+    const now = await $.clock.now()
+    const agents = await read($, agentsAtom)
+    const lead = await read($, leadAtom)
+    const msgs = await read($, msgsAtom)
+    const beats = await read($, beatsAtom)
+    const mission = await read($, missionAtom)
+    const selected = await read($, selectedAtom)
+    const clear = () => {
+      void (async () => {
+        const live = (await read($, agentsAtom)).filter(a => isLive(a.status))
+        await update($, agentsAtom, () => live)
+        await update($, msgsAtom, () => [])
+        await update($, beatsAtom, () => [])
+        await update($, missionAtom, m => (m && m.status === 'running' ? m : null))
+        await pushStatus($)
+      })()
+    }
+    const controls = (
+      <Box key="controls" gap={2} flexWrap="wrap">
+        <Button key="refresh" label="refresh" hotkey="r" onPress={() => void poll($).catch(() => undefined)} />
+        <Button key="clear" label="clear finished" hotkey="c" onPress={clear} />
+      </Box>
+    )
+    const s = summary(agents, now)
+
+    if (e.surface !== 'terminal') {
+      const { Svg } = $.ui.resolve(e)
+      const card = swarmSvg({ now, agents, lead, msgs, beats })
+      const alt = `Swarm: ${s.live} live, ${s.done} done, ${s.failed} failed agents. ${tree(agents)
+        .slice(0, 8)
+        .map(r => `${r.agent.name || r.agent.label} (${statusWord(r.agent.status)}${r.agent.doing ? `, ${r.agent.doing}` : ''})`)
+        .join('; ')}`
+      return (
+        <Box flexDirection="column" gap={1}>
+          <Svg key="swarm" source={card.source} alt={alt} width={card.width} height={card.height} />
+          {controls}
+        </Box>
+      )
+    }
+
+    // Terminal: one rounded card per agent, fanned out from the lead (mission-control look).
+    const width = Math.max(36, (e.props.bodyColumns || 60) - 2)
+    const rows = tree(agents)
+    const tone = (a: Agent) => (isLive(a.status) ? BLUE : isFailed(a.status) ? RED : GREEN)
+    const wall = s.first !== undefined ? elapsed((s.live ? now : (s.last ?? now)) - s.first) : '0s'
+    const shown = rows.slice(0, 12)
+    // Four checkpoints per agent as badges joined by a wavy line: spawned, used tools, wrote output, finished.
+    const WAVE = '#c2693f'
+    const track = (a: Agent) => {
+      const live = isLive(a.status)
+      const wrote = a.outTokens > 0 || !live
+      const badge = (ok: boolean, c: string) => (ok ? { g: '✓', c } : { g: '·', c: undefined })
+      return [
+        { g: '▫', c: GREEN },
+        badge(a.tools > 0, GREEN),
+        badge(wrote, GREEN),
+        live ? { g: '●', c: BLUE } : isFailed(a.status) ? { g: '✗', c: RED } : { g: '✓', c: GREEN },
+      ]
+    }
+    const TRACK_W = 15
+    const prefix = (i: number, depth: number) => {
+      const after = shown.slice(i + 1).some(x => x.depth === 0)
+      const rail = after ? '│' : ' '
+      const pad = ' '.repeat(2 * depth)
+      const top = `${depth ? rail : '│'} ${pad}`
+      const elbow = depth ? `${rail} ${' '.repeat(2 * depth - 2)}╰─` : `${after ? '├' : '╰'}─`
+      const low = `${rail} ${pad}`
+      return [top, elbow, low, low].join('\n')
+    }
+
+    const problems = beats.filter(b => b.kind === 'fail' || b.kind === 'deny')
+    const picked = selected ? agents.find(x => x.id === selected) : undefined
+    if (picked) {
+      const a = picked
+      const live = isLive(a.status)
+      const mix = Object.entries(a.mix).sort((x, y) => y[1] - x[1]).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(' · ')
+      const lines = (a.result ?? '').split('\n').slice(0, 14)
+      return (
+        <Box flexDirection="column" paddingX={1}>
+          <Box justifyContent="space-between">
+            <Text>
+              <Text color={tone(a)}>{'◌ '}</Text>
+              <Text bold>{(a.name || a.label).slice(0, width - 14)}</Text>
+            </Text>
+            <Text color={tone(a)}>{live ? 'ao vivo' : statusWord(a.status)}</Text>
+          </Box>
+          <Text dimColor>{`${a.type}${a.model ? ` · ${shortModel(a.model)}` : ''} · ${elapsed((a.endedAt ?? now) - a.startedAt)} · ${a.tools} chamadas${a.errors ? ` · ${a.errors} erros` : ''}`}</Text>
+          {mix !== '' && <Text dimColor>{mix.slice(0, width - 2)}</Text>}
+          <Text bold>{'\nO QUE FEZ'}</Text>
+          {(a.log ?? []).length === 0 && <Text dimColor>{'  nada registrado'}</Text>}
+          {(a.log ?? []).slice(-15).map((l, i) => (
+            <Text key={`l${i}`} dimColor>{`  ${l.slice(0, width - 4)}`}</Text>
+          ))}
+          <Text bold>{'\nARQUIVOS ALTERADOS'}</Text>
+          {(a.files ?? []).length === 0 && <Text dimColor>{'  nenhum'}</Text>}
+          {(a.files ?? []).slice(0, 12).map((f, i) => (
+            <Text key={`f${i}`} color={GOLD_HI}>{`  ${f.slice(-(width - 4))}`}</Text>
+          ))}
+          {(a.files ?? []).length > 0 && <Text dimColor>{'  conteúdo: git diff -- <arquivo>'}</Text>}
+          <Text bold>{'\nRESULTADO'}</Text>
+          {lines.length === 0 || lines[0] === '' ? <Text dimColor>{live ? '  ainda trabalhando' : '  sem texto de retorno'}</Text> : lines.map((l, i) => <Text key={`r${i}`}>{`  ${l.slice(0, width - 4)}`}</Text>)}
+          <Box marginTop={1}>
+            <Button key="back" label="voltar" hotkey="b" onPress={() => void update($, selectedAtom, () => null)} />
+          </Box>
+        </Box>
+      )
+    }
+    const pend = pendingApprovals(mission)
+    const prog = progress(mission, 16)
+    const mark = { done: '✓', running: '●', blocked: '✗', pending: '·' } as const
+    const markColor = { done: GREEN, running: BLUE, blocked: RED, pending: undefined } as const
+
+    return (
+      <Box flexDirection="column" paddingX={1}>
+        {mission && (
+          <Box flexDirection="column" marginBottom={1}>
+            <Box justifyContent="space-between">
+              <Text bold>{`MISSÃO  ${mission.goal.slice(0, Math.max(10, width - 24))}`}</Text>
+              <Text color={mission.status === 'blocked' ? RED : mission.status === 'running' ? BLUE : GREEN} bold>
+                {{ running: 'em andamento', done: 'concluída', partial: 'parcial', blocked: 'bloqueada' }[mission.status]}
+              </Text>
+            </Box>
+            {prog.total > 0 && (
+              <Text>
+                <Text color={GREEN}>{prog.bar}</Text>
+                <Text dimColor>{`  ${prog.done}/${prog.total} tarefas`}</Text>
+              </Text>
+            )}
+            {mission.tasks.slice(0, 10).map(t => {
+              const wait = t.state === 'pending' ? waitingOn(mission, t) : []
+              return (
+                <Text key={`t${t.id}`}>
+                  <Text color={markColor[t.state]} dimColor={t.state === 'pending'}>{`${wait.length ? '⧗' : t.state === 'pending' ? '○' : mark[t.state]} `}</Text>
+                  <Text dimColor={t.state === 'done' || wait.length > 0}>{t.title.slice(0, Math.max(10, width - 34))}</Text>
+                  {t.agent && <Text dimColor>{`  ${t.agent}`}</Text>}
+                  {wait.length > 0 && <Text color={GOLD_HI}>{`  aguarda ${wait.join(',')}`}</Text>}
+                </Text>
+              )
+            })}
+            {mission.tasks.length > 10 && <Text dimColor>{`  + ${mission.tasks.length - 10} tarefas`}</Text>}
+            {pend.map(a => (
+              <Box key={`ap${a.id}`} borderStyle="double" borderColor={GOLD_HI} paddingX={1} flexDirection="column" marginTop={1}>
+                <Text color={GOLD_HI} bold>DECISÃO NECESSÁRIA</Text>
+                <Text>{`Ação: ${a.action}`}</Text>
+                <Text dimColor>{`Motivo: ${a.reason}`}</Text>
+                <Text dimColor>{`Impacto: ${a.impact}`}</Text>
+                <Text>{`Recomendação: ${a.recommendation}`}</Text>
+                <Text dimColor>Responda no chat: aprovar, rejeitar ou ajustar.</Text>
+              </Box>
+            ))}
+            {mission.result && pend.length === 0 && (
+              <Text>
+                <Text bold>Resultado  </Text>
+                <Text dimColor>{mission.result.slice(0, Math.max(10, width * 2))}</Text>
+              </Text>
+            )}
+          </Box>
+        )}
+        <Box justifyContent="space-between">
+          <Text>
+            <Text color={GOLD_HI}>{'◷ '}</Text>
+            <Text bold>{wall}</Text>
+            <Text dimColor>{`   ${agents.length} agentes · ${s.tools + lead.tools} chamadas · pico ${s.peak} em paralelo`}</Text>
+          </Text>
+          {s.live ? <Text color={BLUE} bold>{`${s.live} ao vivo`}</Text> : <Text dimColor>{agents.length ? 'terminou' : 'parado'}</Text>}
+        </Box>
+        <Text>
+          <Text color={lead.busy ? BLUE : GOLD_HI} bold>{'✺ '}</Text>
+          <Text bold>Lead</Text>
+          <Text color={lead.busy ? BLUE : undefined} dimColor={!lead.busy}>{`  ${(lead.doing ?? 'esperando você').slice(0, width - 10)}`}</Text>
+        </Text>
+        {rows.length === 0 && <Text dimColor>{'  Nenhum agente ainda. Eles aparecem aqui ao vivo.'}</Text>}
+        {shown.map((r, i) => {
+          const a = r.agent
+          const nm = a.name || a.label
+          const live = isLive(a.status)
+          const right = live ? elapsed(now - a.startedAt) : statusWord(a.status)
+          const doing = a.doing ? (live ? a.doing : `último: ${a.doing}`) : live ? 'pensando' : a.label !== nm ? a.label : ''
+          const inner = width - 4 - 2 * r.depth
+          const nameMax = Math.max(8, inner - TRACK_W - 3)
+          return (
+            <Box key={a.id}>
+              <Text dimColor>{prefix(i, r.depth)}</Text>
+              <Box flexGrow={1} borderStyle="round" borderColor={live ? BLUE : isFailed(a.status) ? RED : undefined} paddingX={1} flexDirection="column">
+                <Box justifyContent="space-between">
+                  <Text>
+                    <Text color={tone(a)}>{'◌ '}</Text>
+                    <Text bold>{nm.slice(0, nameMax)}</Text>
+                  </Text>
+                  <Text>
+                    {track(a).map((t, k) => (
+                      <Text key={`t${k}`}>
+                        <Text color={t.c} dimColor={!t.c} bold={k === 3}>{k === 0 ? t.g : `[${t.g}]`}</Text>
+                        {k < 3 && <Text color={WAVE}>{'∿'}</Text>}
+                      </Text>
+                    ))}
+                  </Text>
+                </Box>
+                <Box justifyContent="space-between">
+                  <Text color={live && a.busy ? BLUE : undefined} dimColor={!(live && a.busy)}>{`${a.type === 'general-purpose' ? 'general' : a.type} · ${doing}`.slice(0, Math.max(8, inner - 14))}</Text>
+                  <Text color={tone(a)}>{`${a.tools}× ${right}`}</Text>
+                </Box>
+              </Box>
+            </Box>
+          )
+        })}
+        {rows.length > shown.length && <Text dimColor>{`  + ${rows.length - shown.length} agentes`}</Text>}
+
+        {problems.length > 0 && (
+          <Box flexDirection="column">
+            <Text dimColor bold>PROBLEMAS</Text>
+            {problems
+              .slice(-3)
+              .reverse()
+              .map((b, i) => (
+                <Text key={`b${i}`}>
+                  <Text color={b.kind === 'fail' || b.kind === 'deny' ? RED : b.kind === 'spawn' ? BLUE : b.kind === 'msg' ? GOLD_HI : GOLD}>{'▍'}</Text>
+                  <Text bold>{` ${b.who.slice(0, 18)}`}</Text>
+                  <Text dimColor>{` ${b.text.slice(0, Math.max(10, width - b.who.length - 10))}  ${ago(now - b.at)}`}</Text>
+                </Text>
+              ))}
+          </Box>
+        )}
+        {shown.length > 0 && (
+          <Box key="open" gap={1} flexWrap="wrap">
+            <Text dimColor>detalhes:</Text>
+            {shown.slice(0, 9).map((r, i) => (
+              <Button key={`open-${r.agent.id}`} label={`${i + 1} ${(r.agent.name || r.agent.label).slice(0, 14)}`} hotkey={String(i + 1)} onPress={() => void update($, selectedAtom, () => r.agent.id)} />
+            ))}
+          </Box>
+        )}
+        {controls}
+      </Box>
+    )
+  })
+}
