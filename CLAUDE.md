@@ -13,6 +13,7 @@ Marketplace `menechini-ai` com plugins do Claude Code.
 
 - `claude plugin validate .`: marketplace e plugin.
 - `claude plugin test plugins/rethinking`: testes do mod (não precisa de Bun).
+- `node --test plugins/gitflow/scripts`: testes do plugin `gitflow`.
 - `node scripts/check-gating-catch.mjs plugins/rethinking`: todo hook de bloqueio (`agent.spawn`, `tool.call`, `session.send`, `session.receive`) precisa de `.catch`. Um hook que falha é ignorado; o `.catch` decide se a ação passa ou é recusada.
 
 ## Convenções

@@ -1,0 +1,13 @@
+{
+  "name": "gitflow",
+  "version": "0.1.0",
+  "description": "Protege main e develop: bloqueia commit, merge e push direto nessas branches e o merge de PR pelo agente",
+  "license": "MIT",
+  "author": {
+    "name": "menechini-ai",
+    "url": "https://github.com/menechini-ai"
+  },
+  "homepage": "https://github.com/menechini-ai/claude-code/tree/main/plugins/gitflow",
+  "repository": "https://github.com/menechini-ai/claude-code",
+  "displayName": "Gitflow"
+}
