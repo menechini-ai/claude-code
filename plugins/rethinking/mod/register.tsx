@@ -167,7 +167,7 @@ export const register: Register = on => {
       await pushStatus($)
     }
     return r
-  })
+  }).catch(($, e, next) => next(e))
 
   // Every tool call, in whichever loop: what each agent is doing right now.
   on('tool.call', async ($, e, next) => {
@@ -212,7 +212,7 @@ export const register: Register = on => {
         }
       }
     }
-  })
+  }).catch(($, e, next) => next(e))
 
   // Messages between agents, as they leave.
   on('session.send', async ($, e, next) => {
@@ -226,7 +226,7 @@ export const register: Register = on => {
       await beat($, nameOf(agents, from), 'msg', `→ ${nameOf(agents, to)}: ${e.text.replace(/\s+/g, ' ')}`)
     }
     return r
-  })
+  }).catch(($, e, next) => next(e))
 
   // Teammates in their own panes write to the team inbox; this process never saw them send.
   on('session.receive', async ($, e, next) => {
@@ -241,7 +241,7 @@ export const register: Register = on => {
       await beat($, o.teammate, 'msg', `→ ${nameOf(agents, to)}: ${e.text.replace(/\s+/g, ' ')}`)
     }
     return r
-  })
+  }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
     const id = e.agentId

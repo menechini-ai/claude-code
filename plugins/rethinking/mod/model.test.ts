@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fileOf, waitingOn, parseMission, pendingApprovals, progress, finish, labelOf, peakConcurrency, reconcile, resolve, summary, toolEnd, toolStart, tree, upsert } from '../hooks/model'
+import { fileOf, waitingOn, parseMission, pendingApprovals, progress, finish, labelOf, peakConcurrency, reconcile, resolve, summary, toolEnd, toolStart, tree, upsert } from './model'
 
 const T = 1_000_000
 

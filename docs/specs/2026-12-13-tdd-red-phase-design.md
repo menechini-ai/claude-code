@@ -32,6 +32,6 @@ Passos sem código testável (docs, config) são isentos, com o motivo registrad
 
 ## Arquivos
 
-- `agents/architect.md`
-- `skills/rethinking-run/SKILL.md`
-- `README.md` (seções Agents e Mission flow)
+- `plugins/rethinking/agents/architect.md`
+- `plugins/rethinking/skills/rethinking-run/SKILL.md`
+- `plugins/rethinking/README.md` (seções Agents e Mission flow)
