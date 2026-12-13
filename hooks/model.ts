@@ -1,4 +1,4 @@
-/** Pure swarm logic: no engine, so the tests can drive it directly. */
+/** Pure rethinking logic: no engine, so the tests can drive it directly. */
 
 import type { Agent, Approval, Beat, Mission, MissionTask, Msg } from '../types'
 
@@ -259,7 +259,7 @@ export const shortModel = (m?: string) => {
 
 export const statusWord = (status: string) => (isLive(status) ? 'live' : isFailed(status) ? status : status === 'completed' ? 'done' : status)
 
-export const MISSION_FILE = /(^|\/)\.swarm\/mission\.json$/
+export const MISSION_FILE = /(^|\/)\.rethinking\/mission\.json$/
 
 const TASK_STATES = ['pending', 'running', 'done', 'blocked']
 const STATUSES = ['running', 'done', 'partial', 'blocked']

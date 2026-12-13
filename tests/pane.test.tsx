@@ -1,11 +1,11 @@
 import { expect, test } from 'claude-code/testing'
 
 const NOW = Date.parse('2026-10-03T18:00:00Z')
-const PROPS = { title: 'Swarm', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
-const RUN = { command: 'swarm', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } }
+const PROPS = { title: 'Rethinking', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+const RUN = { command: 'rethinking', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`swarm shows the tree, status and comms on ${surface}`, async ($, on) => {
+  test(`rethinking shows the tree, status and comms on ${surface}`, async ($, on) => {
     let n = 0
     on('clock.now', () => ({ value: NOW + n++ * 1000 }) as never)
     on('clock.every', () => ({ value: undefined }) as never)
@@ -26,7 +26,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.agent.spawn({ prompt: 'go', description: 'Research competitors', subagentType: 'Explore', name: 'researcher' } as never)
     await $.command.run(RUN as never)
     await $.session.send({ to: 'researcher', text: 'focus on pricing pages' } as never)
-    const ui = await $.ui.mount({ plugin: 'swarm', surface, component: 'Pane', requestId: 'swarm', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+    const ui = await $.ui.mount({ plugin: 'rethinking', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
     const drawn = JSON.stringify(await ui.drawn())
     if (surface === 'desktop') expect(drawn).toContain('<svg')
     expect(drawn).toContain('researcher')
@@ -35,9 +35,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     if (surface === 'desktop') expect(drawn).toContain('pricing')
     if (surface === 'terminal') {
       const m = { goal: 'Corrigir login', status: 'running', tasks: [{ id: '1', title: 'Achar o bug', state: 'done' }, { id: '2', title: 'Testar', state: 'running' }], approvals: [{ id: 'a1', action: 'Fazer push', reason: 'publica codigo', impact: 'visivel a todos', recommendation: 'aprovar' }] }
-      await $.tool.call({ tool: 'Write', file_path: '/p/.swarm/mission.json', content: JSON.stringify(m) } as never)
+      await $.tool.call({ tool: 'Write', file_path: '/p/.rethinking/mission.json', content: JSON.stringify(m) } as never)
       await ui.unmount()
-      const again = await $.ui.mount({ plugin: 'swarm', surface, component: 'Pane', requestId: 'swarm', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+      const again = await $.ui.mount({ plugin: 'rethinking', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
       const text = JSON.stringify(await again.drawn())
       expect(text).toContain('Corrigir login')
       expect(text).toContain('1/2 tarefas')
@@ -47,21 +47,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await again.press({ key: 'back' })
       await again.unmount()
     }
-    const last = surface === 'terminal' ? await $.ui.mount({ plugin: 'swarm', surface, component: 'Pane', requestId: 'swarm', props: PROPS, viewport: { columns: 72, rows: 60 } } as never) : ui
+    const last = surface === 'terminal' ? await $.ui.mount({ plugin: 'rethinking', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never) : ui
     await last.press({ key: 'refresh' })
     await last.press({ key: 'clear' })
     await last.unmount()
   })
 }
 
-test('swarm demo fills the pane with sample data', async ($, on) => {
+test('rethinking demo fills the pane with sample data', async ($, on) => {
   on('clock.now', () => ({ value: NOW }) as never)
   on('clock.every', () => ({ value: undefined }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('ui.status', () => ({ value: undefined }) as never)
   on('agent.list', () => ({ value: [] }) as never)
   await $.command.run({ ...RUN, args: 'demo' } as never)
-  const ui = await $.ui.mount({ plugin: 'swarm', surface: 'terminal', component: 'Pane', requestId: 'swarm', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+  const ui = await $.ui.mount({ plugin: 'rethinking', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('Tela de detalhes por etapa')
   expect(drawn).toContain('DECISÃO NECESSÁRIA')

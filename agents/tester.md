@@ -1,5 +1,5 @@
 ---
-name: swarm-tester
+name: rethinking-tester
 description: Roda testes e valida o resultado. Não altera código; reporta falhas com a mensagem exata.
 model: haiku
 tools: Read, Glob, Grep, Bash

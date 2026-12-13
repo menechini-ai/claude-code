@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Agent, Beat, Lead, Mission, Msg } from '../types'
-import { swarmSvg } from './card'
+import { rethinkingSvg } from './card'
 import {
   addBeat,
   addMsg,
@@ -32,8 +32,8 @@ import {
   waitingOn,
 } from './model'
 
-const PANE = 'swarm'
-const TITLE = 'Swarm'
+const PANE = 'rethinking'
+const TITLE = 'Rethinking'
 const POLL_MS = 2000
 
 const GOLD = '#c2a87e'
@@ -43,13 +43,13 @@ const RED = '#e5484d'
 const GREEN = '#3fb950'
 const INK = '#0B1121'
 
-const agentsAtom = atom({ plugin: 'swarm', key: 'agents' } as const, [] as Agent[])
-const leadAtom = atom({ plugin: 'swarm', key: 'lead' } as const, { busy: false, tools: 0, lastAt: 0, startedAt: 0 } as Lead)
-const msgsAtom = atom({ plugin: 'swarm', key: 'msgs' } as const, [] as Msg[])
-const beatsAtom = atom({ plugin: 'swarm', key: 'beats' } as const, [] as Beat[])
-const missionAtom = atom({ plugin: 'swarm', key: 'mission' } as const, null as Mission | null)
-const selectedAtom = atom({ plugin: 'swarm', key: 'selected' } as const, null as string | null)
-const tickAtom = atom({ plugin: 'swarm', key: 'tick' } as const, 0)
+const agentsAtom = atom({ plugin: 'rethinking', key: 'agents' } as const, [] as Agent[])
+const leadAtom = atom({ plugin: 'rethinking', key: 'lead' } as const, { busy: false, tools: 0, lastAt: 0, startedAt: 0 } as Lead)
+const msgsAtom = atom({ plugin: 'rethinking', key: 'msgs' } as const, [] as Msg[])
+const beatsAtom = atom({ plugin: 'rethinking', key: 'beats' } as const, [] as Beat[])
+const missionAtom = atom({ plugin: 'rethinking', key: 'mission' } as const, null as Mission | null)
+const selectedAtom = atom({ plugin: 'rethinking', key: 'selected' } as const, null as string | null)
+const tickAtom = atom({ plugin: 'rethinking', key: 'tick' } as const, 0)
 
 let lastStatus: string | undefined
 let wasLive = 0
@@ -59,16 +59,16 @@ const beat = async ($: EngineInterface, who: string, kind: Beat['kind'], text: s
   await update($, beatsAtom, list => addBeat(list, { at, who, kind, text }))
 }
 
-/** "◇ swarm 3 live · 5 done" while anything has run this session. */
+/** "◇ rethinking 3 live · 5 done" while anything has run this session. */
 const pushStatus = async ($: EngineInterface) => {
   const agents = await read($, agentsAtom)
   const now = await $.clock.now()
   const s = summary(agents, now)
   const text = agents.length
-    ? `◇ swarm ${s.live ? `${s.live} live · ` : ''}${s.done} done${s.failed ? ` · ${s.failed} failed` : ''}`
+    ? `◇ rethinking ${s.live ? `${s.live} live · ` : ''}${s.done} done${s.failed ? ` · ${s.failed} failed` : ''}`
     : undefined
   if (s.live === 0 && wasLive > 0 && agents.length > 1) {
-    $.ui.toast(`Swarm stood down: ${agents.length} agents, ${s.tools} tool calls, ${s.first !== undefined && s.last !== undefined ? elapsed(s.last - s.first) : ''} wall. /swarm`, {
+    $.ui.toast(`Rethinking stood down: ${agents.length} agents, ${s.tools} tool calls, ${s.first !== undefined && s.last !== undefined ? elapsed(s.last - s.first) : ''} wall. /rethinking`, {
       timeoutMs: 7000,
     })
   }
@@ -99,11 +99,11 @@ const loadDemo = async ($: EngineInterface) => {
     ...extra,
   })
   await update($, agentsAtom, () => [
-    mk('d1', 'Plano de divisão dos módulos', 'swarm:swarm-architect', 'completed', 9, 120000, { log: ['lendo model.ts', 'buscando "tree"', 'lendo register.tsx'], result: 'Plano: 3 passos.\n1. model.ts\n2. register.tsx\n3. testes' }),
-    mk('d2', 'Implementar a tela de detalhes', 'swarm:swarm-developer', 'running', 14, 70000, { doing: 'editando register.tsx', files: ['hooks/register.tsx', 'hooks/model.ts'], log: ['lendo register.tsx', 'editando register.tsx'] }),
-    mk('d3', 'Rodar os testes', 'swarm:swarm-tester', 'running', 3, 20000, { doing: 'rodando claude plugin test' }),
+    mk('d1', 'Plano de divisão dos módulos', 'rethinking:rethinking-architect', 'completed', 9, 120000, { log: ['lendo model.ts', 'buscando "tree"', 'lendo register.tsx'], result: 'Plano: 3 passos.\n1. model.ts\n2. register.tsx\n3. testes' }),
+    mk('d2', 'Implementar a tela de detalhes', 'rethinking:rethinking-developer', 'running', 14, 70000, { doing: 'editando register.tsx', files: ['hooks/register.tsx', 'hooks/model.ts'], log: ['lendo register.tsx', 'editando register.tsx'] }),
+    mk('d3', 'Rodar os testes', 'rethinking:rethinking-tester', 'running', 3, 20000, { doing: 'rodando claude plugin test' }),
   ])
-  await update($, missionAtom, () => ({
+  await update($, missionAtom, (): Mission => ({
     goal: 'Tela de detalhes por etapa',
     status: 'running',
     tasks: [
@@ -119,23 +119,23 @@ const loadDemo = async ($: EngineInterface) => {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'swarm', description: 'Swarm (use /swarm demo para exemplo): live map of subagents and agent teams, who is doing what, who spawned whom, who is talking' })
+    await $.command.register({ name: 'rethinking', description: 'Rethinking (use /rethinking demo para exemplo): live map of subagents and agent teams, who is doing what, who spawned whom, who is talking' })
     const now = await $.clock.now()
     await update($, leadAtom, l => (l.startedAt ? l : { ...l, startedAt: now, lastAt: now }))
     $.clock.every(POLL_MS, () => void poll($).catch(() => undefined))
     return next(e)
   })
 
-  on('command.run', { command: 'swarm' }, async ($, e) => {
+  on('command.run', { command: 'rethinking' }, async ($, e) => {
     await $.ui.open({ id: PANE, title: TITLE })
     if (String((e as { args?: string }).args ?? '').trim() === 'demo') {
       await loadDemo($)
-      return { text: 'Swarm demo: dados de exemplo, nada real rodou.' }
+      return { text: 'Rethinking demo: dados de exemplo, nada real rodou.' }
     }
     await poll($).catch(() => undefined)
     const agents = await read($, agentsAtom)
     const s = summary(agents, await $.clock.now())
-    return { text: agents.length ? `Swarm open: ${s.live} live, ${s.done} done, ${s.failed} failed.` : 'Swarm open. No agents yet this session.' }
+    return { text: agents.length ? `Rethinking open: ${s.live} live, ${s.done} done, ${s.failed} failed.` : 'Rethinking open. No agents yet this session.' }
   })
 
   // A spawn: who launched it, what it runs as, on which model.
@@ -287,14 +287,14 @@ export const register: Register = on => {
 
     if (e.surface !== 'terminal') {
       const { Svg } = $.ui.resolve(e)
-      const card = swarmSvg({ now, agents, lead, msgs, beats })
-      const alt = `Swarm: ${s.live} live, ${s.done} done, ${s.failed} failed agents. ${tree(agents)
+      const card = rethinkingSvg({ now, agents, lead, msgs, beats })
+      const alt = `Rethinking: ${s.live} live, ${s.done} done, ${s.failed} failed agents. ${tree(agents)
         .slice(0, 8)
         .map(r => `${r.agent.name || r.agent.label} (${statusWord(r.agent.status)}${r.agent.doing ? `, ${r.agent.doing}` : ''})`)
         .join('; ')}`
       return (
         <Box flexDirection="column" gap={1}>
-          <Svg key="swarm" source={card.source} alt={alt} width={card.width} height={card.height} />
+          <Svg key="rethinking" source={card.source} alt={alt} width={card.width} height={card.height} />
           {controls}
         </Box>
       )

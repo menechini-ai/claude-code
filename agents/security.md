@@ -1,5 +1,5 @@
 ---
-name: swarm-security
+name: rethinking-security
 description: Procura problemas de segurança em uma mudança: segredos expostos, injeção, permissões. Só lê.
 model: sonnet
 tools: Read, Glob, Grep

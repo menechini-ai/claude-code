@@ -1,5 +1,5 @@
 /**
- * The desktop/editor/mobile view: the whole swarm as one SVG. Loop animations only (no entry animations): the card
+ * The desktop/editor/mobile view: the whole rethinking as one SVG. Loop animations only (no entry animations): the card
  * redraws on every poll, and an entry animation would replay each time.
  * Gotcha: a CSS animation on `transform` replaces a `transform=` attribute on the same element. Position with an
  * outer <g>, animate an inner one.
@@ -49,7 +49,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,Inter,'Segoe UI',sans-serif;fi
 .lane:hover .hl{opacity:.06}
 `
 
-export type SwarmView = { now: number; agents: Agent[]; lead: Lead; msgs: Msg[]; beats: Beat[] }
+export type RethinkingView = { now: number; agents: Agent[]; lead: Lead; msgs: Msg[]; beats: Beat[] }
 
 const label = (x: number, y: number, text: string, anchor = 'start') =>
   `<text class="lbl" x="${x}" y="${y}" text-anchor="${anchor}">${esc(text)}</text>`
@@ -86,7 +86,7 @@ const pill = (x: number, y: number, text: string, color: string) => {
   )
 }
 
-export const swarmSvg = (v: SwarmView): { source: string; width: number; height: number } => {
+export const rethinkingSvg = (v: RethinkingView): { source: string; width: number; height: number } => {
   const { now, agents, lead, msgs, beats } = v
   const sum = summary(agents, now)
   const rows = tree(agents)
@@ -96,7 +96,7 @@ export const swarmSvg = (v: SwarmView): { source: string; width: number; height:
 
   // Header
   const busy = sum.live > 0
-  out.push(label(PAD, y + 8, 'SWARM'))
+  out.push(label(PAD, y + 8, 'RETHINKING'))
   out.push(
     `<text x="${PAD + 54}" y="${y + 8}" font-size="9" font-weight="700" letter-spacing="1.4" style="fill:${busy ? BLUE : GOLD}" class="${busy ? 'shim' : ''}">${busy ? 'ORCHESTRATING' : agents.length ? 'STANDING DOWN' : 'IDLE'}</text>`,
   )

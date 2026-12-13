@@ -51,7 +51,7 @@ export type MissionTask = { id: string; title: string; agent?: string; depends?:
 /** A human decision the orchestrator needs (or already got). */
 export type Approval = { id: string; action: string; reason: string; impact: string; recommendation: string; decision?: 'approved' | 'rejected' | 'adjusted' }
 
-/** The mission file `.swarm/mission.json`, written by the orchestrator and drawn by the pane. */
+/** The mission file `.rethinking/mission.json`, written by the orchestrator and drawn by the pane. */
 export type Mission = {
   goal: string
   status: 'running' | 'done' | 'partial' | 'blocked'
@@ -62,7 +62,7 @@ export type Mission = {
 
 declare module 'claude-code' {
   interface PluginState {
-    swarm: {
+    rethinking: {
       agents: Agent[]
       lead: Lead
       msgs: Msg[]

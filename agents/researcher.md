@@ -1,5 +1,5 @@
 ---
-name: swarm-researcher
+name: rethinking-researcher
 description: Pesquisa tecnica em fontes oficiais (documentacao, GitHub oficial, RFC) e devolve um resumo com links.
 model: haiku
 tools: Read, Glob, Grep, WebSearch, WebFetch

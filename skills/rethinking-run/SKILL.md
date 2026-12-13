@@ -1,9 +1,9 @@
 ---
-name: swarm-run
-description: Orquestra uma missão grande com subagentes especializados (architect, developer, tester, reviewer, security, researcher), executa sozinho o que está autorizado e só pede aprovação em decisões relevantes. Acompanhe no painel /swarm. Use em "/swarm-run <tarefa>", "divide essa tarefa em agentes", "roda o enxame".
+name: rethinking-run
+description: Orquestra uma missão grande com subagentes especializados (architect, developer, tester, reviewer, security, researcher), executa sozinho o que está autorizado e só pede aprovação em decisões relevantes. Acompanhe no painel /rethinking. Use em "/rethinking-run <tarefa>", "divide essa tarefa em agentes", "roda o enxame".
 ---
 
-# swarm-run: orquestrador (humano aprova só o que importa)
+# rethinking-run: orquestrador (humano aprova só o que importa)
 
 Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O Adilson é o gestor da missão e decide só quando a decisão importa. Responda em português, curto. Nunca mostre raciocínio, logs, conversa entre agentes nem relatório intermediário.
 
@@ -22,26 +22,26 @@ Tarefa pequena (1 a 2 passos): faça direto, sem enxame.
 **BLOCKED (nunca execute):** expor segredo ou credencial (`.env`, chaves, `.ssh`); `rm`/`unlink`/`find -delete`; violar política de segurança; ação sem autorização. Silêncio nunca é aprovação. Não contorne confirmações nativas do Claude Code e não amplie permissões.
 
 ## Estado da missão (alimenta o painel)
-Mantenha `.swarm/mission.json` na pasta do projeto, **sempre reescrevendo o arquivo inteiro com Write** (o painel lê esse Write; Edit não atualiza). Só você escreve esse arquivo; subagentes nunca. Formato:
+Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o arquivo inteiro com Write** (o painel lê esse Write; Edit não atualiza). Só você escreve esse arquivo; subagentes nunca. Formato:
 
 ```json
 {
   "goal": "frase curta da missão",
   "status": "running | done | partial | blocked",
-  "tasks": [{ "id": "1", "title": "...", "agent": "swarm-developer", "depends": ["id de outra tarefa"], "state": "pending | running | done | blocked" }],
+  "tasks": [{ "id": "1", "title": "...", "agent": "rethinking-developer", "depends": ["id de outra tarefa"], "state": "pending | running | done | blocked" }],
   "approvals": [{ "id": "a1", "action": "...", "reason": "...", "impact": "...", "recommendation": "...", "decision": "approved | rejected | adjusted" }],
   "result": "até 3 linhas, só no fim"
 }
 ```
 `depends` é opcional: uma tarefa com dependência não terminada aparece como "aguarda N" e só começa quando as anteriores estiverem `done`.
 
-Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao receber uma decisão, e no fim. Sem `decision`, a aprovação aparece destacada no painel. Se `.swarm/` não estiver no `.gitignore`, avise (não commite esse arquivo).
+Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao receber uma decisão, e no fim. Sem `decision`, a aprovação aparece destacada no painel. Se `.rethinking/` não estiver no `.gitignore`, avise (não commite esse arquivo).
 
 ## Fluxo
-1. **Planejar:** `swarm-architect` divide a tarefa (e `swarm-researcher` em paralelo, se faltar contexto). Escreva o plano no `mission.json`. Se tudo for AUTO e dentro dos limites, siga sem esperar "pode".
-2. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. Só `swarm-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
-3. **Validar:** `swarm-tester`, `swarm-reviewer` e, se houver segredos, rede, comandos ou permissões, `swarm-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
-4. **Corrigir:** falha ou achado real volta ao `swarm-developer` (máximo 2 voltas; depois vira decisão para o Adilson).
+1. **Planejar:** `rethinking-architect` divide a tarefa (e `rethinking-researcher` em paralelo, se faltar contexto). Escreva o plano no `mission.json`. Se tudo for AUTO e dentro dos limites, siga sem esperar "pode".
+2. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. Só `rethinking-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
+3. **Validar:** `rethinking-tester`, `rethinking-reviewer` e, se houver segredos, rede, comandos ou permissões, `rethinking-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
+4. **Corrigir:** falha ou achado real volta ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o Adilson).
 5. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o Adilson (APPROVAL).
 6. **Entregar** no formato abaixo.
 
@@ -57,7 +57,7 @@ Grave a aprovação no `mission.json`, depois pergunte (AskUserQuestion) com as 
 Registre a resposta em `decision`. Sem decisão pendente, não interrompa o Adilson.
 
 ## Formato final
-**SWARM — Resultado**
+**RETHINKING — Resultado**
 - Status: concluído / parcial / bloqueado.
 - Resultado: até 3 linhas.
 - Validação: testes aprovados e falhas.
