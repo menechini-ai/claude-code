@@ -2,9 +2,29 @@
 
 Mission control for subagents and agent teams: who is running, what each is doing, who spawned whom, who is talking to whom, and how they overlap.
 
-![rethinking](../screenshots/rethinking.png)
-
 `/rethinking` opens a live pane. Run a mission with the `rethinking-run` skill: it keeps `.rethinking/mission.json` (goal, tasks, approvals) and the pane shows mission, progress, tasks and a highlighted DECISÃO NECESSÁRIA box only when a human decision is pending. The pane also has an orchestration tree (lead at the top, every subagent nested under whoever spawned it, with its type, model, current action and tool-call count), a timeline of how the agents overlap, arcs and a log for messages between agents, and an activity feed. A status line shows the live count while agents run, and a toast sums things up when the rethinking stands down.
+
+## Agents
+
+| Agent | Model | Tools | Role |
+| --- | --- | --- | --- |
+| `rethinking-architect` | Sonnet | read-only | Splits the task into steps and writes the TDD spec for each code step |
+| `rethinking-researcher` | Haiku | read-only | Gathers missing context |
+| `rethinking-developer` | Sonnet | read and write | Only agent that writes code: tests first, then the implementation |
+| `rethinking-tester` | Haiku | read and run | Runs tests and reports exact failures; never fixes |
+| `rethinking-reviewer` | Sonnet | read-only | Reviews the diff |
+| `rethinking-security` | Sonnet | read-only | Checks secrets, network, commands and permissions |
+
+## Mission flow (`rethinking-run`)
+
+1. **Plan**: the architect splits the task and, for each code step, specifies the tests to write first and the failure expected today.
+2. **TDD red**: the developer writes only those tests; the tester confirms they fail for the expected reason. A test that already passes, or fails on a syntax error, goes back to the developer. Steps with nothing testable (docs, config) are exempt, with the reason recorded.
+3. **Delegate**: the developer implements until the tests pass, without changing the agreed tests. At most 2 subagents run at once.
+4. **Validate (green)**: tester, reviewer and, when relevant, security.
+5. **Fix**: up to 2 rounds back to the developer, then it becomes a human decision.
+6. **Check the diff and deliver** in the final format (status, result, validation, changes, pending).
+
+Actions are classified as AUTO (done without asking), APPROVAL (the pane shows DECISÃO NECESSÁRIA and waits) or BLOCKED (never done: secrets, deletions). Merge is always done by a human.
 
 ## Install
 
@@ -15,7 +35,7 @@ In a Claude Code session (2.1.287 or later):
 /plugin install rethinking@<marketplace>
 ```
 
-Or load this folder for one session: `claude --plugin-dir /home/access/Work/swarm-custom`
+Or load this folder for one session: `claude --plugin-dir /home/access/Work/rethinking`
 
 ## What it reaches
 
@@ -23,6 +43,6 @@ Or load this folder for one session: `claude --plugin-dir /home/access/Work/swar
 | --- | --- | --- | --- | --- | --- |
 | rethinking | No | No | No | No | No |
 
-It reads agent state through `$.agent.list` and the `agent.spawn`, `tool.call`, `session.send` and `session.receive` events. Run `claude plugin validate ./rethinking` to list every event it hooks and every call it makes. See the [repository README](../README.md#security) for the full security notes.
+It reads agent state through `$.agent.list` and the `agent.spawn`, `tool.call`, `session.send` and `session.receive` events. Run `claude plugin validate .` to list every event it hooks and every call it makes.
 
-Part of [claude-code-mods](https://github.com/OneWave-AI/claude-code-mods) by [OneWave AI](https://www.onewave-ai.com). MIT licensed.
+Repositório: [menechini-ai/claude-code](https://github.com/menechini-ai/claude-code). Licença MIT.
