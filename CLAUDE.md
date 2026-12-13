@@ -9,6 +9,10 @@ Marketplace `menechini-ai` com plugins do Claude Code.
 - `docs/specs/` e `docs/plans/`: design e plano de cada mudança, com data no nome.
 - `scripts/`: checagens que rodam à mão e no CI.
 
+## Regras
+
+Orientação por tipo de arquivo vive em `.claude/rules/` (`mods.md`, `plugins.md`, `testing.md`) e só é carregada ao editar arquivos daquele tipo.
+
 ## Verificação
 
 - `claude plugin validate .`: marketplace e plugin.
@@ -19,3 +23,4 @@ Marketplace `menechini-ai` com plugins do Claude Code.
 
 - Os tipos em `plugins/rethinking/.claude-plugin/types/` são gerados pelo Claude Code ao carregar o plugin com `--plugin-dir`; não são versionados.
 - README de plugin descreve o conteúdo e como rodar os testes; detalhe de design vai em `docs/`.
+- O CI (`.github/workflows/ci.yml`) roda validate, lint e security em todo PR.
