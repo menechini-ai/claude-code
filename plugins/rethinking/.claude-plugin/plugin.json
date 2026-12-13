@@ -8,10 +8,10 @@
     "name": "menechini-ai",
     "url": "https://github.com/menechini-ai"
   },
-  "homepage": "https://github.com/menechini-ai/claude-code",
+  "homepage": "https://github.com/menechini-ai/claude-code/tree/main/plugins/rethinking",
   "repository": "https://github.com/menechini-ai/claude-code",
   "displayName": "Rethinking",
   "icon": "./.claude-plugin/icon.png",
-  "documentationUrl": "https://github.com/menechini-ai/claude-code/blob/main/README.md",
+  "documentationUrl": "https://github.com/menechini-ai/claude-code/blob/main/plugins/rethinking/README.md",
   "supportUrl": "https://github.com/menechini-ai/claude-code/issues"
 }

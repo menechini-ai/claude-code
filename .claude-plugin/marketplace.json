@@ -1,0 +1,16 @@
+{
+  "$schema": "https://www.schemastore.org/claude-code-marketplace.json",
+  "name": "menechini-ai",
+  "description": "Plugins do Claude Code de menechini-ai",
+  "owner": {
+    "name": "menechini-ai",
+    "url": "https://github.com/menechini-ai"
+  },
+  "plugins": [
+    {
+      "name": "rethinking",
+      "description": "Mission control for subagents and agent teams: painel ao vivo, orquestrador com TDD e agentes especializados",
+      "source": "./plugins/rethinking"
+    }
+  ]
+}
