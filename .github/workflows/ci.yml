@@ -48,7 +48,7 @@ jobs:
       - name: Plugin tests
         run: |
           claude plugin test plugins/rethinking
-          node --test plugins/gitflow/scripts
+          node --test 'plugins/gitflow/scripts/*.test.mjs'
 
   lint:
     name: lint

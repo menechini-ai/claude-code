@@ -26,5 +26,5 @@ Reconhece `git -C <pasta>`, `cd <pasta> && git ...`, opções globais (`-c`, `--
 ## Testes
 
 ```bash
-node --test plugins/gitflow/scripts
+node --test 'plugins/gitflow/scripts/*.test.mjs'
 ```
