@@ -1,6 +1,7 @@
 /** Pure rethinking logic: no engine, so the tests can drive it directly. */
 
-import type { Agent, Approval, Beat, Mission, MissionTask, Msg } from '../types'
+import type { Agent, Beat, Msg } from '../types'
+import { shortTool } from './format'
 
 export const MAIN = 'main'
 const MAX_AGENTS = 60
@@ -177,152 +178,8 @@ export const peakConcurrency = (list: Agent[], now: number): number => {
   return peak
 }
 
-export const shortTool = (tool: string) => {
-  if (tool.startsWith('mcp__')) {
-    const parts = tool.split('__')
-    return parts[parts.length - 1] || tool
-  }
-  return tool
-}
-
-const base = (p: unknown) => (typeof p === 'string' ? p.split('/').filter(Boolean).pop() ?? p : '')
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
-const host = (u: unknown) => {
-  if (typeof u !== 'string') return ''
-  const m = /^https?:\/\/([^/]+)/.exec(u)
-  return m ? m[1]! : clip(u, 40)
-}
-
-/** A tool call in plain English. */
-export const labelOf = (tool: string, input: Record<string, unknown>): string => {
-  const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
-  switch (tool) {
-    case 'Bash':
-      return `running ${clip(s('description') || s('command').split('\n')[0]!, 60)}`
-    case 'Read':
-      return `reading ${base(input.file_path)}`
-    case 'Write':
-      return `writing ${base(input.file_path)}`
-    case 'Edit':
-    case 'MultiEdit':
-      return `editing ${base(input.file_path)}`
-    case 'NotebookEdit':
-      return `editing ${base(input.notebook_path)}`
-    case 'Grep':
-      return `searching for "${clip(s('pattern'), 36)}"`
-    case 'Glob':
-      return `finding ${clip(s('pattern'), 40)}`
-    case 'WebFetch':
-      return `fetching ${host(input.url)}`
-    case 'WebSearch':
-      return `searching the web: ${clip(s('query'), 40)}`
-    case 'Agent':
-    case 'Task':
-      return `delegating "${clip(s('description') || 'a task', 40)}"`
-    case 'SendMessage':
-      return `messaging ${clip(s('to') || s('recipient'), 24)}`
-    case 'TodoWrite':
-    case 'TaskCreate':
-    case 'TaskUpdate':
-      return 'updating the plan'
-    case 'Skill':
-      return `using skill ${clip(s('skill'), 30)}`
-    case 'SubagentHandback':
-      return 'entregando o resultado'
-    default:
-      return `calling ${clip(shortTool(tool), 40)}`
-  }
-}
-
-export const elapsed = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
-}
-
-export const ago = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 5) return 'now'
-  if (s < 60) return `${s}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m`
-  return `${Math.floor(s / 3600)}h`
-}
-
-export const shortModel = (m?: string) => {
-  if (!m) return ''
-  const hit = /(opus|sonnet|haiku|fable)[-\s]?(\d+(?:[-.]\d+)?)?/i.exec(m)
-  if (!hit) return clip(m, 14)
-  return `${hit[1]!.toLowerCase()}${hit[2] ? ` ${hit[2].replace('-', '.')}` : ''}`
-}
-
 export const statusWord = (status: string) => (isLive(status) ? 'live' : isFailed(status) ? status : status === 'completed' ? 'done' : status)
 
-export const MISSION_FILE = /(^|\/)\.rethinking\/mission\.json$/
-
-const TASK_STATES = ['pending', 'running', 'done', 'blocked']
-const STATUSES = ['running', 'done', 'partial', 'blocked']
-const DECISIONS = ['approved', 'rejected', 'adjusted']
-const str = (v: unknown, n = 200) => (typeof v === 'string' ? clip(v.replace(/\s+/g, ' ').trim(), n) : '')
-
-/** Read the mission file the orchestrator wrote. Anything malformed returns null (the pane keeps its last good one). */
-export const parseMission = (text: string): Mission | null => {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!raw || typeof raw !== 'object') return null
-  const o = raw as Record<string, unknown>
-  const goal = str(o.goal)
-  if (!goal) return null
-  const tasks: MissionTask[] = (Array.isArray(o.tasks) ? o.tasks : []).slice(0, 40).flatMap((t, i) => {
-    const r = (t ?? {}) as Record<string, unknown>
-    const title = str(r.title, 120)
-    if (!title) return []
-    const state = TASK_STATES.includes(r.state as string) ? (r.state as MissionTask['state']) : 'pending'
-    const depends = (Array.isArray(r.depends) ? r.depends : []).map(d => str(d, 20)).filter(Boolean).slice(0, 10)
-    return [{ id: str(r.id, 20) || String(i + 1), title, state, ...(depends.length ? { depends } : {}), ...(str(r.agent, 30) ? { agent: str(r.agent, 30) } : {}) }]
-  })
-  const approvals: Approval[] = (Array.isArray(o.approvals) ? o.approvals : []).slice(0, 20).flatMap((a, i) => {
-    const r = (a ?? {}) as Record<string, unknown>
-    const action = str(r.action)
-    if (!action) return []
-    return [
-      {
-        id: str(r.id, 20) || `a${i + 1}`,
-        action,
-        reason: str(r.reason),
-        impact: str(r.impact),
-        recommendation: str(r.recommendation),
-        ...(DECISIONS.includes(r.decision as string) ? { decision: r.decision as Approval['decision'] } : {}),
-      },
-    ]
-  })
-  const status = STATUSES.includes(o.status as string) ? (o.status as Mission['status']) : 'running'
-  return { goal, status, tasks, approvals, ...(str(o.result, 400) ? { result: str(o.result, 400) } : {}) }
-}
-
-/** Dependencies of a task that are not done yet (unknown ids count as not done). */
-export const waitingOn = (m: Mission, t: MissionTask): string[] => (t.depends ?? []).filter(d => m.tasks.find(x => x.id === d)?.state !== 'done')
-
-export const EDIT_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
-
-/** The file an edit tool call touches, if any. */
-export const fileOf = (tool: string, input: Record<string, unknown>): string | undefined => {
-  if (!EDIT_TOOLS.includes(tool)) return undefined
-  const p = input.file_path ?? input.notebook_path
-  return typeof p === 'string' && p ? p : undefined
-}
-
-export const pendingApprovals = (m: Mission | null): Approval[] => (m ? m.approvals.filter(a => !a.decision) : [])
-
-/** Done / total tasks, with a bar of `width` cells. */
-export const progress = (m: Mission | null, width = 20): { done: number; total: number; bar: string } => {
-  const total = m?.tasks.length ?? 0
-  const done = m?.tasks.filter(t => t.state === 'done').length ?? 0
-  const fill = total ? Math.round((done / total) * width) : 0
-  return { done, total, bar: '█'.repeat(fill) + '░'.repeat(width - fill) }
-}
+// Split out of this file; re-exported so existing imports keep working.
+export * from './format'
+export * from './mission'

@@ -6,18 +6,13 @@
  */
 
 import type { Agent, Beat, Lead, Msg } from '../types'
+import { BLUE, GOLD, GOLD_HI, INK, PAPER, RED } from './theme'
 import { ago, elapsed, isFailed, isLive, MAIN, nameOf, shortModel, statusWord, summary, tree } from './model'
 
 const W = 400
 const PAD = 16
 const PANEL = '#101a2f'
 const LINE = '#22304d'
-const BLUE = '#61A5FA'
-const GOLD = '#c2a87e'
-const GOLD_HI = '#d4a44a'
-const PAPER = '#E8E2D6'
-const RED = '#e5484d'
-const INK = '#0B1121'
 
 const RH = 42
 const IND = 18

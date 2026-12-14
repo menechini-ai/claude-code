@@ -107,7 +107,7 @@ export function check(command, cwd, branchOf) {
       continue
     }
     if (head === 'gh' && tokens[i + 1] === 'pr' && tokens[i + 2] === 'merge') {
-      return 'gh pr merge: quem aprova e faz o merge é o Adilson'
+      return 'gh pr merge: quem aprova e faz o merge é o usuário'
     }
     if (head !== 'git') continue
 
