@@ -1,6 +1,6 @@
 # Formato da spec
 
-Arquivo: `.rethinking/specs/spec-<AAAAMMDDHHmm>.md`. A pasta é local e fica fora do Git. Use o mesmo carimbo de data e hora em todos os arquivos da mesma missão.
+Arquivo: `.rethinking/plan/spec-<AAAAMMDDHHmm>.md`. A pasta é local e fica fora do Git. Use o mesmo carimbo de data e hora em todos os arquivos da mesma missão (`spec-`, `design-` e `review-` em `.rethinking/plan/`).
 
 ```
 # Spec: <título curto>
