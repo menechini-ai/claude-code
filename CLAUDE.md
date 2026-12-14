@@ -6,7 +6,7 @@ Marketplace `menechini-ai` com plugins do Claude Code.
 
 - `.claude-plugin/marketplace.json`: catálogo. Todo plugin em `plugins/` precisa de uma entrada aqui.
 - `plugins/<nome>/`: um plugin. `mod/` guarda o código TypeScript dos hooks e os testes (`*.test.ts`); `hooks/hooks.json` aponta para `../mod/register.tsx`.
-- `docs/specs/` e `docs/plans/`: design e plano de cada mudança, com data no nome.
+- `docs/`: notas locais de design e plano. Está no `.gitignore` e não é commitada.
 - `scripts/`: checagens que rodam à mão e no CI.
 
 ## Regras
@@ -23,5 +23,5 @@ Orientação por tipo de arquivo vive em `.claude/rules/` (`mods.md`, `plugins.m
 ## Convenções
 
 - Os tipos em `plugins/rethinking/.claude-plugin/types/` são gerados pelo Claude Code ao carregar o plugin com `--plugin-dir`; não são versionados.
-- README de plugin descreve o conteúdo e como rodar os testes; detalhe de design vai em `docs/`.
+- README de plugin descreve o conteúdo e como rodar os testes; detalhe de design e plano vai na descrição do PR.
 - O CI (`.github/workflows/ci.yml`) roda validate, lint e security em todo PR.
