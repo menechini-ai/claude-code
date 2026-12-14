@@ -6,7 +6,7 @@
 
 ## Problema
 
-O `rethinking-reviewer` e o `rethinking-security` devolvem uma lista em "ordem de gravidade", mas sem uma escala fixa. O orquestrador não sabe o que bloqueia a entrega e o que é só observação, e não sabe quanto confiar em cada achado. Resultado: ou tudo volta ao developer (gasto à toa), ou um achado fraco vira decisão para o Adilson.
+O `rethinking-reviewer` e o `rethinking-security` devolvem uma lista em "ordem de gravidade", mas sem uma escala fixa. O orquestrador não sabe o que bloqueia a entrega e o que é só observação, e não sabe quanto confiar em cada achado. Resultado: ou tudo volta ao developer (gasto à toa), ou um achado fraco vira decisão para o usuário.
 
 ## Objetivo
 
@@ -27,7 +27,7 @@ Uma linha por achado, na ordem da gravidade:
 ## O que o orquestrador faz
 
 - `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media`: volta ao `rethinking-developer` (máximo 2 voltas, como hoje).
-- `baixa`: não volta sozinho. Entra no resultado final como pendência; vira decisão do Adilson só se for `CRITICO`.
+- `baixa`: não volta sozinho. Entra no resultado final como pendência; vira decisão do usuário só se for `CRITICO`.
 - `INFO`: só aparece em "Pendências" do resultado, nunca bloqueia.
 - "não verificado": aparece em "Validação" do resultado final, para ninguém entender como aprovado.
 
