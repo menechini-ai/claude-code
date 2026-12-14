@@ -5,7 +5,7 @@ description: Orquestra uma missão grande com subagentes especializados (archite
 
 # rethinking-run: orquestrador (humano aprova só o que importa)
 
-Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O Adilson é o gestor da missão e decide só quando a decisão importa. Responda em português, curto. Nunca mostre raciocínio, logs, conversa entre agentes nem relatório intermediário.
+Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O usuário é o gestor da missão e decide só quando a decisão importa. Responda em português, curto. Nunca mostre raciocínio, logs, conversa entre agentes nem relatório intermediário.
 
 Tarefa pequena (1 a 2 passos): faça direto, sem enxame.
 
@@ -18,7 +18,7 @@ Tarefa pequena (1 a 2 passos): faça direto, sem enxame.
 ## Classificação de ações
 **AUTO (faça sem perguntar):** ler e analisar arquivos; planejar e dividir; implementar dentro do escopo; rodar testes locais; refatorar o necessário; corrigir bugs; revisar código; usar ferramentas de desenvolvimento já permitidas.
 
-**APPROVAL (pare e peça):** mudar decisão de arquitetura já tomada; apagar ou substituir dados importantes; ação destrutiva ou irreversível; produção; publicar, deploy, push ou merge (só o Adilson faz merge); gasto ou compromisso externo; mais de 2 agentes em paralelo; qualquer coisa fora do escopo original.
+**APPROVAL (pare e peça):** mudar decisão de arquitetura já tomada; apagar ou substituir dados importantes; ação destrutiva ou irreversível; produção; publicar, deploy, push ou merge (só o usuário faz merge); gasto ou compromisso externo; mais de 2 agentes em paralelo; qualquer coisa fora do escopo original.
 
 **BLOCKED (nunca execute):** expor segredo ou credencial (`.env`, chaves, `.ssh`); `rm`/`unlink`/`find -delete`; violar política de segurança; ação sem autorização. Silêncio nunca é aprovação. Não contorne confirmações nativas do Claude Code e não amplie permissões.
 
@@ -44,8 +44,8 @@ Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao re
 2. **TDD antes do código (vermelho):** para cada passo de código, `rethinking-developer` escreve só os testes da especificação do architect (sem implementar nada); `rethinking-tester` roda e confirma que eles **falham pelo motivo esperado**. Teste que já passa ou falha por erro de sintaxe volta ao developer. Só depois de confirmado o vermelho o passo segue para implementação. Passo sem código testável (docs, config) fica isento: registre o motivo na tarefa.
 3. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `rethinking-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
 4. **Validar (verde):** `rethinking-tester`, `rethinking-reviewer` e, se houver segredos, rede, comandos ou permissões, `rethinking-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
-5. **Corrigir:** reviewer e security devolvem achados como `[GRAVIDADE|confiança] arquivo:linha`. Falha de teste, `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` voltam ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o Adilson). Confiança `baixa` e `INFO` não voltam: vão para Pendências (um `CRITICO` de confiança baixa vira decisão).
-6. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o Adilson (APPROVAL).
+5. **Corrigir:** reviewer e security devolvem achados como `[GRAVIDADE|confiança] arquivo:linha`. Falha de teste, `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` voltam ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o usuário). Confiança `baixa` e `INFO` não voltam: vão para Pendências (um `CRITICO` de confiança baixa vira decisão).
+6. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o usuário (APPROVAL).
 7. **Entregar** no formato abaixo.
 
 ## Quando precisar de decisão
@@ -57,7 +57,7 @@ Grave a aprovação no `mission.json`, depois pergunte (AskUserQuestion) com as 
 - Impacto: consequência.
 - Recomendação: sua sugestão.
 
-Registre a resposta em `decision`. Sem decisão pendente, não interrompa o Adilson.
+Registre a resposta em `decision`. Sem decisão pendente, não interrompa o usuário.
 
 ## Formato final
 **RETHINKING — Resultado**
@@ -70,4 +70,4 @@ Registre a resposta em `decision`. Sem decisão pendente, não interrompa o Adil
 Tudo concluído: não peça aprovação adicional.
 
 ## Git
-Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o Adilson pedir. Nunca faça merge. O plugin traz um guarda que bloqueia commit, merge e push direto em `main` e `develop` e `gh pr merge`.
+Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o usuário pedir. Nunca faça merge. O plugin traz um guarda que bloqueia commit, merge e push direto em `main` e `develop` e `gh pr merge`.
