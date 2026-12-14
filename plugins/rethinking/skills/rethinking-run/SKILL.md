@@ -39,6 +39,7 @@ Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o
 Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao receber uma decisão, e no fim. Sem `decision`, a aprovação aparece destacada no painel. Se `.rethinking/` não estiver no `.gitignore`, avise (não commite esse arquivo).
 
 ## Fluxo
+0. **Branch:** confira `git branch --show-current`. Se for `main` ou `develop`, pare e peça uma `feature/*` saída de `develop` (o guarda de gitflow do plugin bloqueia commit nelas).
 1. **Planejar:** `rethinking-architect` divide a tarefa (e `rethinking-researcher` em paralelo, se faltar contexto). Escreva o plano no `mission.json`. Se tudo for AUTO e dentro dos limites, siga sem esperar "pode".
 2. **TDD antes do código (vermelho):** para cada passo de código, `rethinking-developer` escreve só os testes da especificação do architect (sem implementar nada); `rethinking-tester` roda e confirma que eles **falham pelo motivo esperado**. Teste que já passa ou falha por erro de sintaxe volta ao developer. Só depois de confirmado o vermelho o passo segue para implementação. Passo sem código testável (docs, config) fica isento: registre o motivo na tarefa.
 3. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `rethinking-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
@@ -69,4 +70,4 @@ Registre a resposta em `decision`. Sem decisão pendente, não interrompa o Adil
 Tudo concluído: não peça aprovação adicional.
 
 ## Git
-Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o Adilson pedir. Nunca faça merge.
+Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o Adilson pedir. Nunca faça merge. O plugin traz um guarda que bloqueia commit, merge e push direto em `main` e `develop` e `gh pr merge`.
