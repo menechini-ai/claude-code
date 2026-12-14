@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Agent, Beat, Lead, Mission, Msg } from '../types'
+import type { Agent, Beat, Lead, Limit, Mission, Msg } from '../types'
+import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import {
   addBeat,
@@ -50,6 +51,8 @@ const beatsAtom = atom({ plugin: 'rethinking', key: 'beats' } as const, [] as Be
 const missionAtom = atom({ plugin: 'rethinking', key: 'mission' } as const, null as Mission | null)
 const selectedAtom = atom({ plugin: 'rethinking', key: 'selected' } as const, null as string | null)
 const tickAtom = atom({ plugin: 'rethinking', key: 'tick' } as const, 0)
+const limitsAtom = atom({ plugin: 'rethinking', key: 'limits' } as const, [] as Limit[])
+const announcedAtom = atom({ plugin: 'rethinking', key: 'announced' } as const, {} as Record<string, { band: number; resetsAt: string }>)
 
 let lastStatus: string | undefined
 let wasLive = 0
@@ -82,9 +85,14 @@ const pushStatus = async ($: EngineInterface) => {
 const poll = async ($: EngineInterface) => {
   const now = await $.clock.now()
   const listed = await $.agent.list().catch(() => [])
-  const prev = await read($, agentsAtom)
-  const { agents, finished } = reconcile(prev, listed, now)
-  if (JSON.stringify(agents) !== JSON.stringify(prev)) await update($, agentsAtom, () => agents)
+  // Reconcile inside `update`: it hands over the current list and retries on a version miss, so a
+  // tool call recorded by a hook while this poll runs is merged, never overwritten by a stale copy.
+  let finished: Agent[] = []
+  const agents = await update($, agentsAtom, current => {
+    const r = reconcile(current, listed, now)
+    finished = r.finished
+    return JSON.stringify(r.agents) === JSON.stringify(current) ? current : r.agents
+  })
   for (const a of finished) await beat($, a.name || a.label, isFailed(a.status) ? 'fail' : 'done', `${statusWord(a.status)} in ${elapsed(now - a.startedAt)}, ${a.tools} tool calls`)
   if (agents.some(a => isLive(a.status))) await update($, tickAtom, n => n + 1)
   await pushStatus($)
@@ -167,7 +175,7 @@ export const register: Register = on => {
       await pushStatus($)
     }
     return r
-  })
+  }).catch(($, e, next) => next(e))
 
   // Every tool call, in whichever loop: what each agent is doing right now.
   on('tool.call', async ($, e, next) => {
@@ -212,7 +220,7 @@ export const register: Register = on => {
         }
       }
     }
-  })
+  }).catch(($, e, next) => next(e))
 
   // Messages between agents, as they leave.
   on('session.send', async ($, e, next) => {
@@ -226,7 +234,7 @@ export const register: Register = on => {
       await beat($, nameOf(agents, from), 'msg', `→ ${nameOf(agents, to)}: ${e.text.replace(/\s+/g, ' ')}`)
     }
     return r
-  })
+  }).catch(($, e, next) => next(e))
 
   // Teammates in their own panes write to the team inbox; this process never saw them send.
   on('session.receive', async ($, e, next) => {
@@ -241,6 +249,37 @@ export const register: Register = on => {
       await beat($, o.teammate, 'msg', `→ ${nameOf(agents, to)}: ${e.text.replace(/\s+/g, ' ')}`)
     }
     return r
+  }).catch(($, e, next) => next(e))
+
+  // The plan's rate-limit windows: shown in the pane, and announced to the model once per band.
+  on('session.measure', async ($, e, next) => {
+    if (!e.changed.includes('rateLimits')) return next(e)
+    await update($, limitsAtom, () => e.rateLimits)
+    const prev = await read($, announcedAtom)
+    const { announced, crossings } = evaluate(e.rateLimits, prev, await $.clock.now())
+    if (crossings.length === 0) {
+      await update($, announcedAtom, () => announced)
+      await update($, tickAtom, n => n + 1)
+      return next(e)
+    }
+    const text = crossings.map(c => c.message).join('\n\n')
+    const sent = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }).then(
+      r => r.deny === undefined,
+      () => false,
+    )
+    // A refused append leaves the bands unannounced, so the next measurement retries.
+    if (sent) {
+      await update($, announcedAtom, () => announced)
+      for (const c of crossings) await beat($, 'plano', 'deny', `limite ${c.kind === 'five_hour' ? '5h' : '7d'} em ${Math.round(c.percentUsed)}%`)
+    }
+    await update($, tickAtom, n => n + 1)
+    return next(e)
+  })
+
+  // /clear and /resume start a new conversation without a session.start, so the bands re-arm here.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') await update($, announcedAtom, () => ({}))
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -267,6 +306,7 @@ export const register: Register = on => {
     const beats = await read($, beatsAtom)
     const mission = await read($, missionAtom)
     const selected = await read($, selectedAtom)
+    const limits = await read($, limitsAtom)
     const clear = () => {
       void (async () => {
         const live = (await read($, agentsAtom)).filter(a => isLive(a.status))
@@ -372,8 +412,15 @@ export const register: Register = on => {
     const mark = { done: '✓', running: '●', blocked: '✗', pending: '·' } as const
     const markColor = { done: GREEN, running: BLUE, blocked: RED, pending: undefined } as const
 
+    const lim = limitLine(limits)
     return (
       <Box flexDirection="column" paddingX={1}>
+        {lim.text !== '' && (
+          <Text>
+            <Text dimColor>{'LIMITE DO PLANO  '}</Text>
+            <Text color={lim.level === 'full' ? RED : lim.level === 'warn' ? GOLD_HI : undefined} bold={lim.level !== 'ok'}>{lim.text}</Text>
+          </Text>
+        )}
         {mission && (
           <Box flexDirection="column" marginBottom={1}>
             <Box justifyContent="space-between">

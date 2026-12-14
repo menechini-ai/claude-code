@@ -60,6 +60,9 @@ export type Mission = {
   result?: string
 }
 
+/** One rate-limit window of the plan, as the engine reports it. */
+export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+
 declare module 'claude-code' {
   interface PluginState {
     rethinking: {
@@ -70,6 +73,8 @@ declare module 'claude-code' {
       tick: number
       selected: string | null
       mission: Mission | null
+      limits: Limit[]
+      announced: Record<string, { band: number; resetsAt: string }>
     }
   }
 }

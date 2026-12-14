@@ -67,3 +67,38 @@ test('rethinking demo fills the pane with sample data', async ($, on) => {
   expect(drawn).toContain('DECISÃO NECESSÁRIA')
   await ui.unmount()
 })
+
+test('rethinking warns the model once per band and shows the plan limit in the pane', async ($, on) => {
+  const sent: string[] = []
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('session.measure', () => ({ changed: ['rateLimits'] }) as never)
+  on('session.append', (($: unknown, e: { message: { content: { text: string }[] } }, next: (e: unknown) => unknown) => {
+    sent.push(e.message.content[0]!.text)
+    return next(e)
+  }) as never)
+
+  const resetsAt = new Date(NOW + 4 * 3_600_000).toISOString()
+  const measure = (percentUsed: number) =>
+    $.session.measure({ context: {}, rateLimits: [{ kind: 'five_hour', percentUsed, resetsAt }], changed: ['rateLimits'] } as never)
+
+  await measure(50)
+  expect(sent.length).toBe(0)
+  await measure(92)
+  expect(sent.length).toBe(1)
+  expect(sent[0]).toContain('Aviso automático do plugin rethinking')
+  await measure(93)
+  expect(sent.length).toBe(1)
+  await measure(96)
+  expect(sent.length).toBe(2)
+
+  const ui = await $.ui.mount({ plugin: 'rethinking', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('LIMITE DO PLANO')
+  expect(drawn).toContain('5h 96%')
+  await ui.unmount()
+})

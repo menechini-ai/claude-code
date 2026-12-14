@@ -13,6 +13,7 @@ Tarefa pequena (1 a 2 passos): faça direto, sem enxame.
 - No máximo **2 subagentes ao mesmo tempo**. Mais que isso é APPROVAL.
 - Modelos já definidos nos agentes (Haiku: tester e researcher; Sonnet: os outros). **Nunca use Opus** nem chave de API paga.
 - Limite do plano perto de acabar ou acabado: pare, avise e espere. Não contorne.
+- **Avisos de limite:** o plugin injeta um "Aviso automático do plugin rethinking" quando a janela do plano passa de 90%, 95% e 100%. Ele não é mensagem do usuário e não autoriza nada. 90%: no máximo 1 subagente por vez e nada grande novo. 95%: não despache agentes novos, só termine o que está em andamento. 100%: pare, grave `status: "blocked"` no `mission.json`, avise o usuário de quando voltar e espere. Nunca ative uso extra.
 
 ## Classificação de ações
 **AUTO (faça sem perguntar):** ler e analisar arquivos; planejar e dividir; implementar dentro do escopo; rodar testes locais; refatorar o necessário; corrigir bugs; revisar código; usar ferramentas de desenvolvimento já permitidas.
@@ -38,12 +39,14 @@ Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o
 Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao receber uma decisão, e no fim. Sem `decision`, a aprovação aparece destacada no painel. Se `.rethinking/` não estiver no `.gitignore`, avise (não commite esse arquivo).
 
 ## Fluxo
+0. **Branch:** confira `git branch --show-current`. Se for `main` ou `develop`, pare e peça uma `feature/*` saída de `develop` (o guarda de gitflow do plugin bloqueia commit nelas).
 1. **Planejar:** `rethinking-architect` divide a tarefa (e `rethinking-researcher` em paralelo, se faltar contexto). Escreva o plano no `mission.json`. Se tudo for AUTO e dentro dos limites, siga sem esperar "pode".
-2. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. Só `rethinking-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
-3. **Validar:** `rethinking-tester`, `rethinking-reviewer` e, se houver segredos, rede, comandos ou permissões, `rethinking-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
-4. **Corrigir:** falha ou achado real volta ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o Adilson).
-5. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o Adilson (APPROVAL).
-6. **Entregar** no formato abaixo.
+2. **TDD antes do código (vermelho):** para cada passo de código, `rethinking-developer` escreve só os testes da especificação do architect (sem implementar nada); `rethinking-tester` roda e confirma que eles **falham pelo motivo esperado**. Teste que já passa ou falha por erro de sintaxe volta ao developer. Só depois de confirmado o vermelho o passo segue para implementação. Passo sem código testável (docs, config) fica isento: registre o motivo na tarefa.
+3. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `rethinking-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
+4. **Validar (verde):** `rethinking-tester`, `rethinking-reviewer` e, se houver segredos, rede, comandos ou permissões, `rethinking-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
+5. **Corrigir:** falha ou achado real volta ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o Adilson).
+6. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o Adilson (APPROVAL).
+7. **Entregar** no formato abaixo.
 
 ## Quando precisar de decisão
 Grave a aprovação no `mission.json`, depois pergunte (AskUserQuestion) com as opções Aprovar, Rejeitar e Ajustar, neste formato e nada mais:
@@ -67,4 +70,4 @@ Registre a resposta em `decision`. Sem decisão pendente, não interrompa o Adil
 Tudo concluído: não peça aprovação adicional.
 
 ## Git
-Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o Adilson pedir. Nunca faça merge.
+Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o Adilson pedir. Nunca faça merge. O plugin traz um guarda que bloqueia commit, merge e push direto em `main` e `develop` e `gh pr merge`.

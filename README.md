@@ -1,28 +1,31 @@
-# rethinking
+# claude-code
 
-Mission control for subagents and agent teams: who is running, what each is doing, who spawned whom, who is talking to whom, and how they overlap.
+Marketplace de plugins do Claude Code de [menechini-ai](https://github.com/menechini-ai).
 
-![rethinking](../screenshots/rethinking.png)
+## Instalação
 
-`/rethinking` opens a live pane. Run a mission with the `rethinking-run` skill: it keeps `.rethinking/mission.json` (goal, tasks, approvals) and the pane shows mission, progress, tasks and a highlighted DECISÃO NECESSÁRIA box only when a human decision is pending. The pane also has an orchestration tree (lead at the top, every subagent nested under whoever spawned it, with its type, model, current action and tool-call count), a timeline of how the agents overlap, arcs and a log for messages between agents, and an activity feed. A status line shows the live count while agents run, and a toast sums things up when the rethinking stands down.
-
-## Install
-
-In a Claude Code session (2.1.287 or later):
+No Claude Code (2.1.287 ou superior):
 
 ```
-/plugin marketplace add <pasta-ou-repositorio>
-/plugin install rethinking@<marketplace>
+/plugin marketplace add menechini-ai/claude-code
+/plugin install rethinking@menechini-ai
 ```
 
-Or load this folder for one session: `claude --plugin-dir /home/access/Work/swarm-custom`
+## Plugins
 
-## What it reaches
+- [`rethinking`](plugins/rethinking/): mission control para subagentes, com painel `/rethinking`, orquestrador `rethinking-run` com TDD e seis agentes especializados e um guarda de gitflow que bloqueia commit, merge e push direto em `main` e `develop`.
 
-| Mod | Network | Runs processes | Files | Calls a model | Sends data anywhere |
-| --- | --- | --- | --- | --- | --- |
-| rethinking | No | No | No | No | No |
+## Desenvolvimento
 
-It reads agent state through `$.agent.list` and the `agent.spawn`, `tool.call`, `session.send` and `session.receive` events. Run `claude plugin validate ./rethinking` to list every event it hooks and every call it makes. See the [repository README](../README.md#security) for the full security notes.
+```bash
+claude --plugin-dir ./plugins/rethinking     # carrega só este plugin na sessão
+claude plugin validate .                     # valida marketplace e plugin
+claude plugin test plugins/rethinking        # roda os testes do mod
+node scripts/check-gating-catch.mjs plugins/rethinking   # hooks de bloqueio sem .catch
+```
 
-Part of [claude-code-mods](https://github.com/OneWave-AI/claude-code-mods) by [OneWave AI](https://www.onewave-ai.com). MIT licensed.
+Estrutura e convenções: [`CLAUDE.md`](CLAUDE.md). Documentos de design e planos: [`docs/`](docs/).
+
+## Licença
+
+MIT. Veja [`LICENSE`](LICENSE).

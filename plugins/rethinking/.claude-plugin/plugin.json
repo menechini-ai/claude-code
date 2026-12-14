@@ -1,0 +1,17 @@
+{
+  "name": "rethinking",
+  "version": "0.1.0",
+  "description": "Mission control for subagents and agent teams: who is running, what each is doing, who spawned whom, who is talking to whom, and how they overlap",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "author": {
+    "name": "menechini-ai",
+    "url": "https://github.com/menechini-ai"
+  },
+  "homepage": "https://github.com/menechini-ai/claude-code/tree/main/plugins/rethinking",
+  "repository": "https://github.com/menechini-ai/claude-code",
+  "displayName": "Rethinking",
+  "icon": "./.claude-plugin/icon.png",
+  "documentationUrl": "https://github.com/menechini-ai/claude-code/blob/main/plugins/rethinking/README.md",
+  "supportUrl": "https://github.com/menechini-ai/claude-code/issues"
+}
