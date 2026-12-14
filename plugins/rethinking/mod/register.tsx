@@ -85,9 +85,14 @@ const pushStatus = async ($: EngineInterface) => {
 const poll = async ($: EngineInterface) => {
   const now = await $.clock.now()
   const listed = await $.agent.list().catch(() => [])
-  const prev = await read($, agentsAtom)
-  const { agents, finished } = reconcile(prev, listed, now)
-  if (JSON.stringify(agents) !== JSON.stringify(prev)) await update($, agentsAtom, () => agents)
+  // Reconcile inside `update`: it hands over the current list and retries on a version miss, so a
+  // tool call recorded by a hook while this poll runs is merged, never overwritten by a stale copy.
+  let finished: Agent[] = []
+  const agents = await update($, agentsAtom, current => {
+    const r = reconcile(current, listed, now)
+    finished = r.finished
+    return JSON.stringify(r.agents) === JSON.stringify(current) ? current : r.agents
+  })
   for (const a of finished) await beat($, a.name || a.label, isFailed(a.status) ? 'fail' : 'done', `${statusWord(a.status)} in ${elapsed(now - a.startedAt)}, ${a.tools} tool calls`)
   if (agents.some(a => isLive(a.status))) await update($, tickAtom, n => n + 1)
   await pushStatus($)
