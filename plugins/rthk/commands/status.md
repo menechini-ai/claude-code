@@ -14,8 +14,10 @@ Missão: <goal>
 Status: <status>
 Tarefas: <n> done, <n> running, <n> pending, <n> blocked
 Decisão pendente: <ação da primeira aprovação sem "decision">  (ou "nenhuma")
-Resultado: <result, só se existir>
+Resultado: <result>
 ```
+
+A linha "Resultado" só entra quando `result` existir e não for vazio; sem ele, omita a linha inteira (não escreva "nenhum").
 
 3. Se `.rethinking/plan/` tiver arquivos, acrescente uma linha: "Plano: <arquivo mais recente>".
 4. Termine com uma dica: `/rthk:tasks` para o detalhe das tarefas, `/rthk` para o painel ao vivo.
