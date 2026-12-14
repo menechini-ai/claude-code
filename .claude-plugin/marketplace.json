@@ -8,9 +8,9 @@
   },
   "plugins": [
     {
-      "name": "rethinking",
+      "name": "rthk",
       "description": "Mission control para subagentes: painel ao vivo, orquestrador com TDD, agentes especializados e guarda de gitflow (bloqueia commit, merge e push direto em main e develop)",
-      "source": "./plugins/rethinking"
+      "source": "./plugins/rthk"
     }
   ]
 }

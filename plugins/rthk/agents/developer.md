@@ -1,5 +1,5 @@
 ---
-name: rthk-developer
+name: developer
 description: Implementa a mudança de código pedida. É o único agente do enxame que escreve arquivos de código.
 model: sonnet
 tools: Read, Glob, Grep, Edit, Write, Bash

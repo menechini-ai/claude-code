@@ -43,7 +43,7 @@ test('a poll keeps a tool call recorded while it was running', async ($, on) => 
 
   await $.command.run(RUN as never)
   await Promise.all([$.command.run(RUN as never), $.tool.call({ tool: 'Read', agentId: 'a1', file_path: '/x' } as never)])
-  const ui = await $.ui.mount({ plugin: 'rethinking', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+  const ui = await $.ui.mount({ plugin: 'rthk', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('1 chamadas')
   await ui.unmount()

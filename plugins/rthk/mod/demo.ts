@@ -10,9 +10,9 @@ export const demoData = (now: number): { agents: Agent[]; mission: Mission } => 
     ...extra,
   })
   const agents: Agent[] = [
-    mk('d1', 'Plano de divisão dos módulos', 'rethinking:rthk-architect', 'completed', 9, 120000, { log: ['lendo model.ts', 'buscando "tree"', 'lendo register.tsx'], result: 'Plano: 3 passos.\n1. model.ts\n2. register.tsx\n3. testes' }),
-    mk('d2', 'Implementar a tela de detalhes', 'rethinking:rthk-developer', 'running', 14, 70000, { doing: 'editando register.tsx', files: ['hooks/register.tsx', 'hooks/model.ts'], log: ['lendo register.tsx', 'editando register.tsx'] }),
-    mk('d3', 'Rodar os testes', 'rethinking:rthk-tester', 'running', 3, 20000, { doing: 'rodando claude plugin test' }),
+    mk('d1', 'Plano de divisão dos módulos', 'rthk:architect', 'completed', 9, 120000, { log: ['lendo model.ts', 'buscando "tree"', 'lendo register.tsx'], result: 'Plano: 3 passos.\n1. model.ts\n2. register.tsx\n3. testes' }),
+    mk('d2', 'Implementar a tela de detalhes', 'rthk:developer', 'running', 14, 70000, { doing: 'editando register.tsx', files: ['hooks/register.tsx', 'hooks/model.ts'], log: ['lendo register.tsx', 'editando register.tsx'] }),
+    mk('d3', 'Rodar os testes', 'rthk:tester', 'running', 3, 20000, { doing: 'rodando claude plugin test' }),
   ]
   const mission: Mission = {
     goal: 'Tela de detalhes por etapa',

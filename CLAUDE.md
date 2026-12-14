@@ -16,12 +16,12 @@ Orientação por tipo de arquivo vive em `.claude/rules/` (`mods.md`, `plugins.m
 ## Verificação
 
 - `claude plugin validate .`: marketplace e plugin.
-- `claude plugin test plugins/rethinking`: testes do mod (não precisa de Bun).
-- `node --test 'plugins/rethinking/scripts/*.test.mjs'`: testes do guarda de gitflow do plugin `rethinking`.
-- `node scripts/check-gating-catch.mjs plugins/rethinking`: todo hook de bloqueio (`agent.spawn`, `tool.call`, `session.send`, `session.receive`) precisa de `.catch`. Um hook que falha é ignorado; o `.catch` decide se a ação passa ou é recusada.
+- `claude plugin test plugins/rthk`: testes do mod (não precisa de Bun).
+- `node --test 'plugins/rthk/scripts/*.test.mjs'`: testes do guarda de gitflow do plugin `rthk`.
+- `node scripts/check-gating-catch.mjs plugins/rthk`: todo hook de bloqueio (`agent.spawn`, `tool.call`, `session.send`, `session.receive`) precisa de `.catch`. Um hook que falha é ignorado; o `.catch` decide se a ação passa ou é recusada.
 
 ## Convenções
 
-- Os tipos em `plugins/rethinking/.claude-plugin/types/` são gerados pelo Claude Code ao carregar o plugin com `--plugin-dir`; não são versionados.
+- Os tipos em `plugins/rthk/.claude-plugin/types/` são gerados pelo Claude Code ao carregar o plugin com `--plugin-dir`; não são versionados.
 - README de plugin descreve o conteúdo e como rodar os testes; detalhe de design e plano vai na descrição do PR.
 - O CI (`.github/workflows/ci.yml`) roda validate, lint e security em todo PR.
