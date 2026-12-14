@@ -20,7 +20,7 @@ Mission control for subagents and agent teams: who is running, what each is doin
 1. **Plan**: the architect splits the task and, for each code step, specifies the tests to write first and the failure expected today.
 2. **TDD red**: the developer writes only those tests; the tester confirms they fail for the expected reason. A test that already passes, or fails on a syntax error, goes back to the developer. Steps with nothing testable (docs, config) are exempt, with the reason recorded.
 3. **Delegate**: the developer implements until the tests pass, without changing the agreed tests. At most 2 subagents run at once.
-4. **Validate (green)**: tester, reviewer and, when relevant, security.
+4. **Validate (green)**: tester, reviewer and, when relevant, security. Reviewer and security report findings as `[SEVERITY|confidence] file:line` (`CRITICO`, `IMPORTANTE`, `INFO`; confidence `alta`, `media`, `baixa`) and write `não verificado: X` for anything they could not check. Only confirmed serious findings go back to the developer; the rest are listed as pending.
 5. **Fix**: up to 2 rounds back to the developer, then it becomes a human decision.
 6. **Check the diff and deliver** in the final format (status, result, validation, changes, pending).
 
