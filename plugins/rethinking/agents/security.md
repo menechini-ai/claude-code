@@ -1,5 +1,5 @@
 ---
-name: rethinking-security
+name: rthk-security
 description: Confere lint e segurança de uma mudança seguindo boas práticas (OWASP, CWE): segredos, injeção, permissões, dependências. Não altera código.
 model: sonnet
 tools: Read, Glob, Grep, Bash
