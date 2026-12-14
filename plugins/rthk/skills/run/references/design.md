@@ -2,7 +2,7 @@
 
 Só entra quando um passo muda interface pública, dados (formato, esquema) ou a arquitetura. Passo que não toca nisso não leva design.
 
-Arquivo: `.rethinking/plan/design-<AAAAMMDDHHmm>.md`, com o mesmo carimbo da spec. O `rthk-architect` devolve o texto; o orquestrador grava.
+Arquivo: `.rethinking/plan/design-<AAAAMMDDHHmm>.md`, com o mesmo carimbo da spec. O `architect` devolve o texto; o orquestrador grava.
 
 ```
 # Design: <título curto>

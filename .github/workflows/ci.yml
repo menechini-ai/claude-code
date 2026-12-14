@@ -39,15 +39,15 @@ jobs:
       - name: Validate marketplace and plugin
         run: |
           claude plugin validate .
-          claude plugin validate plugins/rethinking
+          claude plugin validate plugins/rthk
 
       - name: Gating hooks have .catch
-        run: node scripts/check-gating-catch.mjs plugins/rethinking
+        run: node scripts/check-gating-catch.mjs plugins/rthk
 
       - name: Plugin tests
         run: |
-          claude plugin test plugins/rethinking
-          node --test 'plugins/rethinking/scripts/*.test.mjs'
+          claude plugin test plugins/rthk
+          node --test 'plugins/rthk/scripts/*.test.mjs'
 
   lint:
     name: lint
@@ -69,10 +69,10 @@ jobs:
       - name: Scripts have valid syntax
         run: |
           node --check scripts/check-gating-catch.mjs
-          node --check plugins/rethinking/scripts/guard.mjs
+          node --check plugins/rthk/scripts/guard.mjs
 
       - name: Lint TypeScript (oxlint)
-        run: npx --yes "oxlint@${OXLINT_VERSION}" plugins/rethinking/mod plugins/rethinking/scripts scripts
+        run: npx --yes "oxlint@${OXLINT_VERSION}" plugins/rthk/mod plugins/rthk/scripts scripts
 
   security:
     name: security

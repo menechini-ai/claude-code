@@ -16,7 +16,7 @@ test('a burst past 90% announces once, then stays quiet until the next band', as
   const limit = { kind: 'five_hour', percentUsed: 92, resetsAt: reset(4.5) }
   const first = evaluate([limit], {}, NOW)
   expect(first.crossings.map(c => c.threshold)).toEqual([90])
-  expect(first.crossings[0]!.message).toContain('Aviso automático do plugin rethinking')
+  expect(first.crossings[0]!.message).toContain('Aviso automático do plugin rthk')
   const again = evaluate([limit], first.announced, NOW)
   expect(again.crossings).toEqual([])
   const next = evaluate([{ ...limit, percentUsed: 96 }], first.announced, NOW)

@@ -1,6 +1,6 @@
 # Formato da revisão
 
-O `rthk-reviewer` devolve o relatório como texto, só leitura. O orquestrador grava em `.rethinking/plan/review-<AAAAMMDDHHmm>.md`, com o mesmo carimbo da spec. Rodadas de correção reaproveitam o arquivo e acrescentam uma seção "Rodada N".
+O `reviewer` devolve o relatório como texto, só leitura. O orquestrador grava em `.rethinking/plan/review-<AAAAMMDDHHmm>.md`, com o mesmo carimbo da spec. Rodadas de correção reaproveitam o arquivo e acrescentam uma seção "Rodada N".
 
 ```
 # Revisão: <título curto>

@@ -1,4 +1,4 @@
-# rethinking
+# rthk
 
 Mission control para subagentes e times de agentes no Claude Code: quem está rodando, o que cada um faz, quem iniciou quem, quem conversa com quem e como as tarefas se sobrepõem. Inclui um orquestrador que planeja, pede a sua aprovação da spec, escreve os testes primeiro, implementa, valida e entrega, além de um guarda que protege `main` e `develop`.
 
@@ -10,13 +10,13 @@ No Claude Code (2.1.287 ou superior):
 
 ```
 /plugin marketplace add menechini-ai/claude-code
-/plugin install rethinking@menechini-ai
+/plugin install rthk@menechini-ai
 /reload-plugins
 ```
 
-Para testar sem instalar: `claude --plugin-dir ./plugins/rethinking`.
+Para testar sem instalar: `claude --plugin-dir ./plugins/rthk`.
 
-Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `gitflow` e use só o `rethinking`.
+Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `gitflow` e use só o `rthk`.
 
 ## Como usar
 
@@ -24,7 +24,12 @@ Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `
 | --- | --- |
 | `/rthk` | Abre o painel ao vivo. |
 | `/rthk demo` | Abre o painel com dados de exemplo, sem gastar agentes. |
-| `/rethinking:rthk-run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
+| `/rthk:run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
+| `/rthk:status` | Resumo da missão atual: objetivo, status, tarefas por estado e decisão pendente. |
+| `/rthk:tasks` | Lista as tarefas da missão (agente, estado, dependências) e as da spec mais recente. |
+| `/rthk:doctor` | Confere branch, pastas locais, missão e arquivos do plugin. |
+
+`/rthk:status`, `/rthk:tasks` e `/rthk:doctor` só leem arquivos locais (`.rethinking/`) e rodam no modelo Haiku. O painel continua em `/rthk`, porque comandos registrados pelo mod não aceitam `:` no nome.
 
 O painel mostra a missão e o progresso, a árvore de agentes (o principal no topo e cada subagente sob quem o iniciou, com tipo, modelo, ação atual e chamadas de ferramenta), a linha do tempo de sobreposição, as mensagens entre agentes e o feed de atividade. A caixa **DECISÃO NECESSÁRIA** só aparece quando existe uma decisão sua pendente. Uma linha de status mostra a contagem ao vivo e um aviso resume tudo quando o time termina.
 
@@ -35,7 +40,7 @@ especificar -> portão da spec (você aprova) -> testes primeiro (vermelho)
            -> implementar (verde) -> validar -> corrigir -> entregar
 ```
 
-1. **Especificar:** o `architect` confirma o objetivo e as premissas (uma única pergunta se algo essencial for ambíguo) e devolve a spec. O orquestrador grava em `.rethinking/plan/` (formato em `skills/rthk-run/references/spec.md`): requisitos, cenários **BDD** (descrever o comportamento em frases "Dado, quando, então"), critérios de aceitação, testes ligados a cada critério e tarefas.
+1. **Especificar:** o `architect` confirma o objetivo e as premissas (uma única pergunta se algo essencial for ambíguo) e devolve a spec. O orquestrador grava em `.rethinking/plan/` (formato em `skills/run/references/spec.md`): requisitos, cenários **BDD** (descrever o comportamento em frases "Dado, quando, então"), critérios de aceitação, testes ligados a cada critério e tarefas.
 2. **Portão da spec:** nada é codificado antes de você aprovar. "Ajustar" volta ao `architect`. Tarefa pequena (até 2 arquivos, sem mudar interface, dados nem CI) pula a spec e o portão. Se o passo mudar interface pública, dados ou arquitetura, o `architect` devolve também um design (`references/design.md`: abordagem, alternativas descartadas e impacto), aprovado no mesmo portão.
 3. **Testes primeiro (vermelho):** o `developer` escreve só os testes planejados (**TDD**: o teste vem antes do código) e o `tester` confirma que eles falham pelo motivo esperado. Teste que já passa, ou que falha por erro de sintaxe, volta ao `developer`. Passo sem código testável (docs, config) fica isento, com o motivo registrado.
 4. **Implementar (verde):** o `developer` implementa até os testes passarem, sem alterar os testes combinados. No máximo 2 subagentes ao mesmo tempo.
@@ -49,12 +54,12 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 
 | Agente | Modelo | Ferramentas | Papel |
 | --- | --- | --- | --- |
-| `rthk-architect` | Sonnet | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
-| `rthk-researcher` | Haiku | só leitura e web | Junta contexto que falta |
-| `rthk-developer` | Sonnet | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
-| `rthk-tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
-| `rthk-reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
-| `rthk-security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
+| `architect` | Sonnet | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
+| `researcher` | Haiku | só leitura e web | Junta contexto que falta |
+| `developer` | Sonnet | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
+| `tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
+| `reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
+| `security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
 
 ## Aviso do limite do plano
 
@@ -85,8 +90,8 @@ O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spaw
 ## Testes
 
 ```bash
-claude plugin test plugins/rethinking
-node --test 'plugins/rethinking/scripts/*.test.mjs'
+claude plugin test plugins/rthk
+node --test 'plugins/rthk/scripts/*.test.mjs'
 ```
 
 Repositório: [menechini-ai/claude-code](https://github.com/menechini-ai/claude-code). Licença MIT.

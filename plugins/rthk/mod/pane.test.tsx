@@ -26,7 +26,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.agent.spawn({ prompt: 'go', description: 'Research competitors', subagentType: 'Explore', name: 'researcher' } as never)
     await $.command.run(RUN as never)
     await $.session.send({ to: 'researcher', text: 'focus on pricing pages' } as never)
-    const ui = await $.ui.mount({ plugin: 'rethinking', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+    const ui = await $.ui.mount({ plugin: 'rthk', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
     const drawn = JSON.stringify(await ui.drawn())
     if (surface === 'desktop') expect(drawn).toContain('<svg')
     expect(drawn).toContain('researcher')
@@ -37,7 +37,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const m = { goal: 'Corrigir login', status: 'running', tasks: [{ id: '1', title: 'Achar o bug', state: 'done' }, { id: '2', title: 'Testar', state: 'running' }], approvals: [{ id: 'a1', action: 'Fazer push', reason: 'publica codigo', impact: 'visivel a todos', recommendation: 'aprovar' }] }
       await $.tool.call({ tool: 'Write', file_path: '/p/.rethinking/mission.json', content: JSON.stringify(m) } as never)
       await ui.unmount()
-      const again = await $.ui.mount({ plugin: 'rethinking', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+      const again = await $.ui.mount({ plugin: 'rthk', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
       const text = JSON.stringify(await again.drawn())
       expect(text).toContain('Corrigir login')
       expect(text).toContain('1/2 tarefas')
@@ -47,7 +47,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await again.press({ key: 'back' })
       await again.unmount()
     }
-    const last = surface === 'terminal' ? await $.ui.mount({ plugin: 'rethinking', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never) : ui
+    const last = surface === 'terminal' ? await $.ui.mount({ plugin: 'rthk', surface, component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never) : ui
     await last.press({ key: 'refresh' })
     await last.press({ key: 'clear' })
     await last.unmount()
@@ -61,7 +61,7 @@ test('rethinking demo fills the pane with sample data', async ($, on) => {
   on('ui.status', () => ({ value: undefined }) as never)
   on('agent.list', () => ({ value: [] }) as never)
   await $.command.run({ ...RUN, args: 'demo' } as never)
-  const ui = await $.ui.mount({ plugin: 'rethinking', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+  const ui = await $.ui.mount({ plugin: 'rthk', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('Tela de detalhes por etapa')
   expect(drawn).toContain('DECISÃO NECESSÁRIA')
@@ -90,13 +90,13 @@ test('rethinking warns the model once per band and shows the plan limit in the p
   expect(sent.length).toBe(0)
   await measure(92)
   expect(sent.length).toBe(1)
-  expect(sent[0]).toContain('Aviso automático do plugin rethinking')
+  expect(sent[0]).toContain('Aviso automático do plugin rthk')
   await measure(93)
   expect(sent.length).toBe(1)
   await measure(96)
   expect(sent.length).toBe(2)
 
-  const ui = await $.ui.mount({ plugin: 'rethinking', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+  const ui = await $.ui.mount({ plugin: 'rthk', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
   const drawn = JSON.stringify(await ui.drawn())
   expect(drawn).toContain('LIMITE DO PLANO')
   expect(drawn).toContain('5h 96%')
