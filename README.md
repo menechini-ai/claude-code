@@ -24,7 +24,7 @@ claude plugin test plugins/rethinking        # roda os testes do mod
 node scripts/check-gating-catch.mjs plugins/rethinking   # hooks de bloqueio sem .catch
 ```
 
-Estrutura e convenções: [`CLAUDE.md`](CLAUDE.md). Documentos de design e planos: [`docs/`](docs/).
+Estrutura e convenções: [`CLAUDE.md`](CLAUDE.md).
 
 ## Licença
 
