@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 const NOW = Date.parse('2026-10-03T18:00:00Z')
 const PROPS = { title: 'Rethinking', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
-const RUN = { command: 'rethinking', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } }
+const RUN = { command: 'rthk', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } }
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`rethinking shows the tree, status and comms on ${surface}`, async ($, on) => {
