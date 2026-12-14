@@ -17,7 +17,7 @@ const WINDOW_MS: Record<string, number> = { five_hour: 5 * HOUR_MS, seven_day: 7
 const LABELS: Record<string, string> = { five_hour: '5 horas', seven_day: '7 dias' }
 const SHORT: Record<string, string> = { five_hour: '5h', seven_day: '7d' }
 
-const PREFIX = 'Aviso automático do plugin rethinking (não é mensagem do usuário).'
+const PREFIX = 'Aviso automático do plugin rthk (não é mensagem do usuário).'
 
 const msUntilReset = ({ resetsAt, nowMs }: Reading): number => (resetsAt == null ? Number.NaN : Date.parse(resetsAt) - nowMs)
 

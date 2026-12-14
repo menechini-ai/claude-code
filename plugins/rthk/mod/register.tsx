@@ -40,15 +40,15 @@ const TITLE = 'Rethinking'
 const POLL_MS = 2000
 
 
-const agentsAtom = atom({ plugin: 'rethinking', key: 'agents' } as const, [] as Agent[])
-const leadAtom = atom({ plugin: 'rethinking', key: 'lead' } as const, { busy: false, tools: 0, lastAt: 0, startedAt: 0 } as Lead)
-const msgsAtom = atom({ plugin: 'rethinking', key: 'msgs' } as const, [] as Msg[])
-const beatsAtom = atom({ plugin: 'rethinking', key: 'beats' } as const, [] as Beat[])
-const missionAtom = atom({ plugin: 'rethinking', key: 'mission' } as const, null as Mission | null)
-const selectedAtom = atom({ plugin: 'rethinking', key: 'selected' } as const, null as string | null)
-const tickAtom = atom({ plugin: 'rethinking', key: 'tick' } as const, 0)
-const limitsAtom = atom({ plugin: 'rethinking', key: 'limits' } as const, [] as Limit[])
-const announcedAtom = atom({ plugin: 'rethinking', key: 'announced' } as const, {} as Record<string, { band: number; resetsAt: string }>)
+const agentsAtom = atom({ plugin: 'rthk', key: 'agents' } as const, [] as Agent[])
+const leadAtom = atom({ plugin: 'rthk', key: 'lead' } as const, { busy: false, tools: 0, lastAt: 0, startedAt: 0 } as Lead)
+const msgsAtom = atom({ plugin: 'rthk', key: 'msgs' } as const, [] as Msg[])
+const beatsAtom = atom({ plugin: 'rthk', key: 'beats' } as const, [] as Beat[])
+const missionAtom = atom({ plugin: 'rthk', key: 'mission' } as const, null as Mission | null)
+const selectedAtom = atom({ plugin: 'rthk', key: 'selected' } as const, null as string | null)
+const tickAtom = atom({ plugin: 'rthk', key: 'tick' } as const, 0)
+const limitsAtom = atom({ plugin: 'rthk', key: 'limits' } as const, [] as Limit[])
+const announcedAtom = atom({ plugin: 'rthk', key: 'announced' } as const, {} as Record<string, { band: number; resetsAt: string }>)
 
 let lastStatus: string | undefined
 let wasLive = 0
