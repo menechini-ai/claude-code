@@ -4,6 +4,8 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Agent, Beat, Lead, Limit, Mission, Msg } from '../types'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
+import { demoData } from './demo'
+import { BLUE, GOLD, GOLD_HI, GREEN, INK, RED } from './theme'
 import {
   addBeat,
   addMsg,
@@ -37,12 +39,6 @@ const PANE = 'rethinking'
 const TITLE = 'Rethinking'
 const POLL_MS = 2000
 
-const GOLD = '#c2a87e'
-const GOLD_HI = '#d4a44a'
-const BLUE = '#61A5FA'
-const RED = '#e5484d'
-const GREEN = '#3fb950'
-const INK = '#0B1121'
 
 const agentsAtom = atom({ plugin: 'rethinking', key: 'agents' } as const, [] as Agent[])
 const leadAtom = atom({ plugin: 'rethinking', key: 'lead' } as const, { busy: false, tools: 0, lastAt: 0, startedAt: 0 } as Lead)
@@ -98,30 +94,11 @@ const poll = async ($: EngineInterface) => {
   await pushStatus($)
 }
 
-/** Sample data so the pane can be checked without spending agents. */
+/** Fills the pane with sample data. */
 const loadDemo = async ($: EngineInterface) => {
-  const now = await $.clock.now()
-  const mk = (id: string, label: string, type: string, status: string, tools: number, ago: number, extra: Partial<Agent> = {}): Agent => ({
-    ...blank(id, now - ago, { label, type, status, tools, outTokens: status === 'completed' ? 800 : 0, model: 'claude-sonnet-5-5' }),
-    ...(status === 'completed' ? { endedAt: now - ago + 40000 } : { busy: true }),
-    ...extra,
-  })
-  await update($, agentsAtom, () => [
-    mk('d1', 'Plano de divisão dos módulos', 'rethinking:rethinking-architect', 'completed', 9, 120000, { log: ['lendo model.ts', 'buscando "tree"', 'lendo register.tsx'], result: 'Plano: 3 passos.\n1. model.ts\n2. register.tsx\n3. testes' }),
-    mk('d2', 'Implementar a tela de detalhes', 'rethinking:rethinking-developer', 'running', 14, 70000, { doing: 'editando register.tsx', files: ['hooks/register.tsx', 'hooks/model.ts'], log: ['lendo register.tsx', 'editando register.tsx'] }),
-    mk('d3', 'Rodar os testes', 'rethinking:rethinking-tester', 'running', 3, 20000, { doing: 'rodando claude plugin test' }),
-  ])
-  await update($, missionAtom, (): Mission => ({
-    goal: 'Tela de detalhes por etapa',
-    status: 'running',
-    tasks: [
-      { id: '1', title: 'Planejar', agent: 'architect', state: 'done' },
-      { id: '2', title: 'Implementar', agent: 'developer', state: 'running' },
-      { id: '3', title: 'Testar', agent: 'tester', depends: ['2'], state: 'pending' },
-      { id: '4', title: 'Revisar', agent: 'reviewer', depends: ['2', '3'], state: 'pending' },
-    ],
-    approvals: [{ id: 'a1', action: 'Fazer push da branch', reason: 'publica código', impact: 'fica visível no GitHub', recommendation: 'aprovar depois do teste' }],
-  }))
+  const { agents, mission } = demoData(await $.clock.now())
+  await update($, agentsAtom, () => agents)
+  await update($, missionAtom, () => mission)
   await update($, tickAtom, n => n + 1)
 }
 
