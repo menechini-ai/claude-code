@@ -67,7 +67,7 @@ const pushStatus = async ($: EngineInterface) => {
     ? `◇ rethinking ${s.live ? `${s.live} live · ` : ''}${s.done} done${s.failed ? ` · ${s.failed} failed` : ''}`
     : undefined
   if (s.live === 0 && wasLive > 0 && agents.length > 1) {
-    $.ui.toast(`Rethinking stood down: ${agents.length} agents, ${s.tools} tool calls, ${s.first !== undefined && s.last !== undefined ? elapsed(s.last - s.first) : ''} wall. /rethinking`, {
+    $.ui.toast(`Rethinking stood down: ${agents.length} agents, ${s.tools} tool calls, ${s.first !== undefined && s.last !== undefined ? elapsed(s.last - s.first) : ''} wall. /rthk`, {
       timeoutMs: 7000,
     })
   }
@@ -104,14 +104,14 @@ const loadDemo = async ($: EngineInterface) => {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'rethinking', description: 'Rethinking (use /rethinking demo para exemplo): live map of subagents and agent teams, who is doing what, who spawned whom, who is talking' })
+    await $.command.register({ name: 'rthk', description: 'Rethinking (use /rthk demo para exemplo): live map of subagents and agent teams, who is doing what, who spawned whom, who is talking' })
     const now = await $.clock.now()
     await update($, leadAtom, l => (l.startedAt ? l : { ...l, startedAt: now, lastAt: now }))
     $.clock.every(POLL_MS, () => void poll($).catch(() => undefined))
     return next(e)
   })
 
-  on('command.run', { command: 'rethinking' }, async ($, e) => {
+  on('command.run', { command: 'rthk' }, async ($, e) => {
     await $.ui.open({ id: PANE, title: TITLE })
     if (String((e as { args?: string }).args ?? '').trim() === 'demo') {
       await loadDemo($)
