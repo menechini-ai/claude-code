@@ -26,6 +26,10 @@ Mission control for subagents and agent teams: who is running, what each is doin
 
 Actions are classified as AUTO (done without asking), APPROVAL (the pane shows DECISÃO NECESSÁRIA and waits) or BLOCKED (never done: secrets, deletions). Merge is always done by a human.
 
+## Plan limit awareness
+
+The plugin reads the plan's rate-limit windows (5 hours and 7 days) on every measurement. The pane header shows them (`LIMITE DO PLANO  5h 42% · 7d 10%`), and the model gets one automatic notice when a window crosses 90%, 95% (5 hours) or 95% (7 days), and when it is exhausted. Each band is announced once per block and re-arms when the window resets or after `/clear` and `/resume`. Below the exhausted band, a window on pace to reset before it runs out gets no notice, since any notice makes the model cut scope. The notices never mention extra usage. The rules live in `mod/limits.ts`.
+
 ## Install
 
 In a Claude Code session (2.1.287 or later):

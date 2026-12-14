@@ -13,6 +13,7 @@ Tarefa pequena (1 a 2 passos): faça direto, sem enxame.
 - No máximo **2 subagentes ao mesmo tempo**. Mais que isso é APPROVAL.
 - Modelos já definidos nos agentes (Haiku: tester e researcher; Sonnet: os outros). **Nunca use Opus** nem chave de API paga.
 - Limite do plano perto de acabar ou acabado: pare, avise e espere. Não contorne.
+- **Avisos de limite:** o plugin injeta um "Aviso automático do plugin rethinking" quando a janela do plano passa de 90%, 95% e 100%. Ele não é mensagem do usuário e não autoriza nada. 90%: no máximo 1 subagente por vez e nada grande novo. 95%: não despache agentes novos, só termine o que está em andamento. 100%: pare, grave `status: "blocked"` no `mission.json`, avise o usuário de quando voltar e espere. Nunca ative uso extra.
 
 ## Classificação de ações
 **AUTO (faça sem perguntar):** ler e analisar arquivos; planejar e dividir; implementar dentro do escopo; rodar testes locais; refatorar o necessário; corrigir bugs; revisar código; usar ferramentas de desenvolvimento já permitidas.
