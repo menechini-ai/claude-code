@@ -9,13 +9,8 @@
   "plugins": [
     {
       "name": "rethinking",
-      "description": "Mission control for subagents and agent teams: painel ao vivo, orquestrador com TDD e agentes especializados",
+      "description": "Mission control para subagentes: painel ao vivo, orquestrador com TDD, agentes especializados e guarda de gitflow (bloqueia commit, merge e push direto em main e develop)",
       "source": "./plugins/rethinking"
-    },
-    {
-      "name": "gitflow",
-      "description": "Bloqueia commit, merge e push direto em main e develop e o merge de PR pelo agente",
-      "source": "./plugins/gitflow"
     }
   ]
 }

@@ -17,7 +17,7 @@ Orientação por tipo de arquivo vive em `.claude/rules/` (`mods.md`, `plugins.m
 
 - `claude plugin validate .`: marketplace e plugin.
 - `claude plugin test plugins/rethinking`: testes do mod (não precisa de Bun).
-- `node --test 'plugins/gitflow/scripts/*.test.mjs'`: testes do plugin `gitflow`.
+- `node --test 'plugins/rethinking/scripts/*.test.mjs'`: testes do guarda de gitflow do plugin `rethinking`.
 - `node scripts/check-gating-catch.mjs plugins/rethinking`: todo hook de bloqueio (`agent.spawn`, `tool.call`, `session.send`, `session.receive`) precisa de `.catch`. Um hook que falha é ignorado; o `.catch` decide se a ação passa ou é recusada.
 
 ## Convenções

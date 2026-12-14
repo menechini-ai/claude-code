@@ -30,6 +30,12 @@ Actions are classified as AUTO (done without asking), APPROVAL (the pane shows D
 
 The plugin reads the plan's rate-limit windows (5 hours and 7 days) on every measurement. The pane header shows them (`LIMITE DO PLANO  5h 42% · 7d 10%`), and the model gets one automatic notice when a window crosses 90%, 95% (5 hours) or 95% (7 days), and when it is exhausted. Each band is announced once per block and re-arms when the window resets or after `/clear` and `/resume`. Below the exhausted band, a window on pace to reset before it runs out gets no notice, since any notice makes the model cut scope. The notices never mention extra usage. The rules live in `mod/limits.ts`.
 
+## Gitflow guard
+
+The plugin also ships a `PreToolUse` hook on Bash (`scripts/guard.mjs`) that blocks, with exit code 2, what the project gitflow forbids: `git commit`, `merge`, `cherry-pick`, `revert` and `am` on `main` or `develop`; `git push` to those branches (`origin main`, `HEAD:main`, `--delete main`, `--all`, `--mirror`); `git pull` on them without `--ff-only`; and `gh pr merge` on any branch, since a person does the merge. It understands `git -C <dir>`, `cd <dir> && git ...`, global options, `sudo`, `bash -c` and subshells.
+
+Limits: it compares the command text, so a command hidden behind a variable, a script or an alias is not seen. An internal error exits with code 1, which does not block, so a bug in the guard never freezes git. It does not validate branch names.
+
 ## Install
 
 In a Claude Code session (2.1.287 or later):
@@ -45,6 +51,7 @@ Or load this folder for one session: `claude --plugin-dir ./plugins/rethinking`
 
 ```bash
 claude plugin test plugins/rethinking
+node --test 'plugins/rethinking/scripts/*.test.mjs'
 ```
 
 ## What it reaches
