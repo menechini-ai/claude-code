@@ -24,7 +24,7 @@ Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `
 | --- | --- |
 | `/rthk` | Abre o painel ao vivo. |
 | `/rthk demo` | Abre o painel com dados de exemplo, sem gastar agentes. |
-| `/rethinking:rethinking-run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
+| `/rethinking:rthk-run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
 
 O painel mostra a missão e o progresso, a árvore de agentes (o principal no topo e cada subagente sob quem o iniciou, com tipo, modelo, ação atual e chamadas de ferramenta), a linha do tempo de sobreposição, as mensagens entre agentes e o feed de atividade. A caixa **DECISÃO NECESSÁRIA** só aparece quando existe uma decisão sua pendente. Uma linha de status mostra a contagem ao vivo e um aviso resume tudo quando o time termina.
 
@@ -35,7 +35,7 @@ especificar -> portão da spec (você aprova) -> testes primeiro (vermelho)
            -> implementar (verde) -> validar -> corrigir -> entregar
 ```
 
-1. **Especificar:** o `architect` confirma o objetivo e as premissas (uma única pergunta se algo essencial for ambíguo) e devolve a spec. O orquestrador grava em `.rethinking/specs/` (formato em `skills/rethinking-run/references/spec.md`): requisitos, cenários **BDD** (descrever o comportamento em frases "Dado, quando, então"), critérios de aceitação, testes ligados a cada critério e tarefas.
+1. **Especificar:** o `architect` confirma o objetivo e as premissas (uma única pergunta se algo essencial for ambíguo) e devolve a spec. O orquestrador grava em `.rethinking/specs/` (formato em `skills/rthk-run/references/spec.md`): requisitos, cenários **BDD** (descrever o comportamento em frases "Dado, quando, então"), critérios de aceitação, testes ligados a cada critério e tarefas.
 2. **Portão da spec:** nada é codificado antes de você aprovar. "Ajustar" volta ao `architect`. Tarefa pequena (até 2 arquivos, sem mudar interface, dados nem CI) pula a spec e o portão.
 3. **Testes primeiro (vermelho):** o `developer` escreve só os testes planejados (**TDD**: o teste vem antes do código) e o `tester` confirma que eles falham pelo motivo esperado. Teste que já passa, ou que falha por erro de sintaxe, volta ao `developer`. Passo sem código testável (docs, config) fica isento, com o motivo registrado.
 4. **Implementar (verde):** o `developer` implementa até os testes passarem, sem alterar os testes combinados. No máximo 2 subagentes ao mesmo tempo.
@@ -49,12 +49,12 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 
 | Agente | Modelo | Ferramentas | Papel |
 | --- | --- | --- | --- |
-| `rethinking-architect` | Sonnet | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
-| `rethinking-researcher` | Haiku | só leitura e web | Junta contexto que falta |
-| `rethinking-developer` | Sonnet | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
-| `rethinking-tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
-| `rethinking-reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
-| `rethinking-security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
+| `rthk-architect` | Sonnet | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
+| `rthk-researcher` | Haiku | só leitura e web | Junta contexto que falta |
+| `rthk-developer` | Sonnet | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
+| `rthk-tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
+| `rthk-reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
+| `rthk-security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
 
 ## Aviso do limite do plano
 

@@ -1,5 +1,5 @@
 ---
-name: rethinking-reviewer
+name: rthk-reviewer
 description: Revisa qualidade e correção de uma mudança. Só lê, não altera arquivos.
 model: sonnet
 tools: Read, Glob, Grep

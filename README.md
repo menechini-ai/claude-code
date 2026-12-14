@@ -12,11 +12,11 @@ No Claude Code (2.1.287 ou superior):
 /reload-plugins
 ```
 
-Depois, `/rthk` abre o painel e `/rethinking:rethinking-run <tarefa>` roda uma missão. Detalhes no [README do plugin](plugins/rethinking/README.md).
+Depois, `/rthk` abre o painel e `/rethinking:rthk-run <tarefa>` roda uma missão. Detalhes no [README do plugin](plugins/rethinking/README.md).
 
 ## Plugins
 
-- [`rethinking`](plugins/rethinking/): mission control para subagentes. Traz o painel `/rthk` (árvore de agentes, linha do tempo, decisões pendentes), o orquestrador `rethinking-run` (spec aprovada por você, BDD e TDD, validação com severidade), seis agentes especializados, aviso do limite do plano e um guarda de gitflow que bloqueia commit, merge e push direto em `main` e `develop`.
+- [`rethinking`](plugins/rethinking/): mission control para subagentes. Traz o painel `/rthk` (árvore de agentes, linha do tempo, decisões pendentes), o orquestrador `rthk-run` (spec aprovada por você, BDD e TDD, validação com severidade), seis agentes especializados, aviso do limite do plano e um guarda de gitflow que bloqueia commit, merge e push direto em `main` e `develop`.
 
 ## Desenvolvimento
 
