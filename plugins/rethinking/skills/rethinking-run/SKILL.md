@@ -44,7 +44,7 @@ Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao re
 2. **TDD antes do código (vermelho):** para cada passo de código, `rethinking-developer` escreve só os testes da especificação do architect (sem implementar nada); `rethinking-tester` roda e confirma que eles **falham pelo motivo esperado**. Teste que já passa ou falha por erro de sintaxe volta ao developer. Só depois de confirmado o vermelho o passo segue para implementação. Passo sem código testável (docs, config) fica isento: registre o motivo na tarefa.
 3. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `rethinking-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
 4. **Validar (verde):** `rethinking-tester`, `rethinking-reviewer` e, se houver segredos, rede, comandos ou permissões, `rethinking-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
-5. **Corrigir:** falha ou achado real volta ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o Adilson).
+5. **Corrigir:** reviewer e security devolvem achados como `[GRAVIDADE|confiança] arquivo:linha`. Falha de teste, `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` voltam ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o Adilson). Confiança `baixa` e `INFO` não voltam: vão para Pendências (um `CRITICO` de confiança baixa vira decisão).
 6. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o Adilson (APPROVAL).
 7. **Entregar** no formato abaixo.
 
@@ -63,7 +63,7 @@ Registre a resposta em `decision`. Sem decisão pendente, não interrompa o Adil
 **RETHINKING — Resultado**
 - Status: concluído / parcial / bloqueado.
 - Resultado: até 3 linhas.
-- Validação: testes aprovados e falhas.
+- Validação: testes aprovados e falhas; liste todo `não verificado` dos agentes, para ninguém entender como aprovado.
 - Alterações: principais arquivos ou componentes.
 - Pendências: só o que exige atenção.
 
