@@ -1,9 +1,9 @@
 ---
-name: rethinking-run
-description: Orquestra uma missão grande com subagentes especializados (architect, developer, tester, reviewer, security, researcher), executa sozinho o que está autorizado e só pede aprovação em decisões relevantes. Acompanhe no painel /rethinking. Use em "/rethinking-run <tarefa>", "divide essa tarefa em agentes", "roda o enxame".
+name: rthk-run
+description: Orquestra uma missão grande com subagentes especializados (architect, developer, tester, reviewer, security, researcher), executa sozinho o que está autorizado e só pede aprovação em decisões relevantes. Acompanhe no painel /rthk. Use em "/rthk-run <tarefa>", "divide essa tarefa em agentes", "roda o enxame".
 ---
 
-# rethinking-run: orquestrador (humano aprova só o que importa)
+# rthk-run: orquestrador (humano aprova só o que importa)
 
 Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O usuário é o gestor da missão e decide só quando a decisão importa. Responda em português, curto. Nunca mostre raciocínio, logs, conversa entre agentes nem relatório intermediário.
 
@@ -29,7 +29,7 @@ Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o
 {
   "goal": "frase curta da missão",
   "status": "running | done | partial | blocked",
-  "tasks": [{ "id": "1", "title": "...", "agent": "rethinking-developer", "depends": ["id de outra tarefa"], "state": "pending | running | done | blocked" }],
+  "tasks": [{ "id": "1", "title": "...", "agent": "rthk-developer", "depends": ["id de outra tarefa"], "state": "pending | running | done | blocked" }],
   "approvals": [{ "id": "a1", "action": "...", "reason": "...", "impact": "...", "recommendation": "...", "decision": "approved | rejected | adjusted" }],
   "result": "até 3 linhas, só no fim"
 }
@@ -40,13 +40,14 @@ Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao re
 
 ## Fluxo
 0. **Branch:** confira `git branch --show-current`. Se for `main` ou `develop`, pare e peça uma `feature/*` saída de `develop` (o guarda de gitflow do plugin bloqueia commit nelas).
-1. **Planejar:** `rethinking-architect` divide a tarefa (e `rethinking-researcher` em paralelo, se faltar contexto). Escreva o plano no `mission.json`. Se tudo for AUTO e dentro dos limites, siga sem esperar "pode".
-2. **TDD antes do código (vermelho):** para cada passo de código, `rethinking-developer` escreve só os testes da especificação do architect (sem implementar nada); `rethinking-tester` roda e confirma que eles **falham pelo motivo esperado**. Teste que já passa ou falha por erro de sintaxe volta ao developer. Só depois de confirmado o vermelho o passo segue para implementação. Passo sem código testável (docs, config) fica isento: registre o motivo na tarefa.
-3. **Delegar:** cada tarefa recebe contexto, arquivos permitidos e critérios de aceitação. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `rethinking-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
-4. **Validar (verde):** `rethinking-tester`, `rethinking-reviewer` e, se houver segredos, rede, comandos ou permissões, `rethinking-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
-5. **Corrigir:** reviewer e security devolvem achados como `[GRAVIDADE|confiança] arquivo:linha`. Falha de teste, `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` voltam ao `rethinking-developer` (máximo 2 voltas; depois vira decisão para o usuário). Confiança `baixa` e `INFO` não voltam: vão para Pendências (um `CRITICO` de confiança baixa vira decisão).
-6. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o usuário (APPROVAL).
-7. **Entregar** no formato abaixo.
+1. **Especificar:** `rthk-architect` confirma o objetivo e as premissas (ambiguidade essencial vira uma única pergunta ao usuário) e devolve a spec em texto, no formato de `references/spec.md`; você a grava em `.rethinking/specs/` (requisitos, cenários BDD, critérios `CA`, testes `T` ligados aos `CA`, tarefas). `rthk-researcher` entra antes, se faltar contexto. Resuma o plano no `mission.json`.
+2. **Portão da spec:** no fluxo completo, grave a aprovação "Aprovar a spec" no `mission.json` e peça a decisão (formato abaixo) com o caminho da spec e o resumo. **Nenhum código antes do "Aprovar".** "Ajustar" volta ao architect. Aprovada, a spec vira `Status: confirmada pelo usuário`. Tarefa pequena segue o caminho rápido, sem spec nem portão.
+3. **Testes primeiro (vermelho):** para cada passo de código, `rthk-developer` escreve só os testes `T` da spec (sem implementar nada); `rthk-tester` roda e confirma que eles **falham pelo motivo esperado**. Teste que já passa ou falha por erro de sintaxe volta ao developer. Passo sem código testável fica isento: registre o motivo na tarefa.
+4. **Delegar (verde):** cada tarefa recebe contexto, arquivos permitidos e critérios `CA`. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `rthk-developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
+5. **Validar:** `rthk-tester`, `rthk-reviewer` e, se houver segredos, rede, comandos ou permissões, `rthk-security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
+6. **Corrigir:** o reviewer fecha com um veredito. `FAIL-IMPL` volta ao `rthk-developer`; `FAIL-DESIGN` volta ao architect para ajustar o passo; `FAIL-SPEC` volta ao portão da spec, com nova aprovação. Achados `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` (e critério `CA` não atendido) contam como falha; confiança `baixa` e `INFO` vão para Pendências (um `CRITICO` de confiança baixa vira decisão). Máximo 2 voltas; depois vira decisão para o usuário.
+7. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o usuário (APPROVAL).
+8. **Entregar** no formato abaixo.
 
 ## Quando precisar de decisão
 Grave a aprovação no `mission.json`, depois pergunte (AskUserQuestion) com as opções Aprovar, Rejeitar e Ajustar, neste formato e nada mais:

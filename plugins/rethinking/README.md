@@ -1,65 +1,92 @@
 # rethinking
 
-Mission control for subagents and agent teams: who is running, what each is doing, who spawned whom, who is talking to whom, and how they overlap.
+Mission control para subagentes e times de agentes no Claude Code: quem está rodando, o que cada um faz, quem iniciou quem, quem conversa com quem e como as tarefas se sobrepõem. Inclui um orquestrador que planeja, pede a sua aprovação da spec, escreve os testes primeiro, implementa, valida e entrega, além de um guarda que protege `main` e `develop`.
 
-`/rethinking` opens a live pane. Run a mission with the `rethinking-run` skill: it keeps `.rethinking/mission.json` (goal, tasks, approvals) and the pane shows mission, progress, tasks and a highlighted DECISÃO NECESSÁRIA box only when a human decision is pending. The pane also has an orchestration tree (lead at the top, every subagent nested under whoever spawned it, with its type, model, current action and tool-call count), a timeline of how the agents overlap, arcs and a log for messages between agents, and an activity feed. A status line shows the live count while agents run, and a toast sums things up when the rethinking stands down.
+Termos usados aqui: **subagente** é um agente auxiliar que o agente principal chama para uma tarefa; **mod** é código TypeScript que muda a interface do Claude Code (aqui, o painel); **hook** é um gancho que roda quando algo acontece (por exemplo, antes de um comando).
 
-## Agents
+## Instalação
 
-| Agent | Model | Tools | Role |
-| --- | --- | --- | --- |
-| `rethinking-architect` | Sonnet | read-only | Splits the task into steps and writes the TDD spec for each code step |
-| `rethinking-researcher` | Haiku | read-only | Gathers missing context |
-| `rethinking-developer` | Sonnet | read and write | Only agent that writes code: tests first, then the implementation |
-| `rethinking-tester` | Haiku | read and run | Runs tests and reports exact failures; never fixes |
-| `rethinking-reviewer` | Sonnet | read-only | Reviews the diff |
-| `rethinking-security` | Sonnet | read and run checks | Runs lint and security checks (OWASP, CWE); never changes code |
-
-## Mission flow (`rethinking-run`)
-
-1. **Plan**: the architect splits the task and, for each code step, specifies the tests to write first and the failure expected today.
-2. **TDD red**: the developer writes only those tests; the tester confirms they fail for the expected reason. A test that already passes, or fails on a syntax error, goes back to the developer. Steps with nothing testable (docs, config) are exempt, with the reason recorded.
-3. **Delegate**: the developer implements until the tests pass, without changing the agreed tests. At most 2 subagents run at once.
-4. **Validate (green)**: tester, reviewer and, when relevant, security. Reviewer and security report findings as `[SEVERITY|confidence] file:line` (`CRITICO`, `IMPORTANTE`, `INFO`; confidence `alta`, `media`, `baixa`) and write `não verificado: X` for anything they could not check. Only confirmed serious findings go back to the developer; the rest are listed as pending.
-5. **Fix**: up to 2 rounds back to the developer, then it becomes a human decision.
-6. **Check the diff and deliver** in the final format (status, result, validation, changes, pending).
-
-Actions are classified as AUTO (done without asking), APPROVAL (the pane shows DECISÃO NECESSÁRIA and waits) or BLOCKED (never done: secrets, deletions). Merge is always done by a human.
-
-## Plan limit awareness
-
-The plugin reads the plan's rate-limit windows (5 hours and 7 days) on every measurement. The pane header shows them (`LIMITE DO PLANO  5h 42% · 7d 10%`), and the model gets one automatic notice when a window crosses 90%, 95% (5 hours) or 95% (7 days), and when it is exhausted. Each band is announced once per block and re-arms when the window resets or after `/clear` and `/resume`. Below the exhausted band, a window on pace to reset before it runs out gets no notice, since any notice makes the model cut scope. The notices never mention extra usage. The rules live in `mod/limits.ts`.
-
-## Gitflow guard
-
-The plugin also ships a `PreToolUse` hook on Bash (`scripts/guard.mjs`) that blocks, with exit code 2, what the project gitflow forbids: `git commit`, `merge`, `cherry-pick`, `revert` and `am` on `main` or `develop`; `git push` to those branches (`origin main`, `HEAD:main`, `--delete main`, `--all`, `--mirror`); `git pull` on them without `--ff-only`; and `gh pr merge` on any branch, since a person does the merge. It understands `git -C <dir>`, `cd <dir> && git ...`, global options, `sudo`, `bash -c` and subshells.
-
-Limits: it compares the command text, so a command hidden behind a variable, a script or an alias is not seen. An internal error exits with code 1, which does not block, so a bug in the guard never freezes git. It does not validate branch names.
-
-## Install
-
-In a Claude Code session (2.1.287 or later):
+No Claude Code (2.1.287 ou superior):
 
 ```
 /plugin marketplace add menechini-ai/claude-code
 /plugin install rethinking@menechini-ai
+/reload-plugins
 ```
 
-Or load this folder for one session: `claude --plugin-dir ./plugins/rethinking`
+Para testar sem instalar: `claude --plugin-dir ./plugins/rethinking`.
 
-## Tests
+Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `gitflow` e use só o `rethinking`.
+
+## Como usar
+
+| Comando | O que faz |
+| --- | --- |
+| `/rthk` | Abre o painel ao vivo. |
+| `/rthk demo` | Abre o painel com dados de exemplo, sem gastar agentes. |
+| `/rethinking:rthk-run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
+
+O painel mostra a missão e o progresso, a árvore de agentes (o principal no topo e cada subagente sob quem o iniciou, com tipo, modelo, ação atual e chamadas de ferramenta), a linha do tempo de sobreposição, as mensagens entre agentes e o feed de atividade. A caixa **DECISÃO NECESSÁRIA** só aparece quando existe uma decisão sua pendente. Uma linha de status mostra a contagem ao vivo e um aviso resume tudo quando o time termina.
+
+## Fluxo da missão
+
+```
+especificar -> portão da spec (você aprova) -> testes primeiro (vermelho)
+           -> implementar (verde) -> validar -> corrigir -> entregar
+```
+
+1. **Especificar:** o `architect` confirma o objetivo e as premissas (uma única pergunta se algo essencial for ambíguo) e devolve a spec. O orquestrador grava em `.rethinking/specs/` (formato em `skills/rthk-run/references/spec.md`): requisitos, cenários **BDD** (descrever o comportamento em frases "Dado, quando, então"), critérios de aceitação, testes ligados a cada critério e tarefas.
+2. **Portão da spec:** nada é codificado antes de você aprovar. "Ajustar" volta ao `architect`. Tarefa pequena (até 2 arquivos, sem mudar interface, dados nem CI) pula a spec e o portão.
+3. **Testes primeiro (vermelho):** o `developer` escreve só os testes planejados (**TDD**: o teste vem antes do código) e o `tester` confirma que eles falham pelo motivo esperado. Teste que já passa, ou que falha por erro de sintaxe, volta ao `developer`. Passo sem código testável (docs, config) fica isento, com o motivo registrado.
+4. **Implementar (verde):** o `developer` implementa até os testes passarem, sem alterar os testes combinados. No máximo 2 subagentes ao mesmo tempo.
+5. **Validar:** `tester`, `reviewer` e, quando há segredos, rede, comandos ou permissões, `security`. Os achados saem como `[GRAVIDADE|confiança] arquivo:linha` (`CRITICO`, `IMPORTANTE` ou `INFO`; confiança `alta`, `media` ou `baixa`), e o que não foi checado vira `não verificado: X`. O `reviewer` fecha com `PASS`, `FAIL-IMPL`, `FAIL-DESIGN` ou `FAIL-SPEC`.
+6. **Corrigir:** `FAIL-IMPL` volta ao `developer`, `FAIL-DESIGN` ao `architect` e `FAIL-SPEC` ao portão da spec. No máximo 2 voltas; depois vira uma decisão sua.
+7. **Entregar:** confere o `git diff` e entrega o resultado (status, validação, alterações, pendências). Commit, push e PR só quando você pedir, e o merge é sempre seu.
+
+Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o painel mostra DECISÃO NECESSÁRIA e espera) ou **BLOCKED** (nunca feita: segredos, apagar arquivos).
+
+## Agentes
+
+| Agente | Modelo | Ferramentas | Papel |
+| --- | --- | --- | --- |
+| `rthk-architect` | Sonnet | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
+| `rthk-researcher` | Haiku | só leitura e web | Junta contexto que falta |
+| `rthk-developer` | Sonnet | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
+| `rthk-tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
+| `rthk-reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
+| `rthk-security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
+
+## Aviso do limite do plano
+
+A cada medição o plugin lê as janelas do plano (5 horas e 7 dias). O cabeçalho do painel mostra o uso (`LIMITE DO PLANO  5h 42% · 7d 10%`), e o modelo recebe um aviso automático quando a janela de 5 horas passa de 90% e 95%, a de 7 dias passa de 95%, e quando uma delas esgota. Cada faixa é avisada uma vez por bloco e rearma quando a janela reinicia ou depois de `/clear` e `/resume`. Abaixo do esgotamento, uma janela que vai reiniciar antes de acabar, no ritmo atual, não gera aviso. Os avisos nunca citam uso extra: ao esgotar, a orientação é parar e esperar. As regras estão em `mod/limits.ts`.
+
+## Guarda de gitflow
+
+Um hook `PreToolUse` no Bash (`scripts/guard.mjs`) bloqueia, com código de saída 2, o que o gitflow do projeto proíbe:
+
+- `git commit`, `merge`, `cherry-pick`, `revert` e `am` em `main` ou `develop`;
+- `git push` para essas branches (`origin main`, `HEAD:main`, `--delete main`, `--all`, `--mirror`);
+- `git pull` nelas sem `--ff-only`;
+- `gh pr merge` em qualquer branch, porque o merge é feito por uma pessoa.
+
+Ele entende `git -C <pasta>`, `cd <pasta> && git ...`, opções globais, `sudo`, `bash -c` e subshell.
+
+Limites: ele compara o texto do comando, então um comando escondido atrás de variável, script ou alias não é visto. Erro interno sai com código 1, que não bloqueia, para que um defeito do guarda nunca trave o git. Não valida o nome da branch.
+
+## O que ele acessa
+
+| Parte | Rede | Roda processos | Arquivos | Chama modelo | Envia dados para fora |
+| --- | --- | --- | --- | --- | --- |
+| mod do painel | Não | Não | Não | Não | Não |
+| guarda de gitflow | Não | `git branch --show-current` (local) | Não | Não | Não |
+
+O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. Os arquivos de missão e de spec ficam em `.rethinking/`, que é local e não vai para o Git.
+
+## Testes
 
 ```bash
 claude plugin test plugins/rethinking
 node --test 'plugins/rethinking/scripts/*.test.mjs'
 ```
-
-## What it reaches
-
-| Mod | Network | Runs processes | Files | Calls a model | Sends data anywhere |
-| --- | --- | --- | --- | --- | --- |
-| rethinking | No | No | No | No | No |
-
-It reads agent state through `$.agent.list` and the `agent.spawn`, `tool.call`, `session.send` and `session.receive` events. Run `claude plugin validate .` to list every event it hooks and every call it makes.
 
 Repositório: [menechini-ai/claude-code](https://github.com/menechini-ai/claude-code). Licença MIT.
