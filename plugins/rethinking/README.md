@@ -35,11 +35,11 @@ especificar -> portão da spec (você aprova) -> testes primeiro (vermelho)
            -> implementar (verde) -> validar -> corrigir -> entregar
 ```
 
-1. **Especificar:** o `architect` confirma o objetivo e as premissas (uma única pergunta se algo essencial for ambíguo) e devolve a spec. O orquestrador grava em `.rethinking/specs/` (formato em `skills/rthk-run/references/spec.md`): requisitos, cenários **BDD** (descrever o comportamento em frases "Dado, quando, então"), critérios de aceitação, testes ligados a cada critério e tarefas.
-2. **Portão da spec:** nada é codificado antes de você aprovar. "Ajustar" volta ao `architect`. Tarefa pequena (até 2 arquivos, sem mudar interface, dados nem CI) pula a spec e o portão.
+1. **Especificar:** o `architect` confirma o objetivo e as premissas (uma única pergunta se algo essencial for ambíguo) e devolve a spec. O orquestrador grava em `.rethinking/plan/` (formato em `skills/rthk-run/references/spec.md`): requisitos, cenários **BDD** (descrever o comportamento em frases "Dado, quando, então"), critérios de aceitação, testes ligados a cada critério e tarefas.
+2. **Portão da spec:** nada é codificado antes de você aprovar. "Ajustar" volta ao `architect`. Tarefa pequena (até 2 arquivos, sem mudar interface, dados nem CI) pula a spec e o portão. Se o passo mudar interface pública, dados ou arquitetura, o `architect` devolve também um design (`references/design.md`: abordagem, alternativas descartadas e impacto), aprovado no mesmo portão.
 3. **Testes primeiro (vermelho):** o `developer` escreve só os testes planejados (**TDD**: o teste vem antes do código) e o `tester` confirma que eles falham pelo motivo esperado. Teste que já passa, ou que falha por erro de sintaxe, volta ao `developer`. Passo sem código testável (docs, config) fica isento, com o motivo registrado.
 4. **Implementar (verde):** o `developer` implementa até os testes passarem, sem alterar os testes combinados. No máximo 2 subagentes ao mesmo tempo.
-5. **Validar:** `tester`, `reviewer` e, quando há segredos, rede, comandos ou permissões, `security`. Os achados saem como `[GRAVIDADE|confiança] arquivo:linha` (`CRITICO`, `IMPORTANTE` ou `INFO`; confiança `alta`, `media` ou `baixa`), e o que não foi checado vira `não verificado: X`. O `reviewer` fecha com `PASS`, `FAIL-IMPL`, `FAIL-DESIGN` ou `FAIL-SPEC`.
+5. **Validar:** `tester`, `reviewer` e, quando há segredos, rede, comandos ou permissões, `security`. Os achados saem como `[GRAVIDADE|confiança] arquivo:linha` (`CRITICO`, `IMPORTANTE` ou `INFO`; confiança `alta`, `media` ou `baixa`), e o que não foi checado vira `não verificado: X`. O `reviewer` devolve um relatório (`references/review.md`: tabela de critérios, achados e o que não foi verificado), gravado como `plan/review-<carimbo>.md`, e fecha com `PASS`, `FAIL-IMPL`, `FAIL-DESIGN` ou `FAIL-SPEC`.
 6. **Corrigir:** `FAIL-IMPL` volta ao `developer`, `FAIL-DESIGN` ao `architect` e `FAIL-SPEC` ao portão da spec. No máximo 2 voltas; depois vira uma decisão sua.
 7. **Entregar:** confere o `git diff` e entrega o resultado (status, validação, alterações, pendências). Commit, push e PR só quando você pedir, e o merge é sempre seu.
 
@@ -80,7 +80,7 @@ Limites: ele compara o texto do comando, então um comando escondido atrás de v
 | mod do painel | Não | Não | Não | Não | Não |
 | guarda de gitflow | Não | `git branch --show-current` (local) | Não | Não | Não |
 
-O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. Os arquivos de missão e de spec ficam em `.rethinking/`, que é local e não vai para o Git.
+O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`) e os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora) ficam em `.rethinking/`, que é local e não vai para o Git.
 
 ## Testes
 
