@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""Utilidades compartilhadas da skill ndbrain.
+
+Não guarda credenciais: quem guarda o login é a própria CLI `notebooklm`
+(pasta ~/.notebooklm). Aqui só fica o estado dos cadernos do vault
+(~/.local/share/ndbrain/state.json) e funções de chamada da CLI.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+CONFIG_FILE = Path(
+    os.environ.get("NOTEBOOKLM_BRAIN_CONFIG", "~/.config/ndbrain/config.toml")
+).expanduser()
+STATE_DIR = Path(
+    os.environ.get("NOTEBOOKLM_BRAIN_HOME", "~/.local/share/ndbrain")
+).expanduser()
+STATE_FILE = STATE_DIR / "state.json"
+CLI = os.environ.get("NOTEBOOKLM_BIN", "notebooklm")
+
+DEFAULT_VAULT = "~/vault/secondbrain"
+DEFAULT_NOTEBOOK = "SecondBrain"
+FREE_TIER_SOURCE_LIMIT = 50
+
+
+def load_config(path: Path | None = None) -> dict:
+    """Lê o config.toml da skill (vault, notebook_padrao, max_fontes)."""
+    cfg_path = path or CONFIG_FILE
+    if not cfg_path.exists():
+        return {}
+    text = cfg_path.read_text(encoding="utf-8", errors="replace")
+    try:
+        import tomllib  # Python 3.11+
+
+        data = tomllib.loads(text)
+        return data if isinstance(data, dict) else {}
+    except ModuleNotFoundError:
+        # Fallback mínimo para Python 3.10: só pares chave = valor simples.
+        data: dict = {}
+        for line in text.splitlines():
+            line = line.split("#", 1)[0].strip()
+            if "=" not in line:
+                continue
+            key, value = (part.strip() for part in line.split("=", 1))
+            try:
+                data[key] = json.loads(value)
+            except json.JSONDecodeError:
+                data[key] = value.strip("\"'")
+        return data
+    except Exception as exc:  # noqa: BLE001
+        print(f"Aviso: config ilegível em {cfg_path}: {exc}", file=sys.stderr)
+        return {}
+
+
+CONFIG = load_config()
+
+
+def _config_int(key: str, default: int) -> int:
+    try:
+        return int(CONFIG.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+VAULT = Path(
+    os.environ.get("SECOND_BRAIN_VAULT") or CONFIG.get("vault") or DEFAULT_VAULT
+).expanduser()
+DEFAULT_NOTEBOOK = str(CONFIG.get("notebook_padrao") or DEFAULT_NOTEBOOK)
+FREE_TIER_SOURCE_LIMIT = _config_int("max_fontes", FREE_TIER_SOURCE_LIMIT)
+
+# Arquivos que NUNCA sobem para a nuvem do Google.
+# Padrões fnmatch sobre o caminho relativo ao vault (ex.: "study/cilium/x.md").
+NEVER_UPLOAD = (
+    "_templates/*",
+    "_meta.md",
+    "bootstrap.md",
+    "_lint/*",
+    "_rules/*",
+    "log-*.md",
+    "journal/*",
+    "interviews/*",
+    "meetings/*",
+    "tasks/*",
+    "inbox/*",
+    "study/queue/*",
+    ".obsidian/*",
+    ".git/*",
+    ".trash/*",
+    ".ai-memory.toml",
+    "*.env",
+    ".env*",
+    "*.pem",
+    "*.key",
+    "*.kdbx",
+    "id_rsa*",
+    "*credentials*",
+    "secrets.*",
+)
+
+# Marcadores de segredo no conteúdo. Se aparecerem, o arquivo é recusado.
+_PEM_KINDS = ("PRIVATE KEY", "OPENSSH PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "PGP PRIVATE KEY BLOCK")
+# Montados em partes para o próprio código não parecer uma chave real aos scanners de segredo.
+SECRET_MARKERS = tuple("-----BEGIN " + k + "-----" for k in _PEM_KINDS) + (
+    "ghp_",
+    "github_pat_",
+    "sk-ant-",
+    "sk-proj-",
+    "xoxb-",
+    "xoxp-",
+    "glpat-",
+    "Authorization: Bearer ",
+    "aws_secret_access_key",
+)
+
+# Formatos que precisam de regex (texto solto como "ASIA" não deve disparar).
+SECRET_REGEXES = (
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bASIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"\bnpm_[0-9A-Za-z]{36}\b"),
+)
+
+
+def has_secret(text: str) -> bool:
+    """True se o texto contém marcador ou formato conhecido de segredo."""
+    return any(m in text for m in SECRET_MARKERS) or any(r.search(text) for r in SECRET_REGEXES)
+
+
+# Pastas onde a skill nunca grava saída (credenciais).
+OUTPUT_BLOCKED_DIRS = (".ssh", ".aws", ".gnupg", ".notebooklm", ".config", ".git", ".obsidian")
+
+
+class CliError(RuntimeError):
+    """Erro vindo da CLI notebooklm ou de saída inesperada."""
+
+
+def eprint(*args: object) -> None:
+    print(*args, file=sys.stderr)
+
+
+def require_cli() -> None:
+    if shutil.which(CLI) is None:
+        eprint(f"Erro: comando `{CLI}` não encontrado no PATH.")
+        eprint('Instale com: uv tool install "notebooklm-py[browser]"')
+        eprint("Depois: notebooklm login")
+        sys.exit(2)
+
+
+def _parse_json(text: str):
+    s = text.strip()
+    if not s:
+        return {}
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        pass
+    # Alguns comandos podem emitir linhas de status antes do JSON.
+    decoder = json.JSONDecoder()
+    starts = [i for i, ch in enumerate(s) if ch in "{["]
+    for i in reversed(starts):
+        try:
+            obj, end = decoder.raw_decode(s[i:])
+        except json.JSONDecodeError:
+            continue
+        if not s[i + end :].strip():
+            return obj
+    raise ValueError(f"saída não é JSON válido: {s[:200]!r}")
+
+
+def run_cli(
+    args: list[str],
+    *,
+    input_text: str | None = None,
+    check: bool = True,
+    timeout: int | None = None,
+):
+    """Roda `notebooklm ...` e devolve o JSON da saída.
+
+    Com check=False, em erro devolve {"error": True, "returncode": ..., "message": ...}.
+    """
+    require_cli()
+    cmd = [CLI, *args]
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CliError(f"tempo esgotado ({timeout}s) rodando `notebooklm {' '.join(args[:2])}`") from exc
+    if proc.returncode != 0:
+        msg = (proc.stderr or proc.stdout or "").strip()
+        if check:
+            raise CliError(
+                f"`notebooklm {' '.join(args[:2])}` falhou (código {proc.returncode}): {msg}"
+            )
+        return {"error": True, "returncode": proc.returncode, "message": msg}
+    try:
+        return _parse_json(proc.stdout or "")
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
+
+
+def cli_version() -> str:
+    require_cli()
+    proc = subprocess.run([CLI, "--version"], capture_output=True, text=True, timeout=30)
+    return (proc.stdout or proc.stderr or "").strip()
+
+
+def auth_check(profile: str | None = None) -> tuple[bool, object]:
+    """Verifica login de verdade (teste de rede incluso)."""
+    prefix = ["-p", profile] if profile else []
+    payload = run_cli(prefix + ["auth", "check", "--test", "--json"], check=False, timeout=120)
+    if not isinstance(payload, dict):
+        return False, payload
+    if payload.get("error"):
+        return False, payload
+    checks = payload.get("checks") or {}
+    ok = payload.get("status") == "ok"
+    if isinstance(checks, dict) and "token_fetch" in checks:
+        ok = ok and bool(checks.get("token_fetch"))
+    return ok, payload
+
+
+def auth_help(payload: object | None = None) -> str:
+    lines = ["Login ausente, expirado ou inválido."]
+    if isinstance(payload, dict):
+        msg = payload.get("message") or payload.get("error_message")
+        if msg:
+            lines.append(f"Detalhe: {msg}")
+    lines.append("Rode no terminal com tela:  notebooklm login")
+    lines.append("Depois confira:             notebooklm auth check --test --json")
+    return "\n".join(lines)
+
+
+def items(payload: object, *keys: str) -> list:
+    """Extrai a lista de um envelope JSON (lista pura ou {chave: [...]})"""
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        for key in keys:
+            value = payload.get(key)
+            if isinstance(value, list):
+                return value
+    return []
+
+
+def list_notebooks() -> list[dict]:
+    return [row for row in items(run_cli(["list", "--json"]), "notebooks") if isinstance(row, dict)]
+
+
+def resolve_notebook(title_or_id: str | None, *, allow_create: bool = False, exact: bool = False) -> dict:
+    """Acha um caderno por id, título exato ou trecho único do título.
+
+    O valor "-" (ou vazio) usa o notebook_padrao do config.toml.
+    Com exact=True só vale id ou título idêntico (sem casar por trecho), para nunca
+    mandar notas para um caderno parecido por engano.
+    """
+    if not title_or_id or title_or_id == "-":
+        title_or_id = DEFAULT_NOTEBOOK
+    rows = list_notebooks()
+    for row in rows:
+        if row.get("id") == title_or_id:
+            return row
+    same_title = [row for row in rows if row.get("title") == title_or_id]
+    if len(same_title) == 1:
+        return same_title[0]
+    needle = title_or_id.casefold()
+    partial = [] if exact else [row for row in rows if needle in str(row.get("title", "")).casefold()]
+    if len(partial) == 1:
+        return partial[0]
+    if len(partial) > 1:
+        titles = "\n".join(f"  - {row.get('title')} ({row.get('id')})" for row in partial)
+        raise CliError(f"Mais de um caderno combina com {title_or_id!r}:\n{titles}")
+    if allow_create:
+        payload = run_cli(["create", title_or_id, "--json"])
+        nb = payload.get("notebook") if isinstance(payload, dict) else None
+        if isinstance(nb, dict) and nb.get("id"):
+            return nb
+        raise CliError(f"create não devolveu o id do caderno: {payload!r}")
+    if not rows:
+        raise CliError(
+            f"Caderno {title_or_id!r} não existe e nenhum caderno foi encontrado na conta."
+        )
+    known = "\n".join(f"  - {row.get('title')} ({row.get('id')})" for row in rows)
+    raise CliError(
+        f"Caderno {title_or_id!r} não encontrado. Cadernos existentes:\n{known}\n"
+        f'Para criar: python3 scripts/nb_sync.py "{title_or_id}" PASTA --create'
+    )
+
+
+def source_rows(notebook_id: str) -> list[dict]:
+    payload = run_cli(["source", "list", "-n", notebook_id, "--json"])
+    return [row for row in items(payload, "sources") if isinstance(row, dict)]
+
+
+def _source_id_from_add(payload: object) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    sources = payload.get("sources")
+    if isinstance(sources, list) and sources and isinstance(sources[0], dict):
+        return sources[0].get("id")
+    source = payload.get("source")
+    if isinstance(source, dict) and source.get("id"):
+        return source["id"]
+    for key in ("source_id", "id"):
+        if isinstance(payload.get(key), str):
+            return payload[key]
+    return None
+
+
+def wait_source(notebook_id: str, source_id: str, title: str, timeout: int = 600) -> None:
+    """Espera a fonte ficar pronta (status ready); levanta CliError se falhar."""
+    wait = run_cli(
+        ["source", "wait", source_id, "-n", notebook_id, "--timeout", str(timeout), "--json"],
+        check=False,
+        timeout=timeout + 100,
+    )
+    if isinstance(wait, dict):
+        if wait.get("error"):
+            raise CliError(f"fonte {title} não ficou pronta: {wait.get('message', wait)}")
+        status = wait.get("status")
+        if status and status != "ready":
+            raise CliError(f"fonte {title} terminou com status {status!r}: {wait!r}")
+
+
+def add_source(notebook_id: str, path: Path, title: str) -> str:
+    """Sobe um arquivo e espera ficar pronto. Devolve o source_id."""
+    payload = run_cli(
+        ["source", "add", str(path), "-n", notebook_id, "--title", title, "--json"],
+        timeout=600,
+    )
+    source_id = _source_id_from_add(payload)
+    if not source_id:
+        raise CliError(f"source add não devolveu id: {payload!r}")
+    wait_source(notebook_id, source_id, title)
+    return source_id
+
+
+def delete_source(notebook_id: str, source_id: str) -> bool:
+    payload = run_cli(
+        ["source", "delete", source_id, "-n", notebook_id, "-y", "--json"],
+        check=False,
+        timeout=120,
+    )
+    return not (isinstance(payload, dict) and payload.get("error"))
+
+
+def load_state() -> dict:
+    if STATE_FILE.exists():
+        try:
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("notebooks"), dict):
+                return data
+        except (json.JSONDecodeError, OSError) as exc:
+            eprint(f"Aviso: estado local ilegível ({STATE_FILE}): {exc}. Começando vazio.")
+    return {"version": 1, "notebooks": {}}
+
+
+def save_state(state: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, STATE_FILE)
+    try:
+        os.chmod(STATE_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def source_id_to_path(state: dict, notebook_id: str, source_id: str) -> str | None:
+    entry = state.get("notebooks", {}).get(notebook_id) or {}
+    sources = entry.get("sources") or {}
+    for relpath, meta in sources.items():
+        if isinstance(meta, dict) and meta.get("source_id") == source_id:
+            return relpath
+    return None
+
+
+def external_source_info(state: dict, notebook_id: str, source_id: str) -> dict | None:
+    """Metadados de fonte externa (URL/arquivo/Drive/pesquisa) salva por nb_add."""
+    entry = state.get("notebooks", {}).get(notebook_id) or {}
+    external = entry.get("external") or {}
+    meta = external.get(source_id)
+    return meta if isinstance(meta, dict) else None
+
+
+TOPIC_TOPS = {"study": "study", "video": "video", "projeto": "projects"}
+
+
+def topic_folder(notebook_title: str | None) -> str | None:
+    """Pasta do vault que corresponde a um caderno de assunto ("Study: Cilium" -> study/cilium).
+
+    Só devolve pastas que já existem no vault; senão None (a saída cai no inbox/).
+    """
+    m = re.match(r"^\s*(study|video|projeto)\s*:\s*(.+?)\s*$", notebook_title or "", re.IGNORECASE)
+    if not m:
+        return None
+    top = TOPIC_TOPS[m.group(1).lower()]
+    name = unicodedata.normalize("NFKD", m.group(2)).encode("ascii", "ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", name).strip("-")
+    rel = top if slug == "geral" else f"{top}/{slug}"
+    return rel if slug and (VAULT / rel).is_dir() else None
+
+
+def resolve_vault_output(path_text: str, notebook_title: str | None = None) -> Path:
+    """Resolve saída relativa: nome solto vai para a pasta do assunto do caderno, ou inbox/.
+
+    Com caderno "Study: Cilium" e a pasta study/cilium/ existente, `relatorio.md` vira
+    study/cilium/relatorio.md. A saída precisa ficar dentro do vault (já resolvido, sem
+    escapar por `..` ou link simbólico) e fora de pastas de credenciais; senão o script
+    para com erro.
+    """
+    p = Path(path_text).expanduser()
+    if not p.is_absolute():
+        if "/" not in path_text:
+            p = Path(topic_folder(notebook_title) or "inbox") / p
+        p = VAULT / p
+    vault_real = VAULT.resolve()
+    real = p.resolve()
+    try:
+        rel = real.relative_to(vault_real)
+    except ValueError:
+        eprint(f"Erro: a saída {real} fica fora do vault ({vault_real}). Use um caminho dentro do vault.")
+        raise SystemExit(1) from None
+    if any(part in OUTPUT_BLOCKED_DIRS for part in rel.parts):
+        eprint(f"Erro: não gravo em {rel} (pasta reservada).")
+        raise SystemExit(1)
+    return real
