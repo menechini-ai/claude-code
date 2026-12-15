@@ -3,3 +3,4 @@ node_modules/
 .env
 docs/
 __pycache__/
+plugins/*/tsconfig.json
