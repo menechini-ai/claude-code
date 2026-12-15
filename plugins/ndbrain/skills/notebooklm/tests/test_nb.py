@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Testes offline da skill ndbrain (nada vai para a nuvem).
+
+Rodar: python3 -I tests/test_nb.py
+Usa um cofre temporário e uma CLI falsa no lugar do `notebooklm`.
+"""
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TMP = tempfile.TemporaryDirectory()
+VAULT = Path(TMP.name) / "vault"
+for d in ("study/cilium", "inbox", "journal", "study/queue"):
+    (VAULT / d).mkdir(parents=True)
+(VAULT / "study/cilium/intro.md").write_text("# Cilium\nTexto normal.\n")
+(VAULT / "study/cilium/chave.md").write_text("token ghp_abc123\n")
+(VAULT / "journal/hoje.md").write_text("diario\n")
+(VAULT / "study/queue/plano.md").write_text("plano\n")
+
+FAKE = Path(TMP.name) / "notebooklm"
+CALLS = Path(TMP.name) / "calls.log"
+# auth check responde "ok"; qualquer outro comando é registrado e falha.
+FAKE.write_text(
+    "#!/bin/sh\n"
+    'case "$1" in\n'
+    '  auth) echo \'{"status":"ok","checks":{"token_fetch":true}}\'; exit 0;;\n'
+    "esac\n"
+    f'echo "$@" >> "{CALLS}"\nexit 1\n'
+)
+FAKE.chmod(FAKE.stat().st_mode | stat.S_IEXEC)
+
+os.environ.update(
+    SECOND_BRAIN_VAULT=str(VAULT),
+    NOTEBOOKLM_BRAIN_CONFIG=str(Path(TMP.name) / "config.toml"),
+    NOTEBOOKLM_BRAIN_HOME=str(Path(TMP.name) / "home"),
+    NOTEBOOKLM_BIN=str(FAKE),
+)
+sys.path.insert(0, str(ROOT / "scripts"))
+import nb_common as nb  # noqa: E402
+
+
+class Segredos(unittest.TestCase):
+    def test_marcadores(self):
+        for t in ("ghp_x", "sk-ant-api03-x", "AKIA" + "ABCDEFGHIJKLMNOP", "Authorization: Bearer abc"):
+            self.assertTrue(nb.has_secret(t), t)
+
+    def test_sem_falso_positivo(self):
+        for t in ("ASIA é um continente", "npm_ sozinho", "texto comum de estudo"):
+            self.assertFalse(nb.has_secret(t), t)
+
+
+class SaidaNoCofre(unittest.TestCase):
+    def test_nome_solto_vai_para_inbox(self):
+        self.assertEqual(nb.resolve_vault_output("a.md"), (VAULT / "inbox/a.md").resolve())
+
+    def test_nome_solto_vai_para_pasta_do_assunto(self):
+        pasta = (VAULT / "study/cilium").resolve()
+        self.assertEqual(nb.resolve_vault_output("r.md", "Study: Cilium"), pasta / "r.md")
+        self.assertEqual(nb.resolve_vault_output("r.md", "study:  cilium "), pasta / "r.md")
+        self.assertEqual(nb.resolve_vault_output("r.md", "Study: Geral"), (VAULT / "study").resolve() / "r.md")
+
+    def test_sem_pasta_do_assunto_cai_no_inbox(self):
+        inbox = (VAULT / "inbox").resolve()
+        for titulo in ("Study: Nao Existe", "Video: Qualquer", "SecondBrain", None, "-"):
+            self.assertEqual(nb.resolve_vault_output("r.md", titulo), inbox / "r.md", titulo)
+
+    def test_caminho_explicito_ignora_o_assunto(self):
+        self.assertEqual(nb.resolve_vault_output("inbox/r.md", "Study: Cilium"), (VAULT / "inbox/r.md").resolve())
+
+    def test_recusa_fora_do_cofre(self):
+        for t in ("/etc/x.md", "../x.md", str(Path.home() / ".ssh/x")):
+            with self.assertRaises(SystemExit, msg=t):
+                nb.resolve_vault_output(t)
+
+    def test_recusa_pasta_reservada(self):
+        with self.assertRaises(SystemExit):
+            nb.resolve_vault_output(".git/hooks/x")
+
+
+def nbpy(*args):
+    return subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/nb.py"), *args],
+        capture_output=True, text=True, env=os.environ, timeout=60,
+    )
+
+
+class PastasDoVault(unittest.TestCase):
+    def test_cria_so_o_que_falta_e_nao_mexe_no_resto(self):
+        import nb_setup
+
+        v = Path(TMP.name) / "vault2"
+        (v / "study").mkdir(parents=True)
+        (v / "study/nota.md").write_text("fica igual\n")
+        criadas = nb_setup.ensure_vault_folders(v)
+        self.assertEqual(sorted(criadas), ["projects", "tasks", "video"])
+        self.assertEqual((v / "study/nota.md").read_text(), "fica igual\n")
+        self.assertEqual(nb_setup.ensure_vault_folders(v), [])
+
+    def test_tasks_continua_bloqueada_para_upload(self):
+        self.assertTrue(any(p.startswith("tasks/") for p in nb.NEVER_UPLOAD))
+
+
+class PorAssunto(unittest.TestCase):
+    def test_titulos(self):
+        import nb_sync
+
+        self.assertEqual(nb_sync.topic_title("study", "argo-cd"), "Study: Argo Cd")
+        self.assertEqual(nb_sync.topic_title("study", None), "Study: Geral")
+        self.assertEqual(nb_sync.topic_title("projects", "loja"), "Projeto: Loja")
+
+    def test_grupos_ignoram_estrutura_bloqueados_e_vazios(self):
+        import nb_sync
+
+        v = Path(TMP.name) / "vault3"
+        for d in ("study/cilium", "study/queue", "study/sources", "study/vazio", "video/graphrag", "tasks"):
+            (v / d).mkdir(parents=True)
+        (v / "study/solta.md").write_text("x\n")
+        (v / "study/cilium/a.md").write_text("x\n")
+        (v / "study/queue/p.md").write_text("x\n")
+        (v / "study/sources/s.md").write_text("x\n")
+        (v / "video/graphrag/v.md").write_text("x\n")
+        (v / "tasks/t.md").write_text("x\n")
+        titulos = [g[0] for g in nb_sync.group_by_topic(v, ["study", "video", "tasks"], [])]
+        self.assertEqual(titulos, ["Study: Geral", "Study: Cilium", "Video: Graphrag"])
+
+    def test_titulo_exato_nao_casa_por_trecho(self):
+        original = nb.list_notebooks
+        nb.list_notebooks = lambda: [{"id": "1", "title": "Study: Gopher"}]
+        try:
+            self.assertEqual(nb.resolve_notebook("Study: Go")["id"], "1")  # modo antigo casa por trecho
+            with self.assertRaises(nb.CliError):
+                nb.resolve_notebook("Study: Go", exact=True)
+        finally:
+            nb.list_notebooks = original
+
+
+class ForaDaPasta(unittest.TestCase):
+    def test_nb_py_roda_de_outra_pasta(self):
+        r = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "scripts/nb.py"), "--help"],
+            capture_output=True, text=True, cwd=tempfile.gettempdir(), env=os.environ, timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ndbrain", r.stdout)
+
+
+class SyncDryRun(unittest.TestCase):
+    def test_plano_sem_chamar_cli_e_sem_enviar_bloqueados(self):
+        r = nbpy("sync", "Caderno Teste", "study", "--create", "--dry-run")
+        out = r.stdout + r.stderr
+        chamadas = CALLS.read_text().splitlines() if CALLS.exists() else []
+        for c in chamadas:  # só leitura é permitido no dry-run
+            self.assertTrue(c.startswith("list"), f"chamada que altera a conta: {c}")
+        self.assertIn("intro.md", out)
+        for proibido in ("journal/hoje.md", "study/queue/plano.md"):
+            self.assertNotIn(proibido, out)
+
+    def test_nota_com_segredo_nao_sobe(self):
+        r = nbpy("sync", "Caderno Teste", "study", "--create", "--dry-run")
+        linhas = [ln for ln in (r.stdout + r.stderr).splitlines() if "chave.md" in ln]
+        self.assertTrue(all(any(w in ln.lower() for w in ("recus", "segredo", "ignor")) for ln in linhas), linhas)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

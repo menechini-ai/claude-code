@@ -1,0 +1,11 @@
+{
+  "name": "ndbrain",
+  "version": "0.1.0",
+  "description": "Ponte entre o vault Obsidian e o NotebookLM pela CLI notebooklm-py",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "author": {
+    "name": "menechini-ai",
+    "url": "https://github.com/menechini-ai"
+  }
+}

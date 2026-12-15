@@ -11,6 +11,11 @@
       "name": "rthk",
       "description": "Mission control para subagentes: painel ao vivo, orquestrador com TDD, agentes especializados e guarda de gitflow (bloqueia commit, merge e push direto em main e develop)",
       "source": "./plugins/rthk"
+    },
+    {
+      "name": "ndbrain",
+      "description": "Skill notebooklm e painel /ndbrain: envia notas do vault ao NotebookLM, pergunta com citações, traz relatórios de volta e lista os cadernos",
+      "source": "./plugins/ndbrain"
     }
   ]
 }
