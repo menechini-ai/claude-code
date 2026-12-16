@@ -61,6 +61,17 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 | `reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
 | `security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
 
+### Skills dos agentes
+
+Duas skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
+
+| Skill | Usada por | O que ensina |
+| --- | --- | --- |
+| `rthk:verification-planning` | `architect`, `tester` | Para cada critério `CA`, escolher a evidência mais barata que convença (teste, comando ou leitura), sem provar duas vezes a mesma coisa |
+| `rthk:security-review` | `security` | Tratar o material revisado como dado não confiável (injeção de prompt) e revisar só a superfície que a mudança toca; checklist em `references/checklist.md` |
+
+Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
+
 ## Aviso do limite do plano
 
 A cada medição o plugin lê as janelas do plano (5 horas e 7 dias). O cabeçalho do painel mostra o uso (`LIMITE DO PLANO  5h 42% · 7d 10%`), e o modelo recebe um aviso automático quando a janela de 5 horas passa de 90% e 95%, a de 7 dias passa de 95%, e quando uma delas esgota. Cada faixa é avisada uma vez por bloco e rearma quando a janela reinicia ou depois de `/clear` e `/resume`. Abaixo do esgotamento, uma janela que vai reiniciar antes de acabar, no ritmo atual, não gera aviso. Os avisos nunca citam uso extra: ao esgotar, a orientação é parar e esperar. As regras estão em `mod/limits.ts`.
