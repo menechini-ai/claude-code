@@ -12,24 +12,19 @@ Use antes de **gravar ou editar qualquer arquivo dentro do vault**: nota `.md` (
 
 ## Skills do Obsidian que o ndbrain usa
 
-Vêm do plugin `obsidian` (repositório oficial `obsidianmd/obsidian-skills`, licença MIT). Instalação, uma vez:
-
-```
-/plugin marketplace add obsidianmd/obsidian-skills
-/plugin install obsidian@obsidian-skills
-```
+Vêm junto com o plugin ndbrain, em `skills/` (cópias do repositório oficial `obsidianmd/obsidian-skills`, licença MIT; a origem e o commit de cada uma estão no `ORIGEM.txt` da pasta). Não há nada a instalar à parte.
 
 | Tarefa | Skill |
 |---|---|
-| gravar ou ajustar nota `.md` (wikilinks, propriedades, callouts, embeds) | `obsidian:obsidian-markdown` |
-| criar ou editar um painel `.base` (filtros, fórmulas, visões em tabela ou cartões) | `obsidian:obsidian-bases` |
-| criar ou editar um `.canvas` (nós, arestas, grupos) | `obsidian:json-canvas` |
+| gravar ou ajustar nota `.md` (wikilinks, propriedades, callouts, embeds) | `ndbrain:obsidian-markdown` |
+| criar ou editar um painel `.base` (filtros, fórmulas, visões em tabela ou cartões) | `ndbrain:obsidian-bases` |
+| criar ou editar um `.canvas` (nós, arestas, grupos) | `ndbrain:json-canvas` |
 
-Se o plugin `obsidian` não estiver instalado, siga só o modelo de `_templates/` e as regras do `nb.py`; não trave nem peça a instalação no meio de uma tarefa.
+Se a skill não carregar, siga só o modelo de `_templates/` e as regras do `nb.py`; não trave a tarefa por isso.
 
 ## Não use
 
-As outras skills do plugin `obsidian` (`obsidian-cli`, `obsidian-headless`, `defuddle`, `knap`) dependem de ferramentas de linha de comando e não fazem parte do fluxo do ndbrain:
+As outras skills do repositório do Obsidian (`obsidian-cli`, `obsidian-headless`, `defuddle`, `knap`) dependem de ferramentas de linha de comando e não foram incluídas no ndbrain, porque não fazem parte do fluxo dele:
 
 - ler e buscar no vault: direto no disco e pelo ai-memory (`memory_query`), sem abrir o app do Obsidian;
 - sincronizar o vault: git e ai-memory;
@@ -42,5 +37,5 @@ As outras skills do plugin `obsidian` (`obsidian-cli`, `obsidian-headless`, `def
 - Nome de arquivo e de pasta em inglês, kebab-case. O conteúdo é em português.
 - Frontmatter é YAML entre duas linhas `---` no topo; aspas em valor com `:` ou `#`.
 - Resposta do NotebookLM vira nota nova; nunca sobrescreva uma nota existente (para mudar, `memory_patch_page`).
-- O `pull mind-map` baixa um `.json` do NotebookLM, que **não é** um `.canvas` do Obsidian. Só converta para `.canvas` se o usuário pedir, com a skill `obsidian:json-canvas`, e confira o resultado abrindo o arquivo no Obsidian.
+- O `pull mind-map` baixa um `.json` do NotebookLM, que **não é** um `.canvas` do Obsidian. Só converta para `.canvas` se o usuário pedir, com a skill `ndbrain:json-canvas`, e confira o resultado abrindo o arquivo no Obsidian.
 - Nada de senha, chave ou token em nota.

@@ -12,3 +12,13 @@ Ponte entre o vault Obsidian (`~/vault/secondbrain`) e o NotebookLM, pela CLI `n
 - `claude plugin validate plugins/ndbrain`
 - `claude plugin test plugins/ndbrain` (formatação do comando, sem rede nem login)
 - `python3 -m unittest discover plugins/ndbrain/skills/notebooklm/tests` (script da skill)
+
+## Skills do Obsidian incluídas
+
+Cópias, sem alteração de conteúdo, das skills de sintaxe do repositório oficial [obsidianmd/obsidian-skills](https://github.com/obsidianmd/obsidian-skills) (licença MIT), para o ndbrain gravar notas, painéis e canvas válidos no vault:
+
+- `ndbrain:obsidian-markdown`: wikilinks, propriedades, callouts e embeds.
+- `ndbrain:obsidian-bases`: painéis `.base`. A seção de exemplos completos foi movida para `references/EXAMPLES.md` para o `SKILL.md` ficar enxuto.
+- `ndbrain:json-canvas`: arquivos `.canvas`.
+
+Cada pasta tem o `LICENSE` e um `ORIGEM.txt` com o commit copiado (`43d0e1f`). Para atualizar, compare com o repositório e leia o que mudou antes de copiar. As skills de linha de comando do mesmo repositório (`obsidian-cli`, `obsidian-headless`, `defuddle`, `knap`) não foram incluídas. O uso delas pelo ndbrain está descrito em `skills/notebooklm/references/obsidian.md`.

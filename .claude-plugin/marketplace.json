@@ -14,7 +14,7 @@
     },
     {
       "name": "ndbrain",
-      "description": "Skill notebooklm e painel /ndbrain: envia notas do vault ao NotebookLM, pergunta com citações, traz relatórios de volta e lista os cadernos",
+      "description": "Skill notebooklm e painel /ndbrain: envia notas do vault ao NotebookLM, pergunta com citações, traz relatórios de volta e lista os cadernos; inclui as skills de sintaxe do Obsidian (markdown, bases e canvas)",
       "source": "./plugins/ndbrain"
     }
   ]
