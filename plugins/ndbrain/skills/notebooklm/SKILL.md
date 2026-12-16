@@ -103,6 +103,8 @@ Se algo falhar depois: `python3 scripts/nb.py doctor` e depois `python3 scripts/
 
 Caderno novo (`--create`) sempre termina numa **coleção**: se a saída trouxer `COLEÇÃO PENDENTE`, pergunte ao usuário se quer adicionar a uma existente ou criar uma nova antes de seguir (`references/colecoes.md`).
 
+**Espelho das coleções:** o vault segue `study/<coleção>/<caderno>/<nota>.md` (ex.: `study/ai/graphrag/`, `study/security/zero-trust/`), com nomes em inglês e kebab-case. A tabela `[cadernos]` do `config.toml` liga cada pasta ao título exato do caderno e `[colecoes]` liga a pasta da coleção ao nome dela; `ask --auto-save`, `pull` e `sync --por-assunto` usam esse mapa. Caderno novo: crie a pasta e adicione as duas linhas no config.
+
 O NotebookLM não tem pastas: as pastas existem só no vault. Relatórios e respostas voltam para a pasta do assunto (`Study: Cilium` grava em `study/cilium/`) quando o nome do arquivo é solto; sem pasta do assunto, vão para `inbox/`. `tasks/` é criada mas **nunca sobe** (privacidade). `video/` guarda as notas dos vídeos adicionados.
 
 Uma nota `.md` vira uma fonte com o título igual ao caminho relativo (`study/cilium/intro.md`), para a citação voltar como `[[wikilink]]`.
