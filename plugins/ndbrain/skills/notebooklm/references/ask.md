@@ -19,6 +19,8 @@ Troque `-` pelo título/id do caderno se o usuário citou outro.
 3. A nota nova nunca sobrescreve outra; se já houver `<assunto>-notebooklm.md`, usa `-2`, `-3` etc.
 4. A nota inclui frontmatter do vault, fontes citadas em `[[wikilinks]]` (ou origem externa) e notas relacionadas encontradas no vault.
 
+> Para trazer um assunto inteiro ao Obsidian, use `references/article.md`: estudo, artigo ou projeto completo, do básico ao avançado, no modelo do vault. `report` e `ask` soltos saem curtos.
+
 ## Regras
 
 - Use `--auto-save` por padrão, para pesquisar no vault e trazer a informação para uma pasta do Obsidian.

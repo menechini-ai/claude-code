@@ -166,5 +166,15 @@ class SyncDryRun(unittest.TestCase):
         self.assertTrue(all(any(w in ln.lower() for w in ("recus", "segredo", "ignor")) for ln in linhas), linhas)
 
 
+class StatusLocal(unittest.TestCase):
+    def test_status_local_conta_novas_e_nao_chama_a_cli(self):
+        if CALLS.exists():
+            CALLS.unlink()
+        r = nbpy("status", "--local")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("+ Study: Cilium  [novo: 1 notas]", r.stdout)
+        self.assertFalse(CALLS.exists(), "status --local não pode chamar a CLI")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

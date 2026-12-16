@@ -21,6 +21,12 @@ test('o mod registra o comando /ndbrain ao iniciar a sessão', async ($, on) => 
 
 test('o painel sem dados pede para rodar /ndbrain', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /rode \/ndbrain/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /refresh/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('o painel sem dados mostra o botão refresh', async ($, on) => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', label: 'refresh' })).toBeTruthy()
   await ui.unmount()
 })
