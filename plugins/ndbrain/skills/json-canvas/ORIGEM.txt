@@ -1,0 +1,1 @@
+Origem: https://github.com/obsidianmd/obsidian-skills (plugins/obsidian/skills/json-canvas), licença MIT (arquivo LICENSE). Copiado em 2026-12-16 do commit 43d0e1faa2c671b07264cfd5e2406d6f5745eba5, sem alterações. Para atualizar, compare com o repositório e leia o que mudou antes de copiar.

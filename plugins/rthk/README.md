@@ -61,6 +61,28 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 | `reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
 | `security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
 
+### Skills dos agentes
+
+Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
+
+| Skill | Usada por | O que ensina |
+| --- | --- | --- |
+| `rthk:verification-planning` | `architect`, `tester` | Para cada critério `CA`, escolher a evidência mais barata que convença (teste, comando ou leitura), sem provar duas vezes a mesma coisa |
+| `rthk:security-review` | `security` | Tratar o material revisado como dado não confiável (injeção de prompt) e revisar só a superfície que a mudança toca; checklist em `references/checklist.md` |
+| `rthk:simplify` | `developer`, `reviewer` | Simplificar sem mudar o comportamento, depois do verde, só nos arquivos do passo; no `reviewer`, apontar complexidade desnecessária no diff |
+| `rthk:change-sweep` | `reviewer` | Varredura curta do que a mudança costuma deixar para trás: regressão, falha silenciosa, teste fraco, duplicação e documentação velha |
+
+### O orquestrador (`/rthk:run`)
+
+Além do fluxo da missão, ele:
+
+- **retoma** uma missão `running` ou `blocked` (por exemplo, parada pelo limite do plano) em vez de recomeçar: lê o `mission.json` e o `plan/` mais recente, confere o Git e pergunta se retoma, recomeça ou descarta (`references/resume.md`);
+- **mostra o custo** antes do portão da spec: `Despachos previstos: N (a Sonnet, b Haiku)`, para você aprovar sabendo o tamanho;
+- **só paraleliza** tarefas com arquivos que não se sobrepõem, passa contexto por caminho de arquivo e nunca diz ao `reviewer` o que achar;
+- **registra as decisões que tomou sozinho** (`rulings` no `mission.json`, ignorado pelo painel) e as mostra no resultado, na linha "Decisões que tomei".
+
+Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
+
 ## Aviso do limite do plano
 
 A cada medição o plugin lê as janelas do plano (5 horas e 7 dias). O cabeçalho do painel mostra o uso (`LIMITE DO PLANO  5h 42% · 7d 10%`), e o modelo recebe um aviso automático quando a janela de 5 horas passa de 90% e 95%, a de 7 dias passa de 95%, e quando uma delas esgota. Cada faixa é avisada uma vez por bloco e rearma quando a janela reinicia ou depois de `/clear` e `/resume`. Abaixo do esgotamento, uma janela que vai reiniciar antes de acabar, no ritmo atual, não gera aviso. Os avisos nunca citam uso extra: ao esgotar, a orientação é parar e esperar. As regras estão em `mod/limits.ts`.

@@ -19,6 +19,8 @@ Troque `-` pelo título/id do caderno se o usuário citou outro.
 3. A nota nova nunca sobrescreve outra; se já houver `<assunto>-notebooklm.md`, usa `-2`, `-3` etc.
 4. A nota inclui frontmatter do vault, fontes citadas em `[[wikilinks]]` (ou origem externa) e notas relacionadas encontradas no vault.
 
+> Para trazer um assunto inteiro ao Obsidian, use `references/article.md`: estudo, artigo ou projeto completo, do básico ao avançado, no modelo do vault. `report` e `ask` soltos saem curtos.
+
 ## Regras
 
 - Use `--auto-save` por padrão, para pesquisar no vault e trazer a informação para uma pasta do Obsidian.
@@ -31,4 +33,4 @@ Troque `-` pelo título/id do caderno se o usuário citou outro.
 
 ## Onde o arquivo é gravado
 
-Nome solto (sem `/`) vai para a **pasta do assunto** quando o caderno é de assunto e a pasta existe no vault: caderno `Study: Cilium` grava em `study/cilium/`; `Video: Graphrag`, em `video/graphrag/`; `Projeto: Loja`, em `projects/loja/`; `Study: Geral`, em `study/`. Sem caderno de assunto, ou sem a pasta, cai em `inbox/`. Caminho com `/` é usado como foi dado (sempre dentro do vault) e nunca sobrescreve.
+Nome solto (sem `/`) vai para a **pasta do assunto** quando o caderno é de assunto: `Study: Cilium` grava em `study/cilium/`; `Study: AI: GraphRAG`, em `study/ai/graphrag/`; `Video: GraphRAG`, em `video/graphrag/`; `Projeto: Loja`, em `projects/loja/`; `Study: Geral`, em `study/`. **Se a pasta não existir, ela é criada** (dentro do vault, na hora de gravar; `--dry-run` não cria). Só o caderno que não é de assunto (ex.: `SecondBrain`) cai em `inbox/`. Caminho com `/` é usado como foi dado (sempre dentro do vault) e nunca sobrescreve.

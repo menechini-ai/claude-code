@@ -5,10 +5,22 @@ Ponte entre o vault Obsidian (`~/vault/secondbrain`) e o NotebookLM, pela CLI `n
 ## Conteúdo
 
 - Skill `ndbrain:notebooklm`: envia notas como fontes, adiciona fontes externas, pergunta com citações e traz relatórios, quizzes e áudios de volta. Detalhe em `skills/notebooklm/SKILL.md`.
-- Mod com o comando `/ndbrain`: lista os cadernos da conta e quantas notas do vault estão mapeadas em cada um. Só lê; roda `skills/notebooklm/scripts/nb.py list`.
+- Mod com o comando `/ndbrain`: painel com os cadernos da conta, quantas notas do vault estão mapeadas em cada um e o que mudou desde o último sync (novas, alteradas, fora do vault, fontes externas no caderno).
+  - Botão `refresh` (tecla `r`): confere de novo; só lê (`nb.py list` e `nb.py status`).
+  - Botão `sync` (tecla `s`): mostra o plano (`--dry-run`); `confirmar envio` (`y`) aplica e `cancelar` (`c`) descarta. Nunca usa `--prune`, então nada é removido do caderno.
 
 ## Testes
 
 - `claude plugin validate plugins/ndbrain`
 - `claude plugin test plugins/ndbrain` (formatação do comando, sem rede nem login)
 - `python3 -m unittest discover plugins/ndbrain/skills/notebooklm/tests` (script da skill)
+
+## Skills do Obsidian incluídas
+
+Cópias, sem alteração de conteúdo, das skills de sintaxe do repositório oficial [obsidianmd/obsidian-skills](https://github.com/obsidianmd/obsidian-skills) (licença MIT), para o ndbrain gravar notas, painéis e canvas válidos no vault:
+
+- `ndbrain:obsidian-markdown`: wikilinks, propriedades, callouts e embeds.
+- `ndbrain:obsidian-bases`: painéis `.base`. A seção de exemplos completos foi movida para `references/EXAMPLES.md` para o `SKILL.md` ficar enxuto.
+- `ndbrain:json-canvas`: arquivos `.canvas`.
+
+Cada pasta tem o `LICENSE` e um `ORIGEM.txt` com o commit copiado (`43d0e1f`). Para atualizar, compare com o repositório e leia o que mudou antes de copiar. As skills de linha de comando do mesmo repositório (`obsidian-cli`, `obsidian-headless`, `defuddle`, `knap`) não foram incluídas. O uso delas pelo ndbrain está descrito em `skills/notebooklm/references/obsidian.md`.
