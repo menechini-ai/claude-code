@@ -1,6 +1,6 @@
 {
   "name": "ndbrain",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ponte entre o vault Obsidian e o NotebookLM pela CLI notebooklm-py",
   "types": "./types/index.d.ts",
   "license": "MIT",
