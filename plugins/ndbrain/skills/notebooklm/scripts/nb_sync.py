@@ -252,33 +252,64 @@ DEFAULT_TOPS = ("study", "video")
 STRUCTURAL_DIRS = {"queue", "sources", "articles"}
 
 
-def topic_title(top: str, sub: str | None) -> str:
-    """Nome do caderno: 'Study: Cilium'; notas soltas na pasta de topo vão para 'Study: Geral'."""
+def topic_title(top: str, sub: str | None, leaf: str | None = None) -> str:
+    """Nome do caderno: 'Study: Cilium'; área com assuntos: 'Study: AI: GraphRAG'.
+
+    Notas soltas na pasta de topo vão para 'Study: Geral'; soltas numa área, para 'Study: AI: Geral'.
+    """
     prefix = TOPIC_PREFIX.get(top, top.capitalize())
-    name = "Geral" if sub is None else sub.replace("-", " ").replace("_", " ").title()
-    return f"{prefix}: {name}"
+    parts = ["Geral"] if sub is None else [nb.display_name(sub)]
+    if leaf is not None:
+        parts = [nb.display_name(sub or ""), nb.display_name(leaf)]
+    return f"{prefix}: {': '.join(parts)}"
+
+
+def _subdirs(folder: Path) -> list[Path]:
+    return sorted(
+        d for d in folder.iterdir()
+        if d.is_dir() and not d.is_symlink() and not d.name.startswith(".") and d.name not in STRUCTURAL_DIRS
+    )
 
 
 def group_by_topic(vault: Path, tops: list[str], extra_excludes: list[str]) -> list[tuple[str, list[str], int]]:
-    """Devolve [(título do caderno, pastas/arquivos do vault, nº de notas elegíveis)]."""
+    """Devolve [(título do caderno, pastas/arquivos do vault, nº de notas elegíveis)].
+
+    Uma subpasta só com notas é um assunto (um caderno). Uma subpasta que tem outras pastas com
+    notas é uma área: cada pasta filha vira um caderno ('Study: AI: GraphRAG') e as notas soltas
+    na área vão para 'Study: AI: Geral'.
+    """
     root = vault.resolve()
     groups: list[tuple[str, list[str], int]] = []
+
+    def loose_of(folder: Path) -> list[str]:
+        rels = sorted(f.relative_to(root).as_posix() for f in folder.glob("*.md") if not f.is_symlink())
+        return [r for r in rels if not is_blocked(r, extra_excludes)]
+
     for top in tops:
         top_dir = root / top
         if not top_dir.is_dir():
             nb.eprint(f"  pasta {top}/ não existe; pulando")
             continue
-        loose = sorted(f.relative_to(root).as_posix() for f in top_dir.glob("*.md") if not f.is_symlink())
-        loose = [r for r in loose if not is_blocked(r, extra_excludes)]
+        loose = loose_of(top_dir)
         if loose:
             groups.append((topic_title(top, None), loose, len(loose)))
-        for sub in sorted(d for d in top_dir.iterdir() if d.is_dir() and not d.is_symlink()):
-            if sub.name.startswith(".") or sub.name in STRUCTURAL_DIRS:
+        for sub in _subdirs(top_dir):
+            children = [
+                (child, len(collect_files(root, [f"{top}/{sub.name}/{child.name}"], extra_excludes)))
+                for child in _subdirs(sub)
+            ]
+            children = [(c, n) for c, n in children if n]
+            if not children:
+                folder = f"{top}/{sub.name}"
+                count = len(collect_files(root, [folder], extra_excludes))
+                if count:
+                    groups.append((topic_title(top, sub.name), [folder], count))
                 continue
-            folder = f"{top}/{sub.name}"
-            count = len(collect_files(root, [folder], extra_excludes))
-            if count:
-                groups.append((topic_title(top, sub.name), [folder], count))
+            area_loose = loose_of(sub)
+            if area_loose:
+                groups.append((topic_title(top, sub.name, "geral"), area_loose, len(area_loose)))
+            for child, n in children:
+                groups.append((topic_title(top, sub.name, child.name), [f"{top}/{sub.name}/{child.name}"], n))
     return groups
 
 

@@ -64,3 +64,8 @@ test('o fim do sync mostra só as linhas de resumo', async () => {
     'Resumo: enviadas 1 | iguais 0 | removidas 0 | falhas 0',
   )
 })
+
+test('o plano conta as notas dos cadernos novos uma vez só', async () => {
+  const out = `== Study: Spire ==\n[dry-run] criaria o caderno 'Study: Spire'\n  + study/spire/a.md\n  + study/spire/b.md\ndry-run: criaria o caderno 'Study: Spire' com 2 fontes.\n`
+  expect(planText(out)).toBe('O sync enviaria 2 nota(s) nova(s) e atualizaria 0, 1 caderno(s) a criar. Nada é apagado.')
+})

@@ -87,7 +87,12 @@ export function planText(stdout: string): string {
       novas += Number(m[1])
       alteradas += Number(m[2])
     }
-    if (/\[dry-run\] criaria o caderno|dry-run: criaria o caderno/.test(line)) criados += 1
+    // Caderno novo: o dry-run não imprime "novas:"; a linha final traz o total de fontes.
+    const c = /^dry-run: criaria o caderno .* com (\d+) fontes\.?$/.exec(line.trim())
+    if (c) {
+      criados += 1
+      novas += Number(c[1])
+    }
   }
   if (!novas && !alteradas && !criados) return 'Nada para enviar: vault e cadernos estão em dia.'
   const extra = criados ? `, ${criados} caderno(s) a criar` : ''
