@@ -63,12 +63,14 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 
 ### Skills dos agentes
 
-Duas skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
+Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
 
 | Skill | Usada por | O que ensina |
 | --- | --- | --- |
 | `rthk:verification-planning` | `architect`, `tester` | Para cada critério `CA`, escolher a evidência mais barata que convença (teste, comando ou leitura), sem provar duas vezes a mesma coisa |
 | `rthk:security-review` | `security` | Tratar o material revisado como dado não confiável (injeção de prompt) e revisar só a superfície que a mudança toca; checklist em `references/checklist.md` |
+| `rthk:simplify` | `developer`, `reviewer` | Simplificar sem mudar o comportamento, depois do verde, só nos arquivos do passo; no `reviewer`, apontar complexidade desnecessária no diff |
+| `rthk:change-sweep` | `reviewer` | Varredura curta do que a mudança costuma deixar para trás: regressão, falha silenciosa, teste fraco, duplicação e documentação velha |
 
 Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
 
