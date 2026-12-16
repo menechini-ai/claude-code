@@ -66,6 +66,13 @@ test('mission file: parse, progress and pending approvals', async () => {
   expect(pendingApprovals(m).map(a => a.action)).toEqual(['deploy'])
 })
 
+test('mission file: the panel ignores the orchestrator-only rulings field', async () => {
+  const m = parseMission(JSON.stringify({ goal: 'g', status: 'blocked', tasks: [{ title: 'a', state: 'running' }], rulings: ['x — y — custo se errado: z'] }))!
+  expect(m.status).toBe('blocked')
+  expect(m.tasks).toHaveLength(1)
+  expect('rulings' in m).toBe(false)
+})
+
 test('dependencies hold a task back and edits record files once', async () => {
   const m = parseMission(JSON.stringify({ goal: 'g', tasks: [{ id: '1', title: 'a', state: 'running' }, { id: '2', title: 'b', depends: ['1', 'x'] }] }))!
   expect(waitingOn(m, m.tasks[1]!)).toEqual(['1', 'x'])

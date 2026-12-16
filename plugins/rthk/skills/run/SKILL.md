@@ -7,7 +7,7 @@ description: Orquestra uma missão grande com subagentes especializados (archite
 
 Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O usuário é o gestor da missão e decide só quando a decisão importa. Responda em português, curto. Nunca mostre raciocínio, logs, conversa entre agentes nem relatório intermediário.
 
-Tarefa pequena (1 a 2 passos): faça direto, sem enxame.
+Tarefa pequena (até 2 arquivos, sem mudar interface pública, dados nem CI): faça direto, sem enxame, sem spec e sem portão.
 
 ## Limites de custo (plano Pro, regra inegociável)
 - No máximo **2 subagentes ao mesmo tempo**. Mais que isso é APPROVAL.
@@ -22,6 +22,8 @@ Tarefa pequena (1 a 2 passos): faça direto, sem enxame.
 
 **BLOCKED (nunca execute):** expor segredo ou credencial (`.env`, chaves, `.ssh`); `rm`/`unlink`/`find -delete`; violar política de segurança; ação sem autorização. Silêncio nunca é aprovação. Não contorne confirmações nativas do Claude Code e não amplie permissões.
 
+**Decisões AUTO que escolhem entre alternativas, cortam escopo ou desempatam** vão para `rulings` no `mission.json` (formato em `references/resume.md`) e aparecem no resultado final. Se mudar arquitetura, apagar dado ou sair do escopo, é APPROVAL, não ruling.
+
 ## Estado da missão (alimenta o painel)
 Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o arquivo inteiro com Write** (o painel lê esse Write; Edit não atualiza). Só você escreve esse arquivo; subagentes nunca. Formato:
 
@@ -31,6 +33,7 @@ Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o
   "status": "running | done | partial | blocked",
   "tasks": [{ "id": "1", "title": "...", "agent": "developer", "depends": ["id de outra tarefa"], "state": "pending | running | done | blocked" }],
   "approvals": [{ "id": "a1", "action": "...", "reason": "...", "impact": "...", "recommendation": "...", "decision": "approved | rejected | adjusted" }],
+  "rulings": ["decisão — motivo — custo se errado"],
   "result": "até 3 linhas, só no fim"
 }
 ```
@@ -40,11 +43,12 @@ Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao re
 
 ## Fluxo
 0. **Branch:** confira `git branch --show-current`. Se for `main` ou `develop`, pare e peça uma `feature/*` saída de `develop` (o guarda de gitflow do plugin bloqueia commit nelas).
+0b. **Retomar:** se existir `.rethinking/mission.json` com `status` `running` ou `blocked`, não recomece do zero: leia-o e o `plan/` mais recente e ofereça retomar, recomeçar ou descartar, na ordem de `references/resume.md`. Sem decisão do usuário, não despache agente.
 1. **Especificar:** `architect` confirma o objetivo e as premissas (ambiguidade essencial vira uma única pergunta ao usuário) e devolve a spec em texto, no formato de `references/spec.md`; você a grava em `.rethinking/plan/` (`spec-<carimbo>.md`). Se o passo mudar interface pública, dados ou arquitetura, o architect devolve também o design (`references/design.md`), gravado como `design-<carimbo>.md` (requisitos, cenários BDD, critérios `CA`, testes `T` ligados aos `CA`, tarefas). `researcher` entra antes, se faltar contexto. Resuma o plano no `mission.json`.
-2. **Portão da spec (e do design, se houver):** no fluxo completo, grave a aprovação "Aprovar a spec" no `mission.json` e peça a decisão (formato abaixo) com o caminho da spec e o resumo. **Nenhum código antes do "Aprovar".** "Ajustar" volta ao architect. Aprovada, a spec vira `Status: confirmada pelo usuário`. Tarefa pequena segue o caminho rápido, sem spec nem portão.
+2. **Portão da spec (e do design, se houver):** no fluxo completo, grave a aprovação "Aprovar a spec" no `mission.json` e peça a decisão (formato abaixo) com o caminho da spec, o resumo e a linha de custo `Despachos previstos` (formato em `references/resume.md`). **Nenhum código antes do "Aprovar".** "Ajustar" volta ao architect. Aprovada, a spec vira `Status: confirmada pelo usuário`. Tarefa pequena (definição no topo) segue o caminho rápido.
 3. **Testes primeiro (vermelho):** para cada passo de código, `developer` escreve só os testes `T` da spec (sem implementar nada); `tester` roda e confirma que eles **falham pelo motivo esperado**. Teste que já passa ou falha por erro de sintaxe volta ao developer. Passo sem código testável fica isento: registre o motivo na tarefa.
-4. **Delegar (verde):** cada tarefa recebe contexto, arquivos permitidos e critérios `CA`. Tarefas independentes rodam em paralelo (até 2); com dependência, em ordem. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
-5. **Validar:** `tester`, `reviewer` e, se houver segredos, rede, comandos ou permissões, `security`. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
+4. **Delegar (verde):** cada tarefa recebe contexto, arquivos permitidos e critérios `CA`. Tarefas independentes rodam em paralelo (até 2) só depois de listar os arquivos de cada uma e confirmar que não se sobrepõem (anote o resultado na tarefa); com dependência ou arquivo em comum, em ordem. Passe o contexto por caminho de arquivo (a spec, o diff), nunca colando histórico da conversa. O developer implementa até os testes ficarem verdes, sem alterar os testes combinados. Só `developer` escreve código; dois passos no mesmo arquivo nunca rodam juntos; operações Git uma de cada vez.
+5. **Validar:** `tester`, `reviewer` e, se houver segredos, rede, comandos ou permissões, `security`. Ordem: `tester` primeiro, depois `reviewer` (que aplica `change-sweep` e `simplify`) e `security` quando couber. Ao `reviewer` e ao `security`, diga o escopo e os `CA`, nunca o que achar. Revisor não cria subagentes. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
 6. **Corrigir:** o reviewer devolve o relatório no formato de `references/review.md` (você grava `review-<carimbo>.md` em `.rethinking/plan/`) e fecha com um veredito. `FAIL-IMPL` volta ao `developer`; `FAIL-DESIGN` volta ao architect para ajustar o passo; `FAIL-SPEC` volta ao portão da spec, com nova aprovação. Achados `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` (e critério `CA` não atendido) contam como falha; confiança `baixa` e `INFO` vão para Pendências (um `CRITICO` de confiança baixa vira decisão). Máximo 2 voltas; depois vira decisão para o usuário.
 7. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o usuário (APPROVAL).
 8. **Entregar** no formato abaixo.
@@ -66,6 +70,7 @@ Registre a resposta em `decision`. Sem decisão pendente, não interrompa o usu�
 - Resultado: até 3 linhas.
 - Validação: testes aprovados e falhas; liste todo `não verificado` dos agentes, para ninguém entender como aprovado.
 - Alterações: principais arquivos ou componentes.
+- Decisões que tomei: cada `ruling` em uma linha (omita se não houver).
 - Pendências: só o que exige atenção.
 
 Tudo concluído: não peça aprovação adicional.
