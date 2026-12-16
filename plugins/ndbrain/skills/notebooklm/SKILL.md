@@ -56,6 +56,7 @@ Cada fluxo tem um arquivo curto em `references/` com o comando exato, opções e
 | trazer relatório, mapa mental, quiz, flashcards, áudio, vídeo, slides ou infográfico | `references/pull.md` |
 | listar cadernos | `references/list.md` |
 | diagnóstico / algo deu errado | `references/doctor.md` |
+| gravar ou editar nota `.md`, `.base` ou `.canvas` no vault (sintaxe do Obsidian) | `references/obsidian.md` |
 
 Os comandos do `nb.py` funcionam sem instalar nada em Claude Code ou OpenCode: o agente lê a referência e chama `python3 scripts/nb.py ...` (sempre depois do `cd` para a pasta da skill, como explicado acima). A skill fica disponível no Claude Code pelo symlink `~/.claude/skills/ndbrain` e no OpenCode pela cópia em `~/.agents/skills/ndbrain/`. Também dá para chamar a skill direto com `/ndbrain` e descrever o pedido em linguagem natural.
 
