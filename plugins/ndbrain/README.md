@@ -13,6 +13,10 @@ Ponte entre o vault Obsidian (`~/vault/secondbrain`) e o NotebookLM, pela CLI `n
 
 O nome do caderno vem da pasta. Para manter o nome que o caderno já tem no servidor, mapeie a pasta no `~/.config/ndbrain/config.toml` (`[cadernos]`, pasta do vault para título exato); detalhe em `skills/notebooklm/references/sync.md`.
 
+## Coleções
+
+Caderno novo sempre termina numa coleção do NotebookLM. A pasta pode estar mapeada em `[colecoes]` (config.toml); quando nenhuma coleção existente casa, o agente pergunta ao usuário se quer adicionar a uma existente ou criar uma nova. Comando `nb.py colecao` (`list`, `pendentes`, `add`); detalhe em `skills/notebooklm/references/colecoes.md`.
+
 ## Testes
 
 - `claude plugin validate plugins/ndbrain`

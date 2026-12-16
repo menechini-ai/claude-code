@@ -220,6 +220,91 @@ class PorAssunto(unittest.TestCase):
         self.assertEqual(dados["vault"], "/x")
         self.assertEqual(dados["cadernos"], {"study/ai/rag": "Study: IA RAG"})
 
+    def test_colecao_da_pasta_usa_o_prefixo_mais_especifico(self):
+        antes = nb.CONFIG.get("colecoes")
+        nb.CONFIG["colecoes"] = {"study/ai": "AI", "study/ai/agents": "Agentes", "study/kubernetes/": "DevOps"}
+        try:
+            self.assertEqual(nb.collection_for_folder("study/ai/rag"), "AI")
+            self.assertEqual(nb.collection_for_folder("study/ai/agents"), "Agentes")
+            self.assertEqual(nb.collection_for_folder("study/kubernetes/cilium"), "DevOps")
+            self.assertIsNone(nb.collection_for_folder("study/airflow"))
+            self.assertIsNone(nb.collection_for_folder(None))
+        finally:
+            if antes is None:
+                nb.CONFIG.pop("colecoes", None)
+            else:
+                nb.CONFIG["colecoes"] = antes
+
+    def test_colecao_inexistente_so_e_criada_com_create(self):
+        chamadas = []
+        colecoes = [{"id": "c1", "name": "AI"}]
+
+        def falso(args, **kw):
+            chamadas.append(args[:2])
+            if args[:2] == ["collection", "list"]:
+                return {"collections": list(colecoes)}
+            if args[:2] == ["collection", "create"]:
+                colecoes.append({"id": "c2", "name": args[2]})
+            return {}
+
+        original = nb.run_cli
+        nb.run_cli = falso
+        try:
+            with self.assertRaises(nb.CliError) as erro:
+                nb.add_to_collection("Cloud", ["n1"])
+            self.assertIn("AI", str(erro.exception))
+            self.assertNotIn(["collection", "create"], chamadas)
+            self.assertEqual(nb.add_to_collection("ai", ["n1"]), "AI")
+            self.assertEqual(nb.add_to_collection("Cloud", ["n1"], create=True), "Cloud")
+            self.assertIn(["collection", "create"], chamadas)
+        finally:
+            nb.run_cli = original
+
+    def test_caderno_novo_vai_para_a_colecao_mapeada_ou_pergunta(self):
+        import contextlib
+        import io
+
+        import nb_colecao
+
+        adicionados = []
+        orig = (nb.list_collections, nb.add_to_collection, nb.CONFIG.get("colecoes"))
+        nb.list_collections = lambda: [{"id": "c1", "name": "AI"}, {"id": "c2", "name": "SRE"}]
+        nb.add_to_collection = lambda name, ids, create=False: adicionados.append((name, ids)) or name
+        nb.CONFIG["colecoes"] = {"study/ai": "AI"}
+        try:
+            nb.CREATED_THIS_RUN[:] = [{"id": "n1", "title": "Study: AI: Evals"}]
+            saida = io.StringIO()
+            with contextlib.redirect_stdout(saida):
+                nb_colecao.announce_created(["study/ai/evals"])
+            self.assertEqual(adicionados, [("AI", ["n1"])])
+            self.assertIn("Coleção:", saida.getvalue())
+            self.assertNotIn("PENDENTE", saida.getvalue())
+
+            adicionados.clear()
+            nb.CREATED_THIS_RUN[:] = [{"id": "n2", "title": "Study: Gopher"}]
+            saida = io.StringIO()
+            with contextlib.redirect_stdout(saida):
+                nb_colecao.announce_created(["study/gopher"])
+            texto = saida.getvalue()
+            self.assertEqual(adicionados, [])
+            self.assertIn("COLEÇÃO PENDENTE", texto)
+            self.assertIn("pergunte ao usuário", texto)
+            self.assertIn("AI, SRE", texto)
+            self.assertEqual(nb.CREATED_THIS_RUN, [])
+        finally:
+            nb.list_collections, nb.add_to_collection = orig[0], orig[1]
+            if orig[2] is None:
+                nb.CONFIG.pop("colecoes", None)
+            else:
+                nb.CONFIG["colecoes"] = orig[2]
+
+    def test_cadernos_sem_colecao(self):
+        import nb_colecao
+
+        membros = {"AI": [{"id": "a", "title": "A"}], "SRE": [{"id": "b", "title": "B"}]}
+        todos = [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}, {"id": "c", "title": "C"}]
+        self.assertEqual([n["id"] for n in nb_colecao.uncollected(todos, membros)], ["c"])
+
     def test_titulo_exato_nao_casa_por_trecho(self):
         original = nb.list_notebooks
         nb.list_notebooks = lambda: [{"id": "1", "title": "Study: Gopher"}]

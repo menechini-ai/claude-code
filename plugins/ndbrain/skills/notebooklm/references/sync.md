@@ -37,6 +37,8 @@ O nome do caderno é calculado pela pasta (`study/ai/rag/` vira "Study: AI: RAG"
 - O mapa vale também para `status`, `ask --auto-save` e `pull`: o relatório de "Study: IA RAG" volta para `study/ai/rag/`.
 - Confira com `nb.py sync --por-assunto --dry-run`: nenhum caderno novo deve aparecer para pasta que você mapeou.
 
+Caderno criado pelo `--create` entra na coleção mapeada em `[colecoes]`; sem mapa, o script imprime `COLEÇÃO PENDENTE` e você pergunta ao usuário (`colecoes.md`).
+
 ## Fluxo obrigatório
 
 1. Rode primeiro com `--dry-run` e mostre o resumo (novas, alteradas, removidas, caderno).

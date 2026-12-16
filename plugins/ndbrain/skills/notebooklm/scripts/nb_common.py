@@ -260,6 +260,10 @@ def items(payload: object, *keys: str) -> list:
     return []
 
 
+# Cadernos criados nesta execução: o sync/add avisam que falta uma coleção (nb_colecao.announce_created).
+CREATED_THIS_RUN: list[dict] = []
+
+
 def list_notebooks() -> list[dict]:
     return [row for row in items(run_cli(["list", "--json"]), "notebooks") if isinstance(row, dict)]
 
@@ -291,6 +295,7 @@ def resolve_notebook(title_or_id: str | None, *, allow_create: bool = False, exa
         payload = run_cli(["create", title_or_id, "--json"])
         nb = payload.get("notebook") if isinstance(payload, dict) else None
         if isinstance(nb, dict) and nb.get("id"):
+            CREATED_THIS_RUN.append(nb)
             return nb
         raise CliError(f"create não devolveu o id do caderno: {payload!r}")
     if not rows:
@@ -302,6 +307,62 @@ def resolve_notebook(title_or_id: str | None, *, allow_create: bool = False, exa
         f"Caderno {title_or_id!r} não encontrado. Cadernos existentes:\n{known}\n"
         f'Para criar: python3 scripts/nb_sync.py "{title_or_id}" PASTA --create'
     )
+
+
+def collection_overrides() -> dict[str, str]:
+    """Tabela `[colecoes]` do config.toml: pasta do vault -> nome de uma coleção do NotebookLM."""
+    raw = CONFIG.get("colecoes")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for folder, name in raw.items():
+        key = str(folder).strip().strip("/").removeprefix("./")
+        if key and isinstance(name, str) and name.strip():
+            out[key] = name.strip()
+    return out
+
+
+def collection_for_folder(folder: str | None) -> str | None:
+    """Coleção mapeada para uma pasta do vault; vale a chave mais específica (prefixo mais longo)."""
+    if not folder:
+        return None
+    path = str(folder).strip().strip("/")
+    best = None
+    for key, name in collection_overrides().items():
+        if path == key or path.startswith(key + "/"):
+            if best is None or len(key) > len(best[0]):
+                best = (key, name)
+    return best[1] if best else None
+
+
+def list_collections() -> list[dict]:
+    return [r for r in items(run_cli(["collection", "list", "--json"]), "collections") if isinstance(r, dict)]
+
+
+def collection_notebooks(collection_ref: str) -> list[dict]:
+    payload = run_cli(["collection", "notebooks", collection_ref, "--json"])
+    return [r for r in items(payload, "notebooks") if isinstance(r, dict)]
+
+
+def add_to_collection(name: str, notebook_ids: list[str], *, create: bool = False) -> str:
+    """Põe cadernos numa coleção (um caderno fica em uma só: isto o move). Devolve o nome da coleção.
+
+    Sem `create`, coleção inexistente é erro: quem decide criar uma nova é o usuário.
+    """
+    def find() -> dict | None:
+        return next((c for c in list_collections() if str(c.get("name", "")).casefold() == name.strip().casefold()), None)
+
+    found = find()
+    if found is None:
+        if not create:
+            known = ", ".join(str(c.get("name")) for c in list_collections()) or "(nenhuma)"
+            raise CliError(f"A coleção {name!r} não existe. Existentes: {known}. Para criar: use --create (só com o aval do usuário).")
+        run_cli(["collection", "create", name.strip(), "--json"], check=False)
+        found = find()  # confere na lista: a CLI pode avisar de erro de gravação mesmo tendo criado
+        if found is None:
+            raise CliError(f"Não consegui confirmar a criação da coleção {name!r}.")
+    run_cli(["collection", "add", str(found["id"]), *notebook_ids, "--json"])
+    return str(found.get("name"))
 
 
 def source_rows(notebook_id: str) -> list[dict]:
