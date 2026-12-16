@@ -9,6 +9,10 @@ Ponte entre o vault Obsidian (`~/vault/secondbrain`) e o NotebookLM, pela CLI `n
   - Botão `refresh` (tecla `r`): confere de novo; só lê (`nb.py list` e `nb.py status`).
   - Botão `sync` (tecla `s`): mostra o plano (`--dry-run`); `confirmar envio` (`y`) aplica e `cancelar` (`c`) descarta. Nunca usa `--prune`, então nada é removido do caderno.
 
+## Cadernos que já existem
+
+O nome do caderno vem da pasta. Para manter o nome que o caderno já tem no servidor, mapeie a pasta no `~/.config/ndbrain/config.toml` (`[cadernos]`, pasta do vault para título exato); detalhe em `skills/notebooklm/references/sync.md`.
+
 ## Testes
 
 - `claude plugin validate plugins/ndbrain`

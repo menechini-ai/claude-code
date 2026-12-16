@@ -165,6 +165,61 @@ class PorAssunto(unittest.TestCase):
         self.assertEqual(nb.topic_folder("Study: Cilium"), "study/cilium")
         self.assertEqual(nb.topic_folder("Study: AI: Inexistente"), "study/ai/inexistente")
 
+    def test_mapa_de_cadernos_mantem_o_nome_do_servidor(self):
+        import nb_sync
+
+        v = Path(TMP.name) / "vault5"
+        for d in ("study/ai/rag", "study/ai/graphrag", "study/cilium", "study/sre/observability"):
+            (v / d).mkdir(parents=True)
+        (v / "study/solta.md").write_text("x\n")
+        (v / "study/ai/visao.md").write_text("x\n")
+        (v / "study/ai/rag/r.md").write_text("x\n")
+        (v / "study/ai/graphrag/g.md").write_text("x\n")
+        (v / "study/cilium/c.md").write_text("x\n")
+        (v / "study/sre/observability/o.md").write_text("x\n")
+        antes = nb.CONFIG.get("cadernos")
+        nb.CONFIG["cadernos"] = {
+            "study/ai/rag": "Study: IA RAG",
+            "study/ai/graphrag/": "Study: GraphRAG",
+            "study/sre/observability": "Study: Observabilidade",
+            "study/ai": "Study: IA Geral",
+            "study": "Study: Tudo solto",
+            "study/vazio": "",
+        }
+        try:
+            grupos = {g[0]: (g[1], g[2]) for g in nb_sync.group_by_topic(v, ["study"], [])}
+            self.assertEqual(
+                sorted(grupos),
+                ["Study: Cilium", "Study: GraphRAG", "Study: IA Geral", "Study: IA RAG", "Study: Observabilidade", "Study: Tudo solto"],
+            )
+            self.assertEqual(grupos["Study: IA RAG"], (["study/ai/rag"], 1))
+            self.assertEqual(grupos["Study: Observabilidade"], (["study/sre/observability"], 1))
+            self.assertEqual(grupos["Study: IA Geral"], (["study/ai/visao.md"], 1))
+            self.assertEqual(nb.topic_folder("Study: IA RAG"), "study/ai/rag")
+            self.assertEqual(nb.topic_folder("study: ia rag"), "study/ai/rag")
+            self.assertEqual(nb.topic_folder("Study: Cilium"), "study/cilium")
+        finally:
+            if antes is None:
+                nb.CONFIG.pop("cadernos", None)
+            else:
+                nb.CONFIG["cadernos"] = antes
+
+    def test_sem_mapa_nada_muda(self):
+        self.assertEqual(nb.notebook_overrides(), {})
+        self.assertEqual(nb.mapped_title("study/ai/rag", "Study: AI: RAG"), "Study: AI: RAG")
+
+    def test_config_le_a_tabela_cadernos(self):
+        cfg = Path(TMP.name) / "mapa.toml"
+        cfg.write_text('vault = "/x"\n[cadernos]\n"study/ai/rag" = "Study: IA RAG"  # servidor\n')
+        self.assertEqual(nb.load_config(cfg)["cadernos"], {"study/ai/rag": "Study: IA RAG"})
+        sys.modules["tomllib"] = None  # simula Python 3.10, que usa o leitor simples
+        try:
+            dados = nb.load_config(cfg)
+        finally:
+            del sys.modules["tomllib"]
+        self.assertEqual(dados["vault"], "/x")
+        self.assertEqual(dados["cadernos"], {"study/ai/rag": "Study: IA RAG"})
+
     def test_titulo_exato_nao_casa_por_trecho(self):
         original = nb.list_notebooks
         nb.list_notebooks = lambda: [{"id": "1", "title": "Study: Gopher"}]

@@ -32,7 +32,7 @@ FREE_TIER_SOURCE_LIMIT = 50
 
 
 def load_config(path: Path | None = None) -> dict:
-    """Lê o config.toml da skill (vault, notebook_padrao, max_fontes)."""
+    """Lê o config.toml da skill (vault, notebook_padrao, max_fontes e a tabela [cadernos])."""
     cfg_path = path or CONFIG_FILE
     if not cfg_path.exists():
         return {}
@@ -45,15 +45,20 @@ def load_config(path: Path | None = None) -> dict:
     except ModuleNotFoundError:
         # Fallback mínimo para Python 3.10: só pares chave = valor simples.
         data: dict = {}
+        target = data
         for line in text.splitlines():
             line = line.split("#", 1)[0].strip()
+            if line.startswith("[") and line.endswith("]"):
+                target = data.setdefault(line.strip("[] \t"), {})
+                continue
             if "=" not in line:
                 continue
             key, value = (part.strip() for part in line.split("=", 1))
+            key = key.strip("\"'")
             try:
-                data[key] = json.loads(value)
+                target[key] = json.loads(value)
             except json.JSONDecodeError:
-                data[key] = value.strip("\"'")
+                target[key] = value.strip("\"'")
         return data
     except Exception as exc:  # noqa: BLE001
         print(f"Aviso: config ilegível em {cfg_path}: {exc}", file=sys.stderr)
@@ -417,14 +422,40 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name).strip("-")
 
 
+def notebook_overrides() -> dict[str, str]:
+    """Tabela `[cadernos]` do config.toml: pasta do vault -> título exato de um caderno que já existe.
+
+    Serve para manter o nome que o caderno já tem no servidor em vez do nome calculado pela pasta
+    ("study/ai/rag" = "Study: IA RAG"). Chave sem barras no fim e sem `./`; valor vazio é ignorado.
+    """
+    raw = CONFIG.get("cadernos")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for folder, title in raw.items():
+        key = str(folder).strip().strip("/").removeprefix("./")
+        if key and isinstance(title, str) and title.strip():
+            out[key] = title.strip()
+    return out
+
+
+def mapped_title(folder_key: str, default: str) -> str:
+    """Título do caderno para uma pasta: o mapeado no config, ou o calculado (`default`)."""
+    return notebook_overrides().get(folder_key.strip("/"), default)
+
+
 def topic_folder(notebook_title: str | None) -> str | None:
     """Pasta do vault que corresponde a um caderno de assunto.
 
     "Study: Cilium" -> study/cilium; "Study: AI: GraphRAG" -> study/ai/graphrag;
     "Study: AI: Geral" -> study/ai. A pasta pode não existir ainda: quem grava a cria
     (`mkdir -p`, só dentro do vault). Título que não é de assunto (ex.: "SecondBrain") devolve
-    None e a saída cai no inbox/.
+    None e a saída cai no inbox/. Caderno listado em `[cadernos]` volta para a pasta mapeada.
     """
+    wanted = (notebook_title or "").strip().casefold()
+    for folder, title in notebook_overrides().items():
+        if title.casefold() == wanted:
+            return folder
     m = re.match(r"^\s*(study|video|projeto)\s*:\s*(.+?)\s*$", notebook_title or "", re.IGNORECASE)
     if not m:
         return None
