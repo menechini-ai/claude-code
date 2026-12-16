@@ -72,6 +72,15 @@ Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agent
 | `rthk:simplify` | `developer`, `reviewer` | Simplificar sem mudar o comportamento, depois do verde, só nos arquivos do passo; no `reviewer`, apontar complexidade desnecessária no diff |
 | `rthk:change-sweep` | `reviewer` | Varredura curta do que a mudança costuma deixar para trás: regressão, falha silenciosa, teste fraco, duplicação e documentação velha |
 
+### O orquestrador (`/rthk:run`)
+
+Além do fluxo da missão, ele:
+
+- **retoma** uma missão `running` ou `blocked` (por exemplo, parada pelo limite do plano) em vez de recomeçar: lê o `mission.json` e o `plan/` mais recente, confere o Git e pergunta se retoma, recomeça ou descarta (`references/resume.md`);
+- **mostra o custo** antes do portão da spec: `Despachos previstos: N (a Sonnet, b Haiku)`, para você aprovar sabendo o tamanho;
+- **só paraleliza** tarefas com arquivos que não se sobrepõem, passa contexto por caminho de arquivo e nunca diz ao `reviewer` o que achar;
+- **registra as decisões que tomou sozinho** (`rulings` no `mission.json`, ignorado pelo painel) e as mostra no resultado, na linha "Decisões que tomei".
+
 Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
 
 ## Aviso do limite do plano
