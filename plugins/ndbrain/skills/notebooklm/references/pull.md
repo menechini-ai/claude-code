@@ -28,6 +28,8 @@ Troque `-` pelo título/id do caderno se o usuário citou outro.
 - `--language`/`--lang` define idioma; `--description`/`-d` passa instruções; `--timeout` ajusta espera; `--dry-run` só mostra o plano.
 - `--latest` baixa o artefato mais recente já gerado, sem gerar de novo (não gasta cota).
 
+> Para trazer um assunto inteiro ao Obsidian, use `references/article.md`: estudo, artigo ou projeto completo, do básico ao avançado, no modelo do vault. `report` e `ask` soltos saem curtos.
+
 ## Regras
 
 - `data-table` não é gerado: o NotebookLM removeu a criação de novas tabelas. Para tabela, peça CSV/texto via `ask` ou baixe uma tabela existente com `notebooklm download data-table`.
