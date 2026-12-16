@@ -6,7 +6,7 @@ Gera um artefato no NotebookLM e baixa para o vault Obsidian.
 
 ## Onde o arquivo é gravado
 
-Nome solto (sem `/`) vai para a **pasta do assunto** quando o caderno é de assunto e a pasta existe no vault: caderno `Study: Cilium` grava em `study/cilium/`; `Video: Graphrag`, em `video/graphrag/`; `Projeto: Loja`, em `projects/loja/`; `Study: Geral`, em `study/`. Sem caderno de assunto, ou sem a pasta, cai em `inbox/`. Caminho com `/` é usado como foi dado (sempre dentro do vault) e nunca sobrescreve.
+Nome solto (sem `/`) vai para a **pasta do assunto** quando o caderno é de assunto: `Study: Cilium` grava em `study/cilium/`; `Study: AI: GraphRAG`, em `study/ai/graphrag/`; `Video: GraphRAG`, em `video/graphrag/`; `Projeto: Loja`, em `projects/loja/`; `Study: Geral`, em `study/`. **Se a pasta não existir, ela é criada** (dentro do vault, na hora de gravar; `--dry-run` não cria). Só o caderno que não é de assunto (ex.: `SecondBrain`) cai em `inbox/`. Caminho com `/` é usado como foi dado (sempre dentro do vault) e nunca sobrescreve.
 
 ## Comando base
 

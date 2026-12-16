@@ -421,25 +421,27 @@ def topic_folder(notebook_title: str | None) -> str | None:
     """Pasta do vault que corresponde a um caderno de assunto.
 
     "Study: Cilium" -> study/cilium; "Study: AI: GraphRAG" -> study/ai/graphrag;
-    "Study: AI: Geral" -> study/ai. Só devolve pastas que já existem no vault; senão None
-    (a saída cai no inbox/).
+    "Study: AI: Geral" -> study/ai. A pasta pode não existir ainda: quem grava a cria
+    (`mkdir -p`, só dentro do vault). Título que não é de assunto (ex.: "SecondBrain") devolve
+    None e a saída cai no inbox/.
     """
     m = re.match(r"^\s*(study|video|projeto)\s*:\s*(.+?)\s*$", notebook_title or "", re.IGNORECASE)
     if not m:
         return None
     top = TOPIC_TOPS[m.group(1).lower()]
     slugs = [x for x in (_slug(part) for part in m.group(2).split(":")) if x]
-    if slugs and slugs[-1] == "geral":
+    if not slugs:
+        return None
+    if slugs[-1] == "geral":
         slugs = slugs[:-1]
-    rel = "/".join([top, *slugs])
-    return rel if (VAULT / rel).is_dir() else None
+    return "/".join([top, *slugs])
 
 
 def resolve_vault_output(path_text: str, notebook_title: str | None = None) -> Path:
     """Resolve saída relativa: nome solto vai para a pasta do assunto do caderno, ou inbox/.
 
-    Com caderno "Study: Cilium" e a pasta study/cilium/ existente, `relatorio.md` vira
-    study/cilium/relatorio.md. A saída precisa ficar dentro do vault (já resolvido, sem
+    Com caderno "Study: Cilium", `relatorio.md` vira study/cilium/relatorio.md; se a pasta
+    não existir, quem grava a cria. A saída precisa ficar dentro do vault (já resolvido, sem
     escapar por `..` ou link simbólico) e fora de pastas de credenciais; senão o script
     para com erro.
     """

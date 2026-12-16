@@ -64,10 +64,18 @@ class SaidaNoCofre(unittest.TestCase):
         self.assertEqual(nb.resolve_vault_output("r.md", "study:  cilium "), pasta / "r.md")
         self.assertEqual(nb.resolve_vault_output("r.md", "Study: Geral"), (VAULT / "study").resolve() / "r.md")
 
-    def test_sem_pasta_do_assunto_cai_no_inbox(self):
+    def test_titulo_que_nao_e_de_assunto_cai_no_inbox(self):
         inbox = (VAULT / "inbox").resolve()
-        for titulo in ("Study: Nao Existe", "Video: Qualquer", "SecondBrain", None, "-"):
+        for titulo in ("SecondBrain", "Qualquer coisa", None, "-"):
             self.assertEqual(nb.resolve_vault_output("r.md", titulo), inbox / "r.md", titulo)
+
+    def test_pasta_do_assunto_que_falta_e_criada_pelo_pull(self):
+        self.assertFalse((VAULT / "study/nao-existe").exists())
+        self.assertEqual(nb.resolve_vault_output("r.md", "Study: Nao Existe"), (VAULT / "study/nao-existe/r.md").resolve())
+        self.assertEqual(
+            nb.resolve_vault_output("r.md", "Study: AI: Novo Assunto"), (VAULT / "study/ai/novo-assunto/r.md").resolve()
+        )
+        self.assertFalse((VAULT / "study/nao-existe").exists(), "resolver o caminho não cria nada; quem grava cria")
 
     def test_caminho_explicito_ignora_o_assunto(self):
         self.assertEqual(nb.resolve_vault_output("inbox/r.md", "Study: Cilium"), (VAULT / "inbox/r.md").resolve())
@@ -155,7 +163,7 @@ class PorAssunto(unittest.TestCase):
         self.assertEqual(nb.topic_folder("Study: AI: GraphRAG"), "study/ai/graphrag")
         self.assertEqual(nb.topic_folder("Study: AI: Geral"), "study/ai")
         self.assertEqual(nb.topic_folder("Study: Cilium"), "study/cilium")
-        self.assertIsNone(nb.topic_folder("Study: AI: Inexistente"))
+        self.assertEqual(nb.topic_folder("Study: AI: Inexistente"), "study/ai/inexistente")
 
     def test_titulo_exato_nao_casa_por_trecho(self):
         original = nb.list_notebooks
