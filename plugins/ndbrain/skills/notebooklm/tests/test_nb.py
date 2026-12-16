@@ -64,10 +64,18 @@ class SaidaNoCofre(unittest.TestCase):
         self.assertEqual(nb.resolve_vault_output("r.md", "study:  cilium "), pasta / "r.md")
         self.assertEqual(nb.resolve_vault_output("r.md", "Study: Geral"), (VAULT / "study").resolve() / "r.md")
 
-    def test_sem_pasta_do_assunto_cai_no_inbox(self):
+    def test_titulo_que_nao_e_de_assunto_cai_no_inbox(self):
         inbox = (VAULT / "inbox").resolve()
-        for titulo in ("Study: Nao Existe", "Video: Qualquer", "SecondBrain", None, "-"):
+        for titulo in ("SecondBrain", "Qualquer coisa", None, "-"):
             self.assertEqual(nb.resolve_vault_output("r.md", titulo), inbox / "r.md", titulo)
+
+    def test_pasta_do_assunto_que_falta_e_criada_pelo_pull(self):
+        self.assertFalse((VAULT / "study/nao-existe").exists())
+        self.assertEqual(nb.resolve_vault_output("r.md", "Study: Nao Existe"), (VAULT / "study/nao-existe/r.md").resolve())
+        self.assertEqual(
+            nb.resolve_vault_output("r.md", "Study: AI: Novo Assunto"), (VAULT / "study/ai/novo-assunto/r.md").resolve()
+        )
+        self.assertFalse((VAULT / "study/nao-existe").exists(), "resolver o caminho não cria nada; quem grava cria")
 
     def test_caminho_explicito_ignora_o_assunto(self):
         self.assertEqual(nb.resolve_vault_output("inbox/r.md", "Study: Cilium"), (VAULT / "inbox/r.md").resolve())
@@ -109,7 +117,9 @@ class PorAssunto(unittest.TestCase):
     def test_titulos(self):
         import nb_sync
 
-        self.assertEqual(nb_sync.topic_title("study", "argo-cd"), "Study: Argo Cd")
+        self.assertEqual(nb_sync.topic_title("study", "argo-cd"), "Study: Argo CD")
+        self.assertEqual(nb_sync.topic_title("study", "ai", "graphrag"), "Study: AI: GraphRAG")
+        self.assertEqual(nb_sync.topic_title("study", "ai", "geral"), "Study: AI: Geral")
         self.assertEqual(nb_sync.topic_title("study", None), "Study: Geral")
         self.assertEqual(nb_sync.topic_title("projects", "loja"), "Projeto: Loja")
 
@@ -126,7 +136,34 @@ class PorAssunto(unittest.TestCase):
         (v / "video/graphrag/v.md").write_text("x\n")
         (v / "tasks/t.md").write_text("x\n")
         titulos = [g[0] for g in nb_sync.group_by_topic(v, ["study", "video", "tasks"], [])]
-        self.assertEqual(titulos, ["Study: Geral", "Study: Cilium", "Video: Graphrag"])
+        self.assertEqual(titulos, ["Study: Geral", "Study: Cilium", "Video: GraphRAG"])
+
+    def test_area_com_assuntos_vira_um_caderno_por_assunto(self):
+        import nb_sync
+
+        v = Path(TMP.name) / "vault4"
+        for d in ("study/ai/graphrag", "study/ai/rag", "study/ai/queue", "study/cilium"):
+            (v / d).mkdir(parents=True)
+        (v / "study/ai/visao.md").write_text("x\n")
+        (v / "study/ai/graphrag/g.md").write_text("x\n")
+        (v / "study/ai/graphrag/fundo.md").write_text("x\n")
+        (v / "study/ai/rag/r.md").write_text("x\n")
+        (v / "study/ai/queue/p.md").write_text("x\n")
+        (v / "study/cilium/c.md").write_text("x\n")
+        grupos = {g[0]: (g[1], g[2]) for g in nb_sync.group_by_topic(v, ["study"], [])}
+        self.assertEqual(sorted(grupos), ["Study: AI: Geral", "Study: AI: GraphRAG", "Study: AI: RAG", "Study: Cilium"])
+        self.assertEqual(grupos["Study: AI: GraphRAG"], (["study/ai/graphrag"], 2))
+        self.assertEqual(grupos["Study: AI: Geral"], (["study/ai/visao.md"], 1))
+        self.assertEqual(grupos["Study: Cilium"], (["study/cilium"], 1))
+        self.assertNotIn("Study: AI: Queue", grupos)
+
+    def test_caderno_aninhado_volta_para_a_pasta_do_assunto(self):
+        for d in ("study/ai/graphrag", "study/cilium"):
+            (VAULT / d).mkdir(parents=True, exist_ok=True)
+        self.assertEqual(nb.topic_folder("Study: AI: GraphRAG"), "study/ai/graphrag")
+        self.assertEqual(nb.topic_folder("Study: AI: Geral"), "study/ai")
+        self.assertEqual(nb.topic_folder("Study: Cilium"), "study/cilium")
+        self.assertEqual(nb.topic_folder("Study: AI: Inexistente"), "study/ai/inexistente")
 
     def test_titulo_exato_nao_casa_por_trecho(self):
         original = nb.list_notebooks

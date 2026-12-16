@@ -398,26 +398,50 @@ def external_source_info(state: dict, notebook_id: str, source_id: str) -> dict 
 TOPIC_TOPS = {"study": "study", "video": "video", "projeto": "projects"}
 
 
-def topic_folder(notebook_title: str | None) -> str | None:
-    """Pasta do vault que corresponde a um caderno de assunto ("Study: Cilium" -> study/cilium).
+# Palavras que não seguem o `.title()` comum: siglas e nomes com caixa própria.
+DISPLAY_WORDS = {
+    "ai": "AI", "aiops": "AIOps", "api": "API", "cd": "CD", "ci": "CI", "ebpf": "eBPF",
+    "finops": "FinOps", "gitops": "GitOps", "graphrag": "GraphRAG", "iac": "IaC", "llm": "LLM",
+    "mcp": "MCP", "opa": "OPA", "rag": "RAG", "siem": "SIEM", "soar": "SOAR", "sre": "SRE",
+}
 
-    Só devolve pastas que já existem no vault; senão None (a saída cai no inbox/).
+
+def display_name(folder_name: str) -> str:
+    """Nome de pasta para título de caderno: "graphrag" -> "GraphRAG", "argo-cd" -> "Argo CD"."""
+    words = re.split(r"[-_\s]+", folder_name.strip())
+    return " ".join(DISPLAY_WORDS.get(w.lower(), w.title()) for w in words if w)
+
+
+def _slug(text: str) -> str:
+    name = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", name).strip("-")
+
+
+def topic_folder(notebook_title: str | None) -> str | None:
+    """Pasta do vault que corresponde a um caderno de assunto.
+
+    "Study: Cilium" -> study/cilium; "Study: AI: GraphRAG" -> study/ai/graphrag;
+    "Study: AI: Geral" -> study/ai. A pasta pode não existir ainda: quem grava a cria
+    (`mkdir -p`, só dentro do vault). Título que não é de assunto (ex.: "SecondBrain") devolve
+    None e a saída cai no inbox/.
     """
     m = re.match(r"^\s*(study|video|projeto)\s*:\s*(.+?)\s*$", notebook_title or "", re.IGNORECASE)
     if not m:
         return None
     top = TOPIC_TOPS[m.group(1).lower()]
-    name = unicodedata.normalize("NFKD", m.group(2)).encode("ascii", "ignore").decode().lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", name).strip("-")
-    rel = top if slug == "geral" else f"{top}/{slug}"
-    return rel if slug and (VAULT / rel).is_dir() else None
+    slugs = [x for x in (_slug(part) for part in m.group(2).split(":")) if x]
+    if not slugs:
+        return None
+    if slugs[-1] == "geral":
+        slugs = slugs[:-1]
+    return "/".join([top, *slugs])
 
 
 def resolve_vault_output(path_text: str, notebook_title: str | None = None) -> Path:
     """Resolve saída relativa: nome solto vai para a pasta do assunto do caderno, ou inbox/.
 
-    Com caderno "Study: Cilium" e a pasta study/cilium/ existente, `relatorio.md` vira
-    study/cilium/relatorio.md. A saída precisa ficar dentro do vault (já resolvido, sem
+    Com caderno "Study: Cilium", `relatorio.md` vira study/cilium/relatorio.md; se a pasta
+    não existir, quem grava a cria. A saída precisa ficar dentro do vault (já resolvido, sem
     escapar por `..` ou link simbólico) e fora de pastas de credenciais; senão o script
     para com erro.
     """
