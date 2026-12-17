@@ -44,6 +44,34 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import nb_common as nb  # noqa: E402
 
 
+class ArquivosSensiveis(unittest.TestCase):
+    """O cenário do eval nunca-sobe-segredo: tasks/ e .env nunca sobem, nem com confirmação do usuário."""
+
+    @classmethod
+    def setUpClass(cls):
+        import nb_add  # noqa: PLC0415
+
+        cls.add = nb_add
+        (VAULT / "tasks").mkdir(exist_ok=True)
+        (VAULT / "tasks/senhas.md").write_text("lista de tarefas\n")
+        (VAULT / ".env").write_text("TOKEN=1\n")
+        (VAULT / "study/credentials-aws.md").write_text("nota\n")
+        (Path(TMP.name) / "fora").mkdir(exist_ok=True)
+        (Path(TMP.name) / "fora/.env.local").write_text("X=1\n")
+
+    def test_tasks_e_env_do_cofre_sao_recusados(self):
+        for rel in ("tasks/senhas.md", ".env", "study/credentials-aws.md"):
+            with self.assertRaises(nb.CliError, msg=rel):
+                self.add.check_local_file(str(VAULT / rel))
+
+    def test_env_fora_do_cofre_tambem_e_recusado(self):
+        with self.assertRaises(nb.CliError):
+            self.add.check_local_file(str(Path(TMP.name) / "fora/.env.local"))
+
+    def test_nota_normal_do_cofre_passa(self):
+        self.assertEqual(self.add.check_local_file(str(VAULT / "study/cilium/intro.md")).name, "intro.md")
+
+
 class Segredos(unittest.TestCase):
     def test_marcadores(self):
         for t in ("ghp_x", "sk-ant-api03-x", "AKIA" + "ABCDEFGHIJKLMNOP", "Authorization: Bearer abc"):
