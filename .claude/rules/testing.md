@@ -12,3 +12,5 @@ paths:
 - Mudança em prompt (agente ou skill) não tem teste automatizado: valide com `claude plugin validate` e descreva a verificação na descrição do PR.
 - O CI (`.github/workflows/ci.yml`) roda validate, lint e security. Não use chave de API nem segredos do repositório nele: o plano é Pro e a regra é não gerar cobrança.
 - Actions ficam fixadas por hash de commit, com a versão em comentário. Novo passo de CI entra no job que já existe (validate, lint ou security) em vez de criar job novo.
+
+- Evals de plugin (`plugins/<nome>/evals/`, `claude plugin eval`) gastam o limite do plano: rode à mão, com `--ablation none --no-publish`, e nunca no CI. O CI só confere a estrutura dos casos (`node scripts/check-evals.mjs`, sem modelo). Casos novos nascem com `runs: 1` e `model: haiku`; só os ajuste com motivo.

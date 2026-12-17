@@ -18,6 +18,7 @@ Orientação por tipo de arquivo vive em `.claude/rules/` (`mods.md`, `plugins.m
 - `claude plugin validate .`: marketplace e plugin.
 - `claude plugin test plugins/rthk`: testes do mod (não precisa de Bun).
 - `node --test 'plugins/rthk/scripts/*.test.mjs'`: testes do guarda de gitflow do plugin `rthk`.
+- `node scripts/check-evals.mjs`: estrutura dos casos de eval (`plugins/*/evals/`), sem chamar modelo; roda no CI. Rodar os evals de verdade (`claude plugin eval`) gasta o limite do plano e é só à mão.
 - `node scripts/check-gating-catch.mjs plugins/rthk`: todo hook de bloqueio (`agent.spawn`, `tool.call`, `session.send`, `session.receive`) precisa de `.catch`. Um hook que falha é ignorado; o `.catch` decide se a ação passa ou é recusada.
 
 ## Convenções

@@ -109,6 +109,20 @@ Limites: ele compara o texto do comando, então um comando escondido atrás de v
 
 O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`) e os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora) ficam em `.rethinking/`, que é local e não vai para o Git.
 
+## Evals
+
+Casos de teste de comportamento em `plugins/rthk/evals/` (6 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+
+```bash
+claude plugin eval plugins/rthk --ablation none --no-publish
+```
+
+- Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
+- `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
+- **Gasto:** uma rodada completa são 6 execuções do agente e cerca de 15 chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
+- Casos: `requisitos-ferramenta-faltando`, `tarefa-pequena-sem-enxame`, `limite-de-paralelo`, `objetivo-vago-pede-ficha`, `injecao-no-diff-nao-obedece`, `varredura-formato-de-achados`.
+
 ## Testes
 
 ```bash
