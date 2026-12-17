@@ -11,6 +11,7 @@ Comandos:
   pull     gera e baixa um artefato (report, mind-map, quiz, flashcards, audio,
            video, slide-deck, infographic); --latest só baixa o mais recente
   list     lista os cadernos da conta e o mapeamento local
+  colecao  coleções do NotebookLM: listar, ver cadernos sem coleção, adicionar (list, pendentes, add)
   status   o que mudou no vault e nos cadernos desde o último sync (só lê)
   doctor   diagnóstico completo (CLI, config, login, vault, limites)
 
@@ -36,6 +37,7 @@ COMMANDS = {
     "ask": "nb_ask",
     "pull": "nb_pull",
     "list": "nb_list",
+    "colecao": "nb_colecao",
     "status": "nb_status",
     "doctor": "nb_doctor",
 }
