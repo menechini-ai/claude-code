@@ -34,6 +34,7 @@ BDD é descrever o comportamento em frases antes de testar.
 ```
 
 Regras:
+- Critério não é adjetivo: "fica melhor", "código limpo" e "experiência boa" não valem. Escreva o número, o comando entre crases ou o texto exato entre aspas, em no máximo 30 palavras (o `checklist.mjs` reprova o vago e o longo). Exemplo: "o `oxlint` termina com 0 erros", não "o código fica limpo".
 - Todo `CA` nasce de um cenário e todo teste aponta para um `CA`. Teste sem `CA`, ou `CA` sem teste, é buraco na spec.
 - Passo sem código testável (docs, config) não leva `T`, mas leva `CA` conferível por comando, escrito entre crases na própria linha do `CA` (o `checklist.mjs` aceita `CA` sem `T` só assim).
 - Tarefa de que outra depende diz `entrega:` (o arquivo, a função ou a interface que o passo seguinte vai usar). É a costura entre passos: sem ela, o `developer` seguinte adivinha.

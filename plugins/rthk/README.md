@@ -110,14 +110,16 @@ node plugins/rthk/scripts/checklist.mjs [.rethinking] [--json]
 
 | Item | Pontos | O que confere |
 | --- | --- | --- |
-| `spec-ligacoes` | 20 | todo `CA` tem teste `T` (ou comando entre crases) e todo `T` aponta para um `CA` que existe |
+| `spec-ligacoes` | 20 | todo `CA` tem teste `T` (ou comando entre crases), todo `T` aponta para um `CA` que existe, e nenhum `CA` é vago (adjetivo sem número, comando ou texto exato) nem passa de 30 palavras |
 | `missao-valida` | 15 | `mission.json` válido: `goal` de uma frase (até 160 caracteres), estados e dependências, `notas` (até 3), `pendencias` em `blocked` e `partial`, `done` só com tarefas `done` e `result` |
-| `revisao-evidencia` | 25 | todo `CA` está na revisão, `sim` tem evidência; `PASS` só com todos `sim`, spec confirmada e o teste do nível (N1 a N5) com evidência |
+| `revisao-evidencia` | 25 | todo `CA` está na revisão, `sim` tem evidência concreta (`arquivo:linha`, comando, `T` ou arquivo); `PASS` só com todos `sim`, spec confirmada e o teste do nível (N1 a N5) com evidência |
 | `ficha-completa` | 10 | a ficha (`plan/ficha-*.md`) tem as 6 seções preenchidas; sem ficha (tarefa pequena), fica fora |
 | `costuras` | 10 | tarefa de que outra depende diz `entrega:` |
 | `pedidos-mapeados` | 20 | `requests` preenchido quando a missão termina |
 
-Item sem material para conferir (por exemplo, ainda sem revisão) fica fora da nota. Saída 0 se tudo que se aplica passou, 1 se algo falhou. A nota é o conjunto de itens aplicáveis, não um selo de qualidade: ela prova que as ligações e as evidências existem, não que o código está certo.
+Item sem material para conferir (por exemplo, ainda sem revisão) fica fora da nota. O orquestrador roda o checklist também **no portão da spec**, antes de pedir a sua aprovação, e mostra a nota na decisão. Em falha, a saída traz `Corrija primeiro:` com os itens do que mais pesa ao que menos pesa.
+
+Duas missões de exemplo (`examples/missao-boa`, nota 100, e `examples/missao-ruim`, nota 25) mostram o formato e travam a nota num teste: veja `examples/README.md`. Saída 0 se tudo que se aplica passou, 1 se algo falhou. A nota é o conjunto de itens aplicáveis, não um selo de qualidade: ela prova que as ligações e as evidências existem, não que o código está certo.
 
 ## Aviso do limite do plano
 
