@@ -5,6 +5,7 @@ model: sonnet
 effort: medium
 tools: Read, Glob, Grep
 skills:
+  - rthk:concise-output
   - rthk:change-sweep
   - rthk:simplify
 ---

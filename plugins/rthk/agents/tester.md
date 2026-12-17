@@ -4,6 +4,7 @@ description: Roda testes e valida o resultado. Não altera código; reporta falh
 model: haiku
 tools: Read, Glob, Grep, Bash
 skills:
+  - rthk:concise-output
   - rthk:verification-planning
 ---
 

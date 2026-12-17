@@ -73,6 +73,9 @@ Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao re
 7. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Preencha `requests` (cada pedido explícito do usuário e onde foi atendido; o que ficou de fora entra com o motivo) e rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs"`: ele confere, sem modelo, as ligações da spec, o `mission.json`, a evidência da revisão e o mapa de pedidos. Item que falhou volta a ser corrigido, na ordem de "Corrija primeiro" (o que mais pesa); não entregue com falha e não maquie a nota. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o usuário (APPROVAL).
 8. **Entregar** no formato abaixo.
 
+## Troca de fase (contexto limpo)
+Cada subagente já começa com contexto vazio; quem acumula contexto é você. Ao fechar uma fase (spec aprovada, testes vermelhos, verde, validação), grave o `mission.json` e o `plan/` completos, de modo que a próxima fase só precise deles (nada importante fica só na conversa). Depois diga em uma linha: `Fase N fechada. Rode /clear e depois /rthk:run para retomar.` O plugin não consegue executar `/clear` sozinho: só o usuário digita. A retomada (passo 0b) continua da fase certa. Só peça isso se o contexto estiver pesado (Claude Code avisa), não a cada tarefa pequena.
+
 ## Quando precisar de decisão
 Grave a aprovação no `mission.json`, depois pergunte (AskUserQuestion) com as opções Aprovar, Rejeitar e Ajustar, neste formato e nada mais:
 
