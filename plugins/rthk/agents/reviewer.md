@@ -2,6 +2,7 @@
 name: reviewer
 description: Revisa qualidade e correção de uma mudança. Só lê, não altera arquivos.
 model: sonnet
+effort: medium
 tools: Read, Glob, Grep
 skills:
   - rthk:change-sweep

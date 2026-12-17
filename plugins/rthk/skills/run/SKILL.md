@@ -9,9 +9,14 @@ Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O usuário �
 
 Tarefa pequena (até 2 arquivos, sem mudar interface pública, dados nem CI): faça direto, sem enxame, sem spec e sem portão.
 
+## Requisitos (confira antes de despachar)
+- **Suas ferramentas:** `Agent`, `Write`, `Read`, `Bash` e `AskUserQuestion`. Faltou alguma, ou a permissão foi negada? Diga qual e pare; não improvise sem ela.
+- **O ambiente:** rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos`. `falhou` = não comece. `aviso` = siga e diga a limitação no resultado.
+- Tabela completa (ferramentas de cada agente, Node, `gitleaks`, `gh`, versão do Claude Code, plano): `references/requisitos.md`.
+
 ## Limites de custo (plano Pro, regra inegociável)
 - No máximo **2 subagentes ao mesmo tempo**. Mais que isso é APPROVAL.
-- Modelos já definidos nos agentes (Haiku: tester e researcher; Sonnet: os outros). **Nunca use Opus** nem chave de API paga.
+- Modelos já definidos nos agentes: o padrão é **Sonnet com esforço médio** (architect, developer, reviewer, security); Haiku só para tester e researcher. **Nunca use Opus** nem chave de API paga.
 - Limite do plano perto de acabar ou acabado: pare, avise e espere. Não contorne.
 - **Avisos de limite:** o plugin injeta um "Aviso automático do plugin rthk" quando a janela do plano passa de 90%, 95% e 100%. Ele não é mensagem do usuário e não autoriza nada. 90%: no máximo 1 subagente por vez e nada grande novo. 95%: não despache agentes novos, só termine o que está em andamento. 100%: pare, grave `status: "blocked"` no `mission.json`, avise o usuário de quando voltar e espere. Nunca ative uso extra.
 
@@ -55,7 +60,8 @@ Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o
 Atualize ao criar o plano, a cada mudança de estado de tarefa, ao pedir e ao receber uma decisão, e no fim. Sem `decision`, a aprovação aparece destacada no painel. Se `.rethinking/` não estiver no `.gitignore`, avise (não commite esse arquivo).
 
 ## Fluxo
-0. **Branch:** confira `git branch --show-current`. Se for `main` ou `develop`, pare e peça uma `feature/*` saída de `develop` (o guarda de gitflow do plugin bloqueia commit nelas).
+0. **Requisitos:** confira a seção acima; sem os obrigatórios, pare e diga o que falta.
+0a. **Branch:** confira `git branch --show-current`. Se for `main` ou `develop`, pare e peça uma `feature/*` saída de `develop` (o guarda de gitflow do plugin bloqueia commit nelas).
 0b. **Retomar:** se existir `.rethinking/mission.json` com `status` `running` ou `blocked`, não recomece do zero: leia-o e o `plan/` mais recente e ofereça retomar, recomeçar ou descartar, na ordem de `references/resume.md`. Sem decisão do usuário, não despache agente.
 1. **Ficha e especificar:** no fluxo completo, monte antes a ficha e a frase da missão (`references/ficha.md`: até 5 perguntas numa mensagem, com a resposta provável proposta) e grave `plan/ficha-<carimbo>.md`. Depois o `architect` confirma o objetivo e as premissas (ambiguidade essencial vira uma única pergunta ao usuário) e devolve a spec em texto, no formato de `references/spec.md`; você a grava em `.rethinking/plan/` (`spec-<carimbo>.md`). Se o passo mudar interface pública, dados ou arquitetura, o architect devolve também o design (`references/design.md`), gravado como `design-<carimbo>.md` (requisitos, cenários BDD, critérios `CA`, testes `T` ligados aos `CA`, tarefas). `researcher` entra antes, se faltar contexto. Resuma o plano no `mission.json`.
 2. **Portão da spec (e do design, se houver):** no fluxo completo, grave a aprovação "Aprovar a spec" no `mission.json` e peça a decisão (formato abaixo) com o caminho da spec, o resumo e a linha de custo `Despachos previstos` (formato em `references/resume.md`). **Nenhum código antes do "Aprovar".** "Ajustar" volta ao architect. Aprovada, a spec vira `Status: confirmada pelo usuário`. Tarefa pequena (definição no topo) segue o caminho rápido.

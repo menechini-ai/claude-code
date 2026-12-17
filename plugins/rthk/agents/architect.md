@@ -2,6 +2,7 @@
 name: architect
 description: Planeja arquitetura e divide uma tarefa grande em passos pequenos e independentes. Só lê, não altera arquivos.
 model: sonnet
+effort: medium
 tools: Read, Glob, Grep
 skills:
   - rthk:verification-planning

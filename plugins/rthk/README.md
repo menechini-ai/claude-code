@@ -18,6 +18,20 @@ Para testar sem instalar: `claude --plugin-dir ./plugins/rthk`.
 
 Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `gitflow` e use só o `rthk`.
 
+## Requisitos
+
+| Precisa de | Obrigatório | Observação |
+| --- | --- | --- |
+| Claude Code 2.1.287 ou superior | sim | o plugin usa módulos e hooks dessa versão |
+| `git`, em repositório, numa `feature/*` | sim | o guarda bloqueia commit em `main` e `develop` |
+| Ferramentas `Agent`, `Write`, `Read`, `Bash` e `AskUserQuestion` liberadas | sim | sem `Agent`, só a tarefa pequena, feita direto |
+| Node 22 ou superior | não | o checklist e o guarda só foram testados no Node 22 (o do CI) |
+| `gitleaks` | não | sem ele, o `security` marca `não verificado: segredos` |
+| `gh` | não | sem ele, você abre o PR à mão |
+| `.rethinking/` no `.gitignore` | não | evita commitar o estado da missão |
+
+Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos` (o `/rthk:run` já faz isso no passo 0). Detalhe em `skills/run/references/requisitos.md`.
+
 ## Como usar
 
 | Comando | O que faz |
@@ -54,12 +68,12 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 
 | Agente | Modelo | Ferramentas | Papel |
 | --- | --- | --- | --- |
-| `architect` | Sonnet | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
+| `architect` | Sonnet (esforço médio) | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
 | `researcher` | Haiku | só leitura e web | Junta contexto que falta |
-| `developer` | Sonnet | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
+| `developer` | Sonnet (esforço médio) | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
 | `tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
-| `reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
-| `security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
+| `reviewer` | Sonnet (esforço médio) | só leitura | Revisa o diff contra a spec e dá o veredito |
+| `security` | Sonnet (esforço médio) | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
 
 ### Skills dos agentes
 
@@ -128,7 +142,7 @@ Limites: ele compara o texto do comando, então um comando escondido atrás de v
 | --- | --- | --- | --- | --- | --- |
 | mod do painel | Não | Não | Não | Não | Não |
 | guarda de gitflow | Não | `git branch --show-current` (local) | Não | Não | Não |
-| checklist (`checklist.mjs`) | Não | Não | Lê `.rethinking/` | Não | Não |
+| checklist (`checklist.mjs`) | Não | `--requisitos`: `git`, `gitleaks --version`, `gh --version` (locais) | Lê `.rethinking/` | Não | Não |
 
 O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`) e os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora) ficam em `.rethinking/`, que é local e não vai para o Git.
 

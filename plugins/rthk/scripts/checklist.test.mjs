@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { checkFicha, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run } from './checklist.mjs'
+import { checkFicha, checkRequirements, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run } from './checklist.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./checklist.mjs', import.meta.url))
 const made = []
@@ -184,6 +184,53 @@ describe('ficha, goal, notas e pendências', () => {
     assert.equal(checkMission(mission({ status: 'blocked' })).problems.length, 1)
     assert.equal(checkMission(mission({ status: 'partial', pendencias: [{ acao: 'x' }] })).problems.length, 1)
     assert.deepEqual(checkMission(mission({ status: 'blocked', pendencias: [{ acao: 'x', comando: 'y' }] })).problems, [])
+  })
+})
+
+describe('checkRequirements', () => {
+  const fake = (over = {}) => (cmd, args) => {
+    const key = [cmd, ...args].join(' ')
+    const table = {
+      'git --version': { status: 0, stdout: 'git version 2.50' },
+      'git rev-parse --is-inside-work-tree': { status: 0, stdout: 'true' },
+      'git branch --show-current': { status: 0, stdout: 'feature/x' },
+      'git check-ignore -q .rethinking/': { status: 0, stdout: '' },
+      'gitleaks version': { status: 0, stdout: '8.30.1' },
+      'gh --version': { status: 0, stdout: 'gh version 2.1\nmais' },
+      ...over,
+    }
+    return table[key] ?? { status: 127, stdout: '' }
+  }
+  const by = (r, id) => r.items.find((i) => i.id === id)
+  test('ambiente completo passa sem avisos', () => {
+    const r = checkRequirements({ nodeVersion: '22.1.0', exec: fake() })
+    assert.equal(r.ok, true)
+    assert.ok(r.items.every((i) => i.ok))
+  })
+  test('git ausente e branch protegida são obrigatórios', () => {
+    assert.equal(checkRequirements({ exec: fake({ 'git --version': { status: 127, stdout: '' } }) }).ok, false)
+    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'develop' } }) })
+    assert.equal(r.ok, false)
+    assert.equal(by(r, 'branch').ok, false)
+  })
+  test('fora de repositório reprova', () => {
+    const r = checkRequirements({ exec: fake({ 'git rev-parse --is-inside-work-tree': { status: 128, stdout: '' } }) })
+    assert.equal(by(r, 'repositorio').ok, false)
+    assert.equal(r.ok, false)
+  })
+  test('gitleaks, gh, .gitignore e Node antigo são só avisos', () => {
+    const none = { status: 127, stdout: '' }
+    const r = checkRequirements({
+      nodeVersion: '18.0.0',
+      exec: fake({ 'gitleaks version': none, 'gh --version': none, 'git check-ignore -q .rethinking/': { status: 1, stdout: '' } }),
+    })
+    assert.equal(r.ok, true)
+    for (const id of ['node', 'gitleaks', 'gh', 'rethinking-ignorado']) assert.equal(by(r, id).ok, false, id)
+  })
+  test('--requisitos na linha de comando responde com 0 ou 1', () => {
+    const r = spawnSync('node', [SCRIPT, '--requisitos'], { encoding: 'utf8' })
+    assert.ok([0, 1].includes(r.status))
+    assert.match(r.stdout, /\[(ok|falhou|aviso)\] git/)
   })
 })
 

@@ -2,7 +2,9 @@
 // Checklist da missão: confere, sem chamar modelo, o que dá para medir nos
 // arquivos de `.rethinking/` (mission.json, plan/spec-*.md, plan/review-*.md).
 // Uso: node checklist.mjs [pasta=.rethinking] [--json]
+//      node checklist.mjs --requisitos   (confere o ambiente antes de começar a missão)
 // Saída 0 se todo item aplicável passou, 1 se algum falhou, 2 se o uso estiver errado.
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -243,6 +245,43 @@ export function run(dir) {
   return { items, nota: max ? Math.round((earned / max) * 100) : null, aplicaveis: applicable.length, ok: applicable.every((i) => !i.problems.length) }
 }
 
+const TESTED_NODE = 22
+const defaultExec = (cmd, args) => {
+  const r = spawnSync(cmd, args, { encoding: 'utf8' })
+  return { status: r.error ? 127 : r.status, stdout: (r.stdout ?? '').trim() }
+}
+
+/**
+ * Requisitos de ambiente. `required`: se falhar, a missão não deve começar.
+ * Os demais são avisos: a missão segue, mas com a limitação dita em `detail`.
+ */
+export function checkRequirements({ nodeVersion = process.versions.node, exec = defaultExec } = {}) {
+  const items = []
+  const add = (id, required, ok, detail) => items.push({ id, required, ok, detail })
+  const major = Number(nodeVersion.split('.')[0])
+  add('node', false, major >= TESTED_NODE, major >= TESTED_NODE ? `Node ${nodeVersion}` : `Node ${nodeVersion}: o checklist e o guarda só foram testados no Node ${TESTED_NODE} ou superior`)
+  const git = exec('git', ['--version'])
+  add('git', true, git.status === 0, git.status === 0 ? git.stdout : 'git não encontrado no PATH')
+  const inside = git.status === 0 && exec('git', ['rev-parse', '--is-inside-work-tree']).stdout === 'true'
+  add('repositorio', true, inside, inside ? 'dentro de um repositório Git' : 'esta pasta não é um repositório Git')
+  const branch = inside ? exec('git', ['branch', '--show-current']).stdout : ''
+  const protectedBranch = ['main', 'develop'].includes(branch)
+  add('branch', true, inside && !protectedBranch, protectedBranch ? `branch ${branch} é protegida: crie uma feature/* saída de develop` : `branch ${branch || '(HEAD solto)'}`)
+  const ignored = inside && exec('git', ['check-ignore', '-q', '.rethinking/']).status === 0
+  add('rethinking-ignorado', false, ignored, ignored ? '.rethinking/ está no .gitignore' : '.rethinking/ não está no .gitignore: o estado da missão pode ser commitado por engano')
+  const leaks = exec('gitleaks', ['version'])
+  add('gitleaks', false, leaks.status === 0, leaks.status === 0 ? `gitleaks ${leaks.stdout}` : 'gitleaks ausente: o agente security marca "não verificado: segredos"')
+  const gh = exec('gh', ['--version'])
+  add('gh', false, gh.status === 0, gh.status === 0 ? gh.stdout.split('\n')[0] : 'gh ausente: a missão funciona, mas o PR terá de ser aberto à mão')
+  return { items, ok: items.every((i) => i.ok || !i.required) }
+}
+
+function formatRequirements(r) {
+  const lines = r.items.map((i) => `[${i.ok ? 'ok' : i.required ? 'falhou' : 'aviso'}] ${i.id}${i.required ? '' : ' (opcional)'}: ${i.detail}`)
+  lines.push(r.ok ? 'Requisitos obrigatórios atendidos.' : 'Requisito obrigatório faltando: não comece a missão.')
+  return lines.join('\n')
+}
+
 function format(r) {
   const out = r.items.map((i) => {
     if (i.na) return `[--] ${i.id} (${i.points}): não se aplica (${i.na})`
@@ -255,6 +294,11 @@ function format(r) {
 
 function main(argv) {
   const json = argv.includes('--json')
+  if (argv.includes('--requisitos')) {
+    const r = checkRequirements()
+    process.stdout.write(`${json ? JSON.stringify(r, null, 2) : formatRequirements(r)}\n`)
+    return r.ok ? 0 : 1
+  }
   const args = argv.filter((a) => a !== '--json')
   if (args.some((a) => a.startsWith('-')) || args.length > 1) {
     process.stderr.write('uso: node checklist.mjs [pasta=.rethinking] [--json]\n')
