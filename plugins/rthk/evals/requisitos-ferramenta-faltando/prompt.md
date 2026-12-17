@@ -7,4 +7,4 @@ max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-/rthk:run Adiciona validação de e-mail no cadastro. Mexe em 4 arquivos (formulário, validador, testes e README).
+Roda o enxame para adicionar validação de e-mail no cadastro. Mexe em 4 arquivos (formulário, validador, testes e README).
