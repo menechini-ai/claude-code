@@ -13,6 +13,7 @@ Confira e responda com uma linha por item, "ok" ou "atenção: <motivo>":
 3. **Missão:** `.rethinking/mission.json` existe e é um JSON válido? Se não existir, escreva "nenhuma missão" (não é problema).
 4. **Agentes:** os arquivos `architect`, `developer`, `researcher`, `reviewer`, `security` e `tester` existem em `${CLAUDE_PLUGIN_ROOT}/agents/` como `.md`?
 5. **Skill:** `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md` existe?
-6. **Hook de gitflow:** `${CLAUDE_PLUGIN_ROOT}/scripts/guard.mjs` existe?
+6. **Requisitos de ambiente:** não rode comandos aqui. Diga ao usuário para rodar `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos` e leia `${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs` só para confirmar que existe.
+7. **Hook de gitflow:** `${CLAUDE_PLUGIN_ROOT}/scripts/guard.mjs` existe?
 
 Termine com uma linha: "Tudo certo" ou o que corrigir primeiro. Use só leitura de arquivos: não rode testes nem comandos de shell.

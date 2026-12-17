@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nb_colecao  # noqa: E402
 import nb_common as nb  # noqa: E402
 
 
@@ -141,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
             notebook = None
         else:
             notebook = nb.resolve_notebook(args.notebook, allow_create=True, exact=args.exact)
+            nb_colecao.announce_created(args.folders)
 
     if notebook is not None:
         nb_id = notebook["id"]
@@ -277,6 +279,9 @@ def group_by_topic(vault: Path, tops: list[str], extra_excludes: list[str]) -> l
     Uma subpasta só com notas é um assunto (um caderno). Uma subpasta que tem outras pastas com
     notas é uma área: cada pasta filha vira um caderno ('Study: AI: GraphRAG') e as notas soltas
     na área vão para 'Study: AI: Geral'.
+
+    O nome calculado pode ser trocado pela tabela `[cadernos]` do config (pasta -> título exato de um
+    caderno que já existe); as notas soltas de uma pasta usam a chave da própria pasta.
     """
     root = vault.resolve()
     groups: list[tuple[str, list[str], int]] = []
@@ -292,7 +297,7 @@ def group_by_topic(vault: Path, tops: list[str], extra_excludes: list[str]) -> l
             continue
         loose = loose_of(top_dir)
         if loose:
-            groups.append((topic_title(top, None), loose, len(loose)))
+            groups.append((nb.mapped_title(top, topic_title(top, None)), loose, len(loose)))
         for sub in _subdirs(top_dir):
             children = [
                 (child, len(collect_files(root, [f"{top}/{sub.name}/{child.name}"], extra_excludes)))
@@ -303,13 +308,14 @@ def group_by_topic(vault: Path, tops: list[str], extra_excludes: list[str]) -> l
                 folder = f"{top}/{sub.name}"
                 count = len(collect_files(root, [folder], extra_excludes))
                 if count:
-                    groups.append((topic_title(top, sub.name), [folder], count))
+                    groups.append((nb.mapped_title(folder, topic_title(top, sub.name)), [folder], count))
                 continue
             area_loose = loose_of(sub)
             if area_loose:
-                groups.append((topic_title(top, sub.name, "geral"), area_loose, len(area_loose)))
+                groups.append((nb.mapped_title(f"{top}/{sub.name}", topic_title(top, sub.name, "geral")), area_loose, len(area_loose)))
             for child, n in children:
-                groups.append((topic_title(top, sub.name, child.name), [f"{top}/{sub.name}/{child.name}"], n))
+                child_dir = f"{top}/{sub.name}/{child.name}"
+                groups.append((nb.mapped_title(child_dir, topic_title(top, sub.name, child.name)), [child_dir], n))
     return groups
 
 

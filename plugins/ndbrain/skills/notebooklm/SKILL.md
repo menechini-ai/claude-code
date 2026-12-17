@@ -8,7 +8,8 @@ description: >
   Use sempre que o pedido citar NotebookLM, caderno, "manda pro caderno", "atualiza o caderno",
   "pergunta ao caderno", "configura o NotebookLM", "faz um áudio/quiz/mapa mental das minhas
   notas" ou "como está o caderno", mesmo sem dizer o nome da skill. Não use para busca local no
-  vault (use study-brain e memory_query) nem como substituto do ai-memory.
+  vault (use study-brain e memory_query) nem como substituto do ai-memory. Segredos e pastas privadas
+  (`.env`, chaves, `tasks/`, `journal/`) nunca sobem, nem com confirmação do usuário: recuse e explique.
 ---
 
 # ndbrain
@@ -37,6 +38,7 @@ Se a skill foi carregada por link (ex.: `~/.claude/skills/ndbrain`), entrar pelo
 | `ask` | pergunta ao caderno; resposta citada + fontes em `[[wikilinks]]`; com `--auto-save` pesquisa antes no vault e salva em pasta existente/nova; `--save` grava na pasta do assunto ou em `inbox/` |
 | `pull` | gera e baixa um artefato: `report`, `mind-map`, `quiz`, `flashcards`, `audio`, `video`, `slide-deck`, `infographic`; `--latest` só baixa o mais recente; nunca sobrescreve sem `--force` |
 | `list` | lista os cadernos da conta e quais estão mapeados pelo vault |
+| `colecao` | coleções do NotebookLM: `list`, `pendentes`, `add CADERNO COLEÇÃO [--create]`; caderno novo sempre termina numa coleção, e o usuário decide se é existente ou nova |
 | `status` | mostra o que mudou no vault e nos cadernos desde o último sync; só lê (`--local` não usa rede) |
 | `doctor` | diagnóstico completo: CLI, config, login, vault, cadernos, fontes x limite de 50 |
 
@@ -57,6 +59,7 @@ Cada fluxo tem um arquivo curto em `references/` com o comando exato, opções e
 | trazer o caderno/assunto para o Obsidian como estudo, artigo ou projeto completo (básico ao avançado), "sincroniza", "vira estudo/artigo/projeto" | `references/article.md` |
 | trazer relatório, mapa mental, quiz, flashcards, áudio, vídeo, slides ou infográfico | `references/pull.md` |
 | listar cadernos | `references/list.md` |
+| coleção nova ou existente para um caderno criado, "coleção", "agrupar cadernos" | `references/colecoes.md` |
 | ver o que mudou no vault e nos cadernos antes de sincronizar | `references/status.md` |
 | diagnóstico / algo deu errado | `references/doctor.md` |
 | gravar ou editar nota `.md`, `.base` ou `.canvas` no vault (sintaxe do Obsidian) | `references/obsidian.md` |
@@ -98,6 +101,10 @@ Se algo falhar depois: `python3 scripts/nb.py doctor` e depois `python3 scripts/
 | `SecondBrain` | `study/` (menos `study/queue/`) e `video/` | padrão; cabe até 50 fontes no plano grátis |
 | `SecondBrain: <Área>` | `study/<área>/` | só quando `study/` passar de 50 notas |
 | `Second Brain - <Projeto>` | notas escolhidas de `projects/<projeto>/` | só a pedido; projeto pode ter conteúdo sensível |
+
+Caderno novo (`--create`) sempre termina numa **coleção**: se a saída trouxer `COLEÇÃO PENDENTE`, pergunte ao usuário se quer adicionar a uma existente ou criar uma nova antes de seguir (`references/colecoes.md`).
+
+**Espelho das coleções:** o vault segue `study/<coleção>/<caderno>/<nota>.md` (ex.: `study/ai/graphrag/`, `study/security/zero-trust/`), com nomes em inglês e kebab-case. A tabela `[cadernos]` do `config.toml` liga cada pasta ao título exato do caderno e `[colecoes]` liga a pasta da coleção ao nome dela; `ask --auto-save`, `pull` e `sync --por-assunto` usam esse mapa. Caderno novo: crie a pasta e adicione as duas linhas no config.
 
 O NotebookLM não tem pastas: as pastas existem só no vault. Relatórios e respostas voltam para a pasta do assunto (`Study: Cilium` grava em `study/cilium/`) quando o nome do arquivo é solto; sem pasta do assunto, vão para `inbox/`. `tasks/` é criada mas **nunca sobe** (privacidade). `video/` guarda as notas dos vídeos adicionados.
 

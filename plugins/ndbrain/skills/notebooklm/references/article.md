@@ -8,7 +8,7 @@ Use sempre que o usuário pedir para trazer, sincronizar ou salvar no Obsidian o
 
 | Pedido | Modelo (leia em `_templates/`) | Onde grava |
 |---|---|---|
-| estudo de um conceito ("estuda", "vira estudo") | `study.md` | `study/<assunto>/<conceito>.md` |
+| estudo de um conceito ("estuda", "vira estudo") | `study.md` | `study/<coleção>/<caderno>/<conceito>.md` (ex.: `study/ai/graphrag/graphrag.md`; pasta vem de `[cadernos]` no config) |
 | artigo técnico reproduzível ("vira artigo") | `article.md` | `study/articles/<tema>.md` |
 | projeto ("documenta o projeto") | `project.md` (visão geral) + `project-topic.md` (arquitetura, operação etc.), `decision.md` e `procedure.md` quando couber | `projects/<slug>/`, um arquivo por assunto |
 
@@ -28,7 +28,7 @@ Use sempre que o usuário pedir para trazer, sincronizar ou salvar no Obsidian o
    - **Estudo:** Resumo curto, Em uma frase, O que é, Contexto, Como funciona por dentro, Exemplo passo a passo, Comparação, Quando usar e quando não, Onde costuma dar errado, Aprofundando, Termos, Liga com, Dúvidas, Para fixar, Próximo passo, Fontes.
    - **Artigo:** Gancho, O que você vai aprender, Pré-requisitos, O problema, Os conceitos (do básico ao novo), Como as peças se encaixam, demos com passo a passo e saída esperada (a parte avançada vem nos testes negativos e em "Onde costuma dar errado"), Conclusão, Limpeza. Comando só entra se rodou de verdade; senão `testado: false` e `[?]`.
    - **Projeto:** visão geral em `project.md` (objetivo, estado, próximos passos); depois um arquivo por assunto em `project-topic.md`: arquitetura (básico: o que é e para que serve; intermediário: componentes e fluxo; avançado: limites, segurança, operação), decisões em `decision.md`, passo a passo em `procedure.md`. Inclua `Ligações` entre eles.
-4. **Gravar** na pasta da tabela acima (nome em inglês, kebab-case; conteúdo em português). Nome solto no `--save` já cai na pasta do assunto; nunca sobrescreve. Para mudar nota existente, `memory_patch_page`.
+4. **Gravar** na pasta da tabela acima. Com `memory_write_page` (`workspace: default`, `project: secondbrain`, `create_only: true`), o ai-memory põe um bloco de frontmatter próprio no topo, antes do frontmatter do modelo. Depois de gravar, junte os dois em um só bloco (mantenha os campos do modelo e acrescente `type`/`generated` do ai-memory) e confira com `grep -c '^---$' <nota>` (deve dar 2) (nome em inglês, kebab-case; conteúdo em português). Nome solto no `--save` já cai na pasta do assunto; nunca sobrescreve. Para mudar nota existente, `memory_patch_page`.
 5. **Avisar** onde ficou, quantas linhas tem e o que ficou com `[?]`.
 
 ## Critério de "completo"

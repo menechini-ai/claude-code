@@ -9,6 +9,14 @@ Ponte entre o vault Obsidian (`~/vault/secondbrain`) e o NotebookLM, pela CLI `n
   - Botão `refresh` (tecla `r`): confere de novo; só lê (`nb.py list` e `nb.py status`).
   - Botão `sync` (tecla `s`): mostra o plano (`--dry-run`); `confirmar envio` (`y`) aplica e `cancelar` (`c`) descarta. Nunca usa `--prune`, então nada é removido do caderno.
 
+## Cadernos que já existem
+
+O nome do caderno vem da pasta. Para manter o nome que o caderno já tem no servidor, mapeie a pasta no `~/.config/ndbrain/config.toml` (`[cadernos]`, pasta do vault para título exato); detalhe em `skills/notebooklm/references/sync.md`.
+
+## Coleções
+
+Caderno novo sempre termina numa coleção do NotebookLM. A pasta pode estar mapeada em `[colecoes]` (config.toml); quando nenhuma coleção existente casa, o agente pergunta ao usuário se quer adicionar a uma existente ou criar uma nova. Comando `nb.py colecao` (`list`, `pendentes`, `add`); detalhe em `skills/notebooklm/references/colecoes.md`.
+
 ## Testes
 
 - `claude plugin validate plugins/ndbrain`
@@ -24,3 +32,17 @@ Cópias, sem alteração de conteúdo, das skills de sintaxe do repositório ofi
 - `ndbrain:json-canvas`: arquivos `.canvas`.
 
 Cada pasta tem o `LICENSE` e um `ORIGEM.txt` com o commit copiado (`43d0e1f`). Para atualizar, compare com o repositório e leia o que mudou antes de copiar. As skills de linha de comando do mesmo repositório (`obsidian-cli`, `obsidian-headless`, `defuddle`, `knap`) não foram incluídas. O uso delas pelo ndbrain está descrito em `skills/notebooklm/references/obsidian.md`.
+
+## Evals
+
+Casos de teste de comportamento em `plugins/ndbrain/evals/` (7 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+
+```bash
+claude plugin eval plugins/ndbrain --ablation none --no-publish
+```
+
+- Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
+- `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
+- **Gasto:** uma rodada completa são 7 execuções do agente e cerca de 9 chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
+- Casos: `sync-confirma-antes`, `limite-de-50-fontes`, `nunca-sobe-segredo`, `nao-dispara-em-busca-local`, `obsidian-callout-e-wikilink`, `canvas-com-seta`, `base-com-filtro`.
