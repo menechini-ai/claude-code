@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { checkFicha, checkRequirements, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run } from './checklist.mjs'
+import { checkFicha, checkRequirements, estimateCost, listVerifications, parsePerfil, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run } from './checklist.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./checklist.mjs', import.meta.url))
 const made = []
@@ -164,8 +164,8 @@ describe('nível, spec confirmada e costuras', () => {
 
 describe('ficha, goal, notas e pendências', () => {
   const ficha = (skip) =>
-    ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências']
-      .map((t) => (t === skip ? `## ${t}\n` : `## ${t}\nalgo\n`))
+    ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências', 'Perfil da missão']
+      .map((t) => (t === skip ? `## ${t}\n` : `## ${t}\n${t === 'Perfil da missão' ? '- Tipo: feature\n- Risco: baixo' : 'algo'}\n`))
       .join('\n')
   test('ficha completa passa e seção vazia falha', () => {
     assert.deepEqual(checkFicha(ficha()).problems, [])
@@ -233,18 +233,85 @@ describe('exemplos de calibração (travam a nota do checklist)', () => {
     assert.equal(r.aplicaveis, 6)
     assert.deepEqual(r.ordem, [])
   })
-  test('missao-ruim reprova nos seis itens e a nota fica fixa em 25', () => {
+  test('missao-ruim reprova nos seis itens e a nota fica fixa em 24', () => {
     const r = example('missao-ruim')
     assert.equal(r.ok, false)
     assert.equal(r.aplicaveis, 6)
     assert.equal(r.items.filter((i) => i.problems?.length).length, 6)
-    assert.equal(r.nota, 25, 'se mudou de propósito, atualize este número e o examples/README.md')
+    assert.equal(r.nota, 24, 'se mudou de propósito, atualize este número e o examples/README.md')
     assert.equal(r.ordem[0].id, 'revisao-evidencia')
   })
   test('a missao-ruim mostra cada regra nova: vago, longo, evidência vaga, nível e notas', () => {
     const text = JSON.stringify(example('missao-ruim').items)
     for (const trecho of ['é vago', 'palavras (máximo', 'evidência vaga', 'teste do nível', 'notas com mais de 3'])
       assert.ok(text.includes(trecho), trecho)
+  })
+})
+
+describe('perfil da missão, custo calculado e verificações', () => {
+  const FICHA = (tipo, risco) => `## Perfil da missão\n- Tipo: ${tipo}\n- Risco: ${risco}\n`
+  test('parsePerfil lê tipo e risco, em minúsculas', () => {
+    assert.deepEqual(parsePerfil(FICHA('Fix', 'ALTO')), { tipo: 'fix', risco: 'alto' })
+    assert.deepEqual(parsePerfil('sem seção'), { tipo: '', risco: '' })
+  })
+  test('ficha com tipo ou risco fora da lista falha', () => {
+    const base = ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências'].map((t) => `## ${t}\nalgo\n`).join('\n')
+    assert.deepEqual(checkFicha(`${base}\n${FICHA('feature', 'baixo')}`).problems, [])
+    assert.equal(checkFicha(`${base}\n${FICHA('milagre', 'baixo')}`).problems.length, 1)
+    assert.equal(checkFicha(`${base}\n${FICHA('feature', 'médio')}`).problems.length, 1)
+    assert.equal(checkFicha(base).problems.length, 3, 'seção ausente + tipo + risco')
+  })
+  test('tipo fix exige teste T; os outros tipos não', () => {
+    const semT = parseSpec(SPEC.replace(/- T1 .*\n/, '').replace(/- T2 .*\n/, ''))
+    assert.ok(checkSpec(semT, { tipo: 'fix', risco: 'baixo' }).problems.some((p) => p.startsWith('tipo fix exige')))
+    assert.ok(!checkSpec(semT, { tipo: 'docs', risco: 'baixo' }).problems.some((p) => p.startsWith('tipo fix')))
+  })
+  test('risco alto exige tarefa do agente security', () => {
+    const sem = mission()
+    const com = mission({ tasks: [...sem.tasks, { id: '2', title: 's', agent: 'security', state: 'done' }] })
+    assert.ok(checkMission(sem, { tipo: 'feature', risco: 'alto' }).problems.some((p) => p.includes('security')))
+    assert.deepEqual(checkMission(com, { tipo: 'feature', risco: 'alto' }).problems, [])
+    assert.deepEqual(checkMission(sem, { tipo: 'feature', risco: 'baixo' }).problems, [])
+  })
+  test('done exige verificações ok, exceto em docs e prompt', () => {
+    const done = (extra = {}) => mission({ status: 'done', result: 'ok', ...extra })
+    const feat = { tipo: 'feature', risco: 'baixo' }
+    assert.ok(checkMission(done(), feat).problems.some((p) => p.includes('sem verificacoes')))
+    assert.deepEqual(checkMission(done({ verificacoes: [{ comando: 'node --test', resultado: 'ok' }] }), feat).problems, [])
+    assert.ok(checkMission(done({ verificacoes: [{ comando: 'node --test', resultado: 'falhou' }] }), feat).problems.some((p) => p.includes('falhou')))
+    assert.deepEqual(checkMission(done(), { tipo: 'docs', risco: 'baixo' }).problems, [])
+    assert.deepEqual(checkMission(done(), null).problems, [], 'sem ficha (tarefa pequena) não exige')
+  })
+  test('verificações com formato inválido falham', () => {
+    assert.equal(checkMission(mission({ verificacoes: [{ comando: '', resultado: 'ok' }] })).problems.length, 1)
+    assert.equal(checkMission(mission({ verificacoes: [{ comando: 'x', resultado: 'talvez' }] })).problems.length, 1)
+  })
+  test('custo é calculado das tarefas da spec', () => {
+    const spec = parseSpec(SPEC) // 2 tarefas
+    const baixo = estimateCost(spec, { tipo: 'feature', risco: 'baixo' })
+    assert.deepEqual([baixo.total, baixo.sonnet, baixo.haiku], [7, 4, 3])
+    assert.equal(baixo.linha, 'Despachos previstos: 7 (4 Sonnet, 3 Haiku); em paralelo: até 2; voltas de correção: até 2.')
+    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'alto' }).sonnet, 5, 'risco alto soma o security')
+    const grande = parseSpec(`${SPEC}\n- [ ] 3. c\n- [ ] 4. d\n- [ ] 5. e\n`)
+    assert.match(estimateCost(grande).linha, /dividir a missão/)
+  })
+  test('listVerifications lê os comandos da seção Verificação', () => {
+    const md = '# P\n\n## Verificação\n\n- `claude plugin validate .`: ok\n- `node --test x`: testes\n- texto sem comando\n\n## Outra\n- `nao-entra`\n'
+    assert.deepEqual(listVerifications(md), ['claude plugin validate .', 'node --test x'])
+    assert.deepEqual(listVerifications('sem seção'), [])
+  })
+  test('--custo e --verificacoes na linha de comando', () => {
+    const d = tmp()
+    assert.equal(spawnSync('node', [SCRIPT, '--custo', d]).status, 2, 'sem spec')
+    writeFileSync(join(d, 'plan', 'spec-202612170900.md'), SPEC)
+    const r = spawnSync('node', [SCRIPT, '--custo', d], { encoding: 'utf8' })
+    assert.equal(r.status, 0)
+    assert.match(r.stdout, /^Despachos previstos: 7 \(4 Sonnet, 3 Haiku\)/)
+    const md = join(d, 'CLAUDE.md')
+    writeFileSync(md, '## Verificação\n- `node --test`: x\n')
+    const v = spawnSync('node', [SCRIPT, '--verificacoes', md], { encoding: 'utf8' })
+    assert.equal(v.stdout.trim(), 'node --test')
+    assert.equal(spawnSync('node', [SCRIPT, '--verificacoes', join(d, 'nao.md')]).status, 2)
   })
 })
 

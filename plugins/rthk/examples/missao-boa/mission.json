@@ -45,5 +45,15 @@
       "onde": "README.md:41"
     }
   ],
-  "result": "E-mail validado no cadastro; 3 critérios atendidos e testes verdes."
+  "result": "E-mail validado no cadastro; 3 critérios atendidos e testes verdes.",
+  "verificacoes": [
+    {
+      "comando": "node --test",
+      "resultado": "ok"
+    },
+    {
+      "comando": "claude plugin validate .",
+      "resultado": "ok"
+    }
+  ]
 }
