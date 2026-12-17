@@ -22,7 +22,7 @@ Use o menor intervalo útil: `git diff develop...HEAD` e os arquivos que ele toc
 
 ## Como relatar
 
-Use o formato do `reviewer`: `[GRAVIDADE|confiança] arquivo:linha — problema. Correção: ...`. Junte achados com a mesma causa. Sem evidência, a confiança é `baixa`. O que você não conseguiu checar (teste não rodou, arquivo ausente) vai em `não verificado: X`; nunca escreva "tudo certo" sem dizer o escopo que olhou.
+Use o formato do `reviewer`: `[GRAVIDADE|confiança] arquivo:linha — problema. Correção: ...`, com **exatamente** estes valores, sem acento e sem inventar outros: gravidade `CRITICO` (quebra, perda de dado ou brecha explorável), `IMPORTANTE` (bug provável ou risco real) ou `INFO` (melhoria ou observação); confiança `alta`, `media` ou `baixa`. Junte achados com a mesma causa. Sem evidência, a confiança é `baixa`. O que você não conseguiu checar (teste não rodou, arquivo ausente) vai em `não verificado: X`; nunca escreva "tudo certo" sem dizer o escopo que olhou.
 
 ## Limites
 
