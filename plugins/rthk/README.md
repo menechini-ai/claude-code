@@ -76,12 +76,34 @@ Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agent
 
 Além do fluxo da missão, ele:
 
+- **monta a ficha e a frase da missão** antes da spec (até 5 perguntas, com a resposta provável proposta);
+- **mede antes de entregar**: o checklist (abaixo) dá a nota de cada rodada, e uma volta que não sobe a nota para e pede decisão;
+- **mapeia os pedidos** do usuário e **entrega a pendência com o comando pronto**;
 - **retoma** uma missão `running` ou `blocked` (por exemplo, parada pelo limite do plano) em vez de recomeçar: lê o `mission.json` e o `plan/` mais recente, confere o Git e pergunta se retoma, recomeça ou descarta (`references/resume.md`);
 - **mostra o custo** antes do portão da spec: `Despachos previstos: N (a Sonnet, b Haiku)`, para você aprovar sabendo o tamanho;
 - **só paraleliza** tarefas com arquivos que não se sobrepõem, passa contexto por caminho de arquivo e nunca diz ao `reviewer` o que achar;
 - **registra as decisões que tomou sozinho** (`rulings` no `mission.json`, ignorado pelo painel) e as mostra no resultado, na linha "Decisões que tomei".
 
 Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
+
+## Checklist da missão
+
+`scripts/checklist.mjs` confere, sem chamar modelo (custo zero no plano), o que dá para medir nos arquivos de `.rethinking/`. O orquestrador roda antes de entregar; você também pode rodar à mão:
+
+```bash
+node plugins/rthk/scripts/checklist.mjs [.rethinking] [--json]
+```
+
+| Item | Pontos | O que confere |
+| --- | --- | --- |
+| `spec-ligacoes` | 20 | todo `CA` tem teste `T` (ou comando entre crases) e todo `T` aponta para um `CA` que existe |
+| `missao-valida` | 15 | `mission.json` válido: `goal` de uma frase (até 160 caracteres), estados e dependências, `notas` (até 3), `pendencias` em `blocked` e `partial`, `done` só com tarefas `done` e `result` |
+| `revisao-evidencia` | 25 | todo `CA` está na revisão, `sim` tem evidência; `PASS` só com todos `sim`, spec confirmada e o teste do nível (N1 a N5) com evidência |
+| `ficha-completa` | 10 | a ficha (`plan/ficha-*.md`) tem as 6 seções preenchidas; sem ficha (tarefa pequena), fica fora |
+| `costuras` | 10 | tarefa de que outra depende diz `entrega:` |
+| `pedidos-mapeados` | 20 | `requests` preenchido quando a missão termina |
+
+Item sem material para conferir (por exemplo, ainda sem revisão) fica fora da nota. Saída 0 se tudo que se aplica passou, 1 se algo falhou. A nota é o conjunto de itens aplicáveis, não um selo de qualidade: ela prova que as ligações e as evidências existem, não que o código está certo.
 
 ## Aviso do limite do plano
 
@@ -106,6 +128,7 @@ Limites: ele compara o texto do comando, então um comando escondido atrás de v
 | --- | --- | --- | --- | --- | --- |
 | mod do painel | Não | Não | Não | Não | Não |
 | guarda de gitflow | Não | `git branch --show-current` (local) | Não | Não | Não |
+| checklist (`checklist.mjs`) | Não | Não | Lê `.rethinking/` | Não | Não |
 
 O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`) e os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora) ficam em `.rethinking/`, que é local e não vai para o Git.
 

@@ -27,7 +27,7 @@ BDD é descrever o comportamento em frases antes de testar.
 - T1 (CA1): <arquivo de teste>, <o que verifica>, <falha esperada hoje>
 
 ## Tarefas
-- [ ] 1. <passo pequeno e verificável> — arquivos: ... — depende de: ...
+- [ ] 1. <passo pequeno e verificável> — arquivos: ... — depende de: ... — entrega: <o que passa para o passo seguinte>
 
 ## Fora de escopo, casos de borda e riscos
 - ...
@@ -35,6 +35,7 @@ BDD é descrever o comportamento em frases antes de testar.
 
 Regras:
 - Todo `CA` nasce de um cenário e todo teste aponta para um `CA`. Teste sem `CA`, ou `CA` sem teste, é buraco na spec.
-- Passo sem código testável (docs, config) não leva `T`, mas leva `CA` conferível por comando.
+- Passo sem código testável (docs, config) não leva `T`, mas leva `CA` conferível por comando, escrito entre crases na própria linha do `CA` (o `checklist.mjs` aceita `CA` sem `T` só assim).
+- Tarefa de que outra depende diz `entrega:` (o arquivo, a função ou a interface que o passo seguinte vai usar). É a costura entre passos: sem ela, o `developer` seguinte adivinha.
 - Spec nova só no fluxo completo. Tarefa pequena (até 2 arquivos, sem mudar interface, dados nem CI) segue o caminho rápido, sem spec e sem portão.
 - Depois da aprovação, mudar a spec exige nova aprovação.

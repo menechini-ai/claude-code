@@ -15,6 +15,16 @@ Quando: o passo 0 achou `.rethinking/mission.json` com `status` `running` ou `bl
 
 Missão `done` ou `partial` não se retoma: começa uma nova, citando a anterior em uma frase.
 
+## Mapa de pedidos (`requests`)
+
+Campo opcional do `mission.json`, preenchido antes de entregar: lista de `{ "pedido", "onde" }`, um item por pedido explícito do usuário. `onde` é `arquivo:linha` ou `não atendido: <motivo>`. O painel ignora o campo; o `checklist.mjs` exige a lista quando a missão está `done` ou `partial`.
+
+## Notas por volta (`notas`) e pendências (`pendencias`)
+
+`notas`: lista com a nota do checklist de cada rodada (a inicial e até 2 voltas, no máximo 3 entradas). Se uma volta não subiu a nota, não gaste a seguinte: vira decisão do usuário, com a nota de cada rodada à vista. Nunca ajuste a nota nem reescreva o histórico.
+
+`pendencias`: obrigatório em `blocked` e `partial`. Lista de `{ "acao": "o que falta", "comando": "comando ou texto pronto para executar" }`. "Falta X" sem o comando pronto não vale: o usuário deve poder agir sem pedir mais nada.
+
 ## Registro de decisões (`rulings`)
 
 Toda decisão AUTO que escolhe entre alternativas, corta escopo ou desempata vira uma entrada. Campo opcional no `mission.json`, lista de textos:
