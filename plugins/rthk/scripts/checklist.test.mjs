@@ -136,7 +136,7 @@ describe('checkReview', () => {
 
 describe('nível, spec confirmada e costuras', () => {
   const spec = parseSpec(SPEC)
-  const rows = ['| CA1 | sim | a:1 |', '| CA2 | sim | cmd |', '| CA3 | sim | b:2 |']
+  const rows = ['| CA1 | sim | a:1 |', '| CA2 | sim | `cmd` |', '| CA3 | sim | b:2 |']
   test('PASS sem a seção Nível falha', () => {
     const r = checkReview(spec, parseReview(review('PASS', rows, [])))
     assert.ok(r.problems[0].startsWith('PASS sem teste do nível'))
@@ -184,6 +184,67 @@ describe('ficha, goal, notas e pendências', () => {
     assert.equal(checkMission(mission({ status: 'blocked' })).problems.length, 1)
     assert.equal(checkMission(mission({ status: 'partial', pendencias: [{ acao: 'x' }] })).problems.length, 1)
     assert.deepEqual(checkMission(mission({ status: 'blocked', pendencias: [{ acao: 'x', comando: 'y' }] })).problems, [])
+  })
+})
+
+describe('critério vago, evidência vaga e ordem de correção', () => {
+  const spec = (ca) => parseSpec(SPEC.replace('- CA1 (C1): faz a coisa', `- CA1 (C1): ${ca}`))
+  test('adjetivo sem número, comando nem texto exato é vago', () => {
+    const r = checkSpec(spec('o código fica mais limpo e robusto'))
+    assert.ok(r.problems.some((p) => p.startsWith('CA1 é vago')))
+  })
+  test('adjetivo com número, comando ou texto exato passa', () => {
+    for (const ca of ['o código fica mais limpo, com 0 erros do `oxlint`', 'a mensagem "melhor" aparece no resultado', 'a resposta é mais rápida: abaixo de 200 ms'])
+      assert.deepEqual(checkSpec(spec(ca)).problems, [], ca)
+  })
+  test('critério com mais de 30 palavras falha', () => {
+    const r = checkSpec(spec(Array.from({ length: 31 }, (_, i) => `palavra${i}`).join(' ')))
+    assert.ok(r.problems.some((p) => p.includes('31 palavras')))
+  })
+  test('critério com exatamente 30 palavras passa', () => {
+    assert.deepEqual(checkSpec(spec(Array.from({ length: 30 }, (_, i) => `palavra${i}`).join(' '))).problems, [])
+  })
+  test('evidência vaga falha; arquivo:linha, comando, T e arquivo passam', () => {
+    const base = parseSpec(SPEC)
+    const rows = (e1) => [`| CA1 | sim | ${e1} |`, '| CA2 | sim | `cmd` |', '| CA3 | sim | b.test.mjs:9 |']
+    for (const ok of ['a.test.mjs:3', '`node --test`', 'T1', 'README.md'])
+      assert.deepEqual(checkReview(base, parseReview(review('PASS', rows(ok)))).problems, [], ok)
+    for (const bad of ['ok', 'verificado', 'está certo'])
+      assert.ok(checkReview(base, parseReview(review('PASS', rows(bad)))).problems[0].includes('evidência vaga'), bad)
+  })
+  test('ordem de correção vai do item que mais pesa ao que menos pesa', () => {
+    const d = tmp()
+    writeFileSync(join(d, 'plan', 'spec-202612170900.md'), SPEC.replace('- T2 (CA3, CA1)', '- T2 (CA1)'))
+    writeFileSync(join(d, 'mission.json'), JSON.stringify(mission({ goal: '' })))
+    const r = run(d)
+    assert.deepEqual(r.ordem.map((o) => o.id).sort(), ['missao-valida', 'spec-ligacoes'])
+    assert.ok(r.ordem[0].perdidos > r.ordem[1].perdidos, 'o item que mais pesa vem primeiro')
+    assert.deepEqual(r.ordem.map((o) => o.perdidos), r.ordem.map((o) => o.perdidos).sort((a, b) => b - a))
+  })
+  test('sem falhas, a ordem é vazia', () => assert.deepEqual(run(tmp()).ordem, []))
+})
+
+describe('exemplos de calibração (travam a nota do checklist)', () => {
+  const example = (name) => run(fileURLToPath(new URL(`../examples/${name}`, import.meta.url)))
+  test('missao-boa tira 100, passa em todos os itens e não tem o que corrigir', () => {
+    const r = example('missao-boa')
+    assert.equal(r.nota, 100)
+    assert.equal(r.ok, true)
+    assert.equal(r.aplicaveis, 6)
+    assert.deepEqual(r.ordem, [])
+  })
+  test('missao-ruim reprova nos seis itens e a nota fica fixa em 25', () => {
+    const r = example('missao-ruim')
+    assert.equal(r.ok, false)
+    assert.equal(r.aplicaveis, 6)
+    assert.equal(r.items.filter((i) => i.problems?.length).length, 6)
+    assert.equal(r.nota, 25, 'se mudou de propósito, atualize este número e o examples/README.md')
+    assert.equal(r.ordem[0].id, 'revisao-evidencia')
+  })
+  test('a missao-ruim mostra cada regra nova: vago, longo, evidência vaga, nível e notas', () => {
+    const text = JSON.stringify(example('missao-ruim').items)
+    for (const trecho of ['é vago', 'palavras (máximo', 'evidência vaga', 'teste do nível', 'notas com mais de 3'])
+      assert.ok(text.includes(trecho), trecho)
   })
 })
 
@@ -255,7 +316,7 @@ describe('run e linha de comando', () => {
     writeFileSync(join(d, 'plan', 'spec-202612170900.md'), SPEC)
     writeFileSync(
       join(d, 'plan', 'review-202612170900.md'),
-      review('PASS', ['| CA1 | sim | a:1 |', '| CA2 | sim | cmd |', '| CA3 | sim | b:2 |']),
+      review('PASS', ['| CA1 | sim | a:1 |', '| CA2 | sim | `cmd` |', '| CA3 | sim | b:2 |']),
     )
     writeFileSync(
       join(d, 'mission.json'),

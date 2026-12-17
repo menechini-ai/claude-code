@@ -14,6 +14,12 @@ const TASK_STATE = ['pending', 'running', 'done', 'blocked']
 const DECISIONS = ['approved', 'rejected', 'adjusted']
 const VERDICTS = ['PASS', 'FAIL-IMPL', 'FAIL-DESIGN', 'FAIL-SPEC']
 const ATTENDED = ['sim', 'não', 'não verificado']
+// Adjetivo não é prova: critério com estas palavras e sem número, comando ou texto exato é vago.
+const VAGUE = /\b(melhor(es|ia|a|ar)?|adequad[oa]s?|robust[oa]s?|limp[oa]s?|bom|boa|boas|bons|rápid[oa]s?|intuitiv[oa]s?|elegante|amigável|flexível|escalável|claro|clara|simples|fácil|decente)\b/i
+const MEASURABLE = /`[^`]+`|\d|"[^"]+"/
+const MAX_CA_WORDS = 30
+// Evidência concreta: arquivo:linha, comando entre crases, id de teste ou nome de arquivo.
+const CONCRETE = /[\w./-]+:\d+|`[^`]+`|\bT\d+\b|[\w-]+\.(?:test\.)?(?:mjs|ts|tsx|js|md|json|ya?ml|sh)\b/
 
 /** Texto de uma seção `## Título` até o próximo `##`. Vazio se não existir. */
 function section(text, title) {
@@ -81,6 +87,13 @@ export function checkSpec(spec) {
     total++
     const covered = spec.tests.some((t) => t.covers.includes(ca.id))
     if (!covered && !ca.hasCommand) problems.push(`${ca.id} não tem teste T nem comando entre crases`)
+    total++
+    const body = ca.text.replace(/^\s*\([^)]*\):?/, '').trim()
+    const words = body.split(/\s+/).filter(Boolean).length
+    if (words > MAX_CA_WORDS) problems.push(`${ca.id} tem ${words} palavras (máximo ${MAX_CA_WORDS}): divida em critérios menores`)
+    total++
+    const vague = VAGUE.exec(body)
+    if (vague && !MEASURABLE.test(body)) problems.push(`${ca.id} é vago ("${vague[0]}"): diga um número, um comando entre crases ou um texto exato entre aspas`)
   }
   for (const t of spec.tests) {
     total++
@@ -142,6 +155,7 @@ export function checkReview(spec, review) {
     if (!row) problems.push(`${ca.id} não está na tabela da revisão`)
     else if (!ATTENDED.includes(row.attended)) problems.push(`${ca.id}: "atendido" inválido (${row.attended})`)
     else if (row.attended === 'sim' && (row.evidence === '' || row.evidence === '-')) problems.push(`${ca.id} marcado sim sem evidência`)
+    else if (row.attended === 'sim' && !CONCRETE.test(row.evidence)) problems.push(`${ca.id}: evidência vaga ("${row.evidence}"): use arquivo:linha, comando entre crases, id de teste ou nome de arquivo`)
   }
   if (review.verdict === 'PASS') {
     total++
@@ -242,7 +256,12 @@ export function run(dir) {
   const applicable = items.filter((i) => !i.na)
   const earned = applicable.reduce((s, i) => s + i.points * ((i.total - i.problems.length) / i.total), 0)
   const max = applicable.reduce((s, i) => s + i.points, 0)
-  return { items, nota: max ? Math.round((earned / max) * 100) : null, aplicaveis: applicable.length, ok: applicable.every((i) => !i.problems.length) }
+  // Corrija pelo que mais pesa: pontos perdidos por item, do maior para o menor.
+  const ordem = applicable
+    .filter((i) => i.problems.length)
+    .map((i) => ({ id: i.id, perdidos: Math.round(i.points * Math.min(1, i.problems.length / i.total) * 10) / 10 }))
+    .sort((a, b) => b.perdidos - a.perdidos)
+  return { items, nota: max ? Math.round((earned / max) * 100) : null, aplicaveis: applicable.length, ok: applicable.every((i) => !i.problems.length), ordem }
 }
 
 const TESTED_NODE = 22
@@ -289,6 +308,7 @@ function format(r) {
     return [`[falhou] ${i.id} (${i.points}): ${i.problems.length} de ${i.total}`, ...i.problems.map((p) => `    - ${p}`)].join('\n')
   })
   out.push(r.nota === null ? 'Nota do checklist: sem itens aplicáveis ainda' : `Nota do checklist: ${r.nota}/100 (${r.aplicaveis} de ${r.items.length} itens aplicáveis)`)
+  if (r.ordem.length) out.push(`Corrija primeiro: ${r.ordem.map((o) => `${o.id} (-${o.perdidos})`).join(', ')}`)
   return out.join('\n')
 }
 
