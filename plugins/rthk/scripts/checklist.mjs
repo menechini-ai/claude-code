@@ -3,6 +3,8 @@
 // arquivos de `.rethinking/` (mission.json, plan/spec-*.md, plan/review-*.md).
 // Uso: node checklist.mjs [pasta=.rethinking] [--json]
 //      node checklist.mjs --requisitos   (confere o ambiente antes de começar a missão)
+//      node checklist.mjs --custo [pasta]   (despachos previstos, calculados das tarefas da spec)
+//      node checklist.mjs --verificacoes [CLAUDE.md]   (comandos da seção "Verificação" do projeto)
 // Saída 0 se todo item aplicável passou, 1 se algum falhou, 2 se o uso estiver errado.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -78,9 +80,13 @@ export function parseReview(text) {
 /** Resultado de um item: `total` verificações, `problems` as que falharam. */
 const result = (total, problems) => ({ total, problems })
 
-export function checkSpec(spec) {
+export function checkSpec(spec, perfil = null) {
   const problems = []
   let total = 1
+  if (perfil?.tipo === 'fix') {
+    total++
+    if (!spec.tests.length) problems.push('tipo fix exige ao menos um teste T que reproduz o defeito antes da correção')
+  }
   if (!spec.cas.length) problems.push('a spec não tem nenhum critério CA')
   const ids = new Set(spec.cas.map((c) => c.id))
   for (const ca of spec.cas) {
@@ -104,7 +110,7 @@ export function checkSpec(spec) {
   return result(total, problems)
 }
 
-export function checkMission(m) {
+export function checkMission(m, perfil = null) {
   const problems = []
   let total = 0
   const rule = (ok, msg) => {
@@ -131,6 +137,17 @@ export function checkMission(m) {
   for (const a of Array.isArray(m.approvals) ? m.approvals : []) {
     rule(filled(a?.id) && filled(a?.action), `aprovação ${a?.id ?? '?'} sem id ou action`)
     rule(a?.decision === undefined || DECISIONS.includes(a.decision), `aprovação ${a?.id}: decision inválida (${a?.decision})`)
+  }
+  if (perfil?.risco === 'alto') rule(tasks.some((t) => t?.agent === 'security'), 'risco alto exige uma tarefa do agente security')
+  if (m.verificacoes !== undefined) {
+    const list = Array.isArray(m.verificacoes) ? m.verificacoes : []
+    rule(Array.isArray(m.verificacoes), 'verificacoes deve ser uma lista')
+    for (const [i, v] of list.entries()) rule(filled(v?.comando) && ['ok', 'falhou'].includes(v?.resultado), `verificacoes[${i}] precisa de comando e resultado (ok ou falhou)`)
+  }
+  if (m.status === 'done' && perfil && !SEM_CODIGO.includes(perfil.tipo)) {
+    const list = Array.isArray(m.verificacoes) ? m.verificacoes : []
+    rule(list.length > 0, 'status done sem verificacoes: rode os comandos da seção Verificação do projeto e registre o resultado')
+    rule(list.every((v) => v?.resultado === 'ok'), 'status done com verificação que falhou')
   }
   if (m.status === 'blocked' || m.status === 'partial') {
     const list = Array.isArray(m.pendencias) ? m.pendencias : []
@@ -182,14 +199,28 @@ export function checkSeams(spec) {
   return result(total, problems)
 }
 
-const FICHA_SECTIONS = ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências']
+const FICHA_SECTIONS = ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências', 'Perfil da missão']
+const TIPOS = ['feature', 'fix', 'docs', 'refactor', 'prompt']
+const RISCOS = ['baixo', 'alto']
+// Missão cujo resultado não é código executável: não exige verificações de comando.
+const SEM_CODIGO = ['docs', 'prompt']
+
+/** Lê `- Tipo:` e `- Risco:` da seção "Perfil da missão" da ficha. Valor ausente vira ''. */
+export function parsePerfil(text) {
+  const body = section(text, 'Perfil da missão')
+  const pick = (name) => new RegExp(`^- ${name}:\\s*(\\S+)`, 'mi').exec(body)?.[1].toLowerCase() ?? ''
+  return { tipo: pick('Tipo'), risco: pick('Risco') }
+}
 
 export function checkFicha(text) {
   const problems = []
   for (const title of FICHA_SECTIONS) {
     if (!section(text, title).trim()) problems.push(`ficha sem a seção "${title}" ou com ela vazia`)
   }
-  return result(FICHA_SECTIONS.length, problems)
+  const perfil = parsePerfil(text)
+  if (!TIPOS.includes(perfil.tipo)) problems.push(`Perfil da missão: Tipo deve ser ${TIPOS.join(', ')} (veio "${perfil.tipo}")`)
+  if (!RISCOS.includes(perfil.risco)) problems.push(`Perfil da missão: Risco deve ser ${RISCOS.join(' ou ')} (veio "${perfil.risco}")`)
+  return result(FICHA_SECTIONS.length + 2, problems)
 }
 
 export function checkRequests(m) {
@@ -230,10 +261,11 @@ export function run(dir) {
   const plan = join(dir, 'plan')
   const specStamp = stamps(plan, 'spec')[0]
   const spec = specStamp ? parseSpec(readFileSync(join(plan, `spec-${specStamp}.md`), 'utf8')) : null
-  add('spec-ligacoes', 20, spec ? null : 'sem spec em plan/', spec ? checkSpec(spec) : null)
-
   const fichaStamp = stamps(plan, 'ficha')[0]
   const fichaText = fichaStamp && readFileSync(join(plan, `ficha-${fichaStamp}.md`), 'utf8')
+  const perfil = fichaText ? parsePerfil(fichaText) : null
+  add('spec-ligacoes', 20, spec ? null : 'sem spec em plan/', spec ? checkSpec(spec, perfil) : null)
+
   add('ficha-completa', 10, fichaStamp ? null : 'sem ficha em plan/ (tarefa pequena não leva)', fichaStamp ? checkFicha(fichaText) : null)
 
   const seams = spec ? checkSeams(spec) : null
@@ -244,7 +276,7 @@ export function run(dir) {
   const m = mission?.value
   if (!mission) add('missao-valida', 15, 'sem mission.json', null)
   else if (mission.error) add('missao-valida', 15, null, result(1, [`mission.json não é JSON válido: ${mission.error}`]))
-  else add('missao-valida', 15, null, checkMission(m))
+  else add('missao-valida', 15, null, checkMission(m, perfil))
 
   const reviewFile = specStamp && join(plan, `review-${specStamp}.md`)
   const hasReview = reviewFile && existsSync(reviewFile)
@@ -262,6 +294,30 @@ export function run(dir) {
     .map((i) => ({ id: i.id, perdidos: Math.round(i.points * Math.min(1, i.problems.length / i.total) * 10) / 10 }))
     .sort((a, b) => b.perdidos - a.perdidos)
   return { items, nota: max ? Math.round((earned / max) * 100) : null, aplicaveis: applicable.length, ok: applicable.every((i) => !i.problems.length), ordem }
+}
+
+/**
+ * Custo previsto de uma missão, calculado das tarefas da spec (não digitado):
+ * Sonnet = architect + 1 developer por tarefa + reviewer (+ security se o risco é alto);
+ * Haiku = 1 tester por tarefa (fase vermelha) + 1 tester de validação.
+ */
+export function estimateCost(spec, perfil = null) {
+  const tasks = spec.tasks.length
+  const sonnet = 1 + tasks + 1 + (perfil?.risco === 'alto' ? 1 : 0)
+  const haiku = tasks + 1
+  const total = sonnet + haiku
+  const aviso = total > 8 ? ' Passa de 8 despachos: recomende dividir a missão.' : ''
+  return { total, sonnet, haiku, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); em paralelo: até 2; voltas de correção: até 2.${aviso}` }
+}
+
+/** Comandos entre crases da seção "Verificação" de um CLAUDE.md ou README. */
+export function listVerifications(text) {
+  const cmds = []
+  for (const line of section(text, 'Verificação').split('\n')) {
+    const m = /^- `([^`]+)`/.exec(line.trim())
+    if (m) cmds.push(m[1])
+  }
+  return cmds
 }
 
 const TESTED_NODE = 22
@@ -314,6 +370,29 @@ function format(r) {
 
 function main(argv) {
   const json = argv.includes('--json')
+  if (argv.includes('--verificacoes')) {
+    const file = argv.find((a) => !a.startsWith('-')) ?? 'CLAUDE.md'
+    if (!existsSync(file)) {
+      process.stderr.write(`arquivo não encontrado: ${file}\n`)
+      return 2
+    }
+    const cmds = listVerifications(readFileSync(file, 'utf8'))
+    process.stdout.write(`${json ? JSON.stringify(cmds, null, 2) : cmds.length ? cmds.join('\n') : 'nenhum comando na seção Verificação'}\n`)
+    return cmds.length ? 0 : 1
+  }
+  if (argv.includes('--custo')) {
+    const dir = argv.find((a) => !a.startsWith('-')) ?? '.rethinking'
+    const specStamp = stamps(join(dir, 'plan'), 'spec')[0]
+    if (!specStamp) {
+      process.stderr.write(`sem spec em ${join(dir, 'plan')}: o custo vem das tarefas da spec\n`)
+      return 2
+    }
+    const fichaStamp = stamps(join(dir, 'plan'), 'ficha')[0]
+    const perfil = fichaStamp ? parsePerfil(readFileSync(join(dir, 'plan', `ficha-${fichaStamp}.md`), 'utf8')) : null
+    const cost = estimateCost(parseSpec(readFileSync(join(dir, 'plan', `spec-${specStamp}.md`), 'utf8')), perfil)
+    process.stdout.write(`${json ? JSON.stringify(cost, null, 2) : cost.linha}\n`)
+    return 0
+  }
   if (argv.includes('--requisitos')) {
     const r = checkRequirements()
     process.stdout.write(`${json ? JSON.stringify(r, null, 2) : formatRequirements(r)}\n`)

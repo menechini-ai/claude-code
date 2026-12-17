@@ -37,8 +37,12 @@ Formato de cada texto: `<decisão> — <motivo> — custo se errado: <quanto>`. 
 
 ## Plano de despachos (custo)
 
-No portão da spec, antes de pedir "Aprovar", inclua uma linha de custo calculada a partir das tarefas:
+No portão da spec, antes de pedir "Aprovar", inclua a linha de custo que o script calcula (`node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --custo`), nunca uma linha digitada à mão:
 
 `Despachos previstos: <N> (<a> Sonnet, <b> Haiku); em paralelo: até 2; voltas de correção: até 2.`
 
-Conte um despacho por chamada de subagente (architect, cada tarefa do developer, tester, reviewer, security, researcher). Se o total passar de uns 8 despachos, diga isso e recomende dividir a missão. Não é orçamento exato: serve para o usuário aprovar sabendo o tamanho.
+A conta do script: Sonnet = 1 `architect` + 1 `developer` por tarefa + 1 `reviewer` (+ 1 `security` se o risco é `alto`); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. `researcher` não entra (só se faltar contexto). Acima de 8 despachos o script já acrescenta "recomende dividir a missão". Não é orçamento exato: serve para o usuário aprovar sabendo o tamanho.
+
+## Verificações (`verificacoes`)
+
+Campo opcional do `mission.json`: lista de `{ "comando", "resultado" }`, um item por comando da seção "Verificação" do projeto que cobre os arquivos tocados (`checklist.mjs --verificacoes` lista os comandos). `resultado` é `ok` ou `falhou`, com o que o comando de fato devolveu, nunca "deve passar". Missão `done` de tipo diferente de `docs` e `prompt` exige a lista, toda em `ok`. É o equivalente de medir no pior caso: o mesmo que o CI vai rodar, antes de entregar.
