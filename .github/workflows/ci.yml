@@ -49,6 +49,11 @@ jobs:
           claude plugin test plugins/rthk
           node --test 'plugins/rthk/scripts/*.test.mjs'
 
+      - name: Eval cases are well-formed (no model calls)
+        run: |
+          node --test scripts/*.test.mjs
+          node scripts/check-evals.mjs
+
   lint:
     name: lint
     runs-on: ubuntu-latest
@@ -69,6 +74,7 @@ jobs:
       - name: Scripts have valid syntax
         run: |
           node --check scripts/check-gating-catch.mjs
+          node --check scripts/check-evals.mjs
           node --check plugins/rthk/scripts/guard.mjs
 
       - name: Lint TypeScript (oxlint)
