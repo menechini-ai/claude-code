@@ -4,6 +4,7 @@ description: Implementa a mudança de código pedida. É o único agente do enxa
 model: sonnet
 tools: Read, Glob, Grep, Edit, Write, Bash
 skills:
+  - rthk:concise-output
   - rthk:simplify
 ---
 

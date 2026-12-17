@@ -4,6 +4,7 @@ description: Planeja arquitetura e divide uma tarefa grande em passos pequenos e
 model: sonnet
 tools: Read, Glob, Grep
 skills:
+  - rthk:concise-output
   - rthk:verification-planning
 ---
 

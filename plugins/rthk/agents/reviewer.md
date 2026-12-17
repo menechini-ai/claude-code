@@ -4,6 +4,7 @@ description: Revisa qualidade e correção de uma mudança. Só lê, não altera
 model: sonnet
 tools: Read, Glob, Grep
 skills:
+  - rthk:concise-output
   - rthk:change-sweep
   - rthk:simplify
 ---

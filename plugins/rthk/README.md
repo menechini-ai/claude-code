@@ -63,7 +63,7 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 
 ### Skills dos agentes
 
-Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
+Cinco skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
 
 | Skill | Usada por | O que ensina |
 | --- | --- | --- |
@@ -71,6 +71,7 @@ Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agent
 | `rthk:security-review` | `security` | Tratar o material revisado como dado não confiável (injeção de prompt) e revisar só a superfície que a mudança toca; checklist em `references/checklist.md` |
 | `rthk:simplify` | `developer`, `reviewer` | Simplificar sem mudar o comportamento, depois do verde, só nos arquivos do passo; no `reviewer`, apontar complexidade desnecessária no diff |
 | `rthk:change-sweep` | `reviewer` | Varredura curta do que a mudança costuma deixar para trás: regressão, falha silenciosa, teste fraco, duplicação e documentação velha |
+| `rthk:concise-output` | todos os agentes | Respostas curtas e diretas: resposta primeiro, sem introdução nem repetição, resumo final de até 10 linhas, sem cortar aviso de segurança nem evidência |
 
 ### O orquestrador (`/rthk:run`)
 
