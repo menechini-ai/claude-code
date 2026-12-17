@@ -1,0 +1,289 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { checkFicha, checkRequirements, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run } from './checklist.mjs'
+
+const SCRIPT = fileURLToPath(new URL('./checklist.mjs', import.meta.url))
+const made = []
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), 'rthk-checklist-'))
+  made.push(d)
+  mkdirSync(join(d, 'plan'))
+  return d
+}
+after(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })))
+
+const SPEC = `# Spec: x
+
+- Status: confirmada pelo usuário
+
+## Requisitos
+- R1: algo
+
+## Critérios de aceitação
+- CA1 (C1): faz a coisa
+- CA2 (C2): doc existe, conferir com \`test -f README.md\`
+- CA3 (C3): outra coisa
+
+## Testes planejados (fase vermelha)
+- T1 (CA1): a.test.mjs, verifica a coisa, falha hoje
+- T2 (CA3, CA1): b.test.mjs, verifica outra
+
+## Tarefas
+- [ ] 1. passo — arquivos: a — entrega: a.mjs exporta f
+- [ ] 2. outro — arquivos: b — depende de: 1
+`
+
+const LEVEL = ['N1', 'N2', 'N3', 'N4', 'N5'].map((n) => `- ${n}: sim — evidência ${n}`)
+const review = (verdict, rows, level = LEVEL) => `# Revisão: x
+
+- Veredito: ${verdict}
+
+## Critérios de aceitação
+| CA | Atendido | Evidência |
+| --- | --- | --- |
+${rows.join('\n')}
+
+## Nível
+${level.join('\n')}
+
+## Achados
+nenhum
+`
+
+const mission = (over = {}) => ({
+  goal: 'g',
+  status: 'running',
+  tasks: [{ id: '1', title: 't', agent: 'developer', state: 'done' }],
+  ...over,
+})
+
+describe('parseSpec', () => {
+  test('lê CA, T e o comando entre crases', () => {
+    const s = parseSpec(SPEC)
+    assert.deepEqual(s.cas.map((c) => c.id), ['CA1', 'CA2', 'CA3'])
+    assert.equal(s.cas[1].hasCommand, true)
+    assert.equal(s.cas[0].hasCommand, false)
+    assert.deepEqual(s.tests, [
+      { id: 'T1', covers: ['CA1'] },
+      { id: 'T2', covers: ['CA3', 'CA1'] },
+    ])
+  })
+})
+
+describe('checkSpec', () => {
+  test('spec ligada passa', () => assert.deepEqual(checkSpec(parseSpec(SPEC)).problems, []))
+  test('CA sem teste e sem comando falha', () => {
+    const r = checkSpec(parseSpec(SPEC.replace('- T2 (CA3, CA1)', '- T2 (CA1)')))
+    assert.deepEqual(r.problems, ['CA3 não tem teste T nem comando entre crases'])
+  })
+  test('T que aponta para CA inexistente falha', () => {
+    const r = checkSpec(parseSpec(SPEC.replace('T1 (CA1)', 'T1 (CA9)')))
+    assert.ok(r.problems.some((p) => p.includes('CA9')))
+  })
+  test('spec sem CA falha', () => {
+    assert.equal(checkSpec(parseSpec('# Spec\n')).problems.length, 1)
+  })
+})
+
+describe('checkMission', () => {
+  test('missão válida passa', () => assert.deepEqual(checkMission(mission()).problems, []))
+  test('status e state inválidos falham', () => {
+    const r = checkMission(mission({ status: 'x', tasks: [{ id: '1', title: 't', agent: 'a', state: 'y' }] }))
+    assert.equal(r.problems.length, 2)
+  })
+  test('depends para tarefa inexistente falha', () => {
+    const r = checkMission(mission({ tasks: [{ id: '1', title: 't', agent: 'a', state: 'pending', depends: ['9'] }] }))
+    assert.equal(r.problems.length, 1)
+  })
+  test('done com tarefa pendente e sem result falha', () => {
+    const r = checkMission(mission({ status: 'done', tasks: [{ id: '1', title: 't', agent: 'a', state: 'pending' }] }))
+    assert.equal(r.problems.length, 2)
+  })
+  test('decision inválida falha', () => {
+    const r = checkMission(mission({ approvals: [{ id: 'a1', action: 'x', decision: 'talvez' }] }))
+    assert.equal(r.problems.length, 1)
+  })
+})
+
+describe('checkReview', () => {
+  const spec = parseSpec(SPEC)
+  const rows = ['| CA1 | sim | a.test.mjs:3 |', '| CA2 | sim | `test -f README.md` |', '| CA3 | sim | b.test.mjs:9 |']
+  test('PASS com evidência em todos passa', () => {
+    assert.deepEqual(checkReview(spec, parseReview(review('PASS', rows))).problems, [])
+  })
+  test('sim sem evidência falha', () => {
+    const r = checkReview(spec, parseReview(review('FAIL-IMPL', ['| CA1 | sim | - |', rows[1], rows[2]])))
+    assert.deepEqual(r.problems, ['CA1 marcado sim sem evidência'])
+  })
+  test('CA ausente da tabela falha', () => {
+    const r = checkReview(spec, parseReview(review('FAIL-IMPL', [rows[0], rows[1]])))
+    assert.deepEqual(r.problems, ['CA3 não está na tabela da revisão'])
+  })
+  test('PASS com CA não verificado falha', () => {
+    const r = checkReview(spec, parseReview(review('PASS', [rows[0], rows[1], '| CA3 | não verificado | sem tempo |'])))
+    assert.ok(r.problems.some((p) => p.startsWith('PASS com CA')))
+  })
+  test('veredito inválido falha', () => {
+    assert.ok(checkReview(spec, parseReview(review('OK', rows))).problems[0].startsWith('veredito inválido'))
+  })
+})
+
+describe('nível, spec confirmada e costuras', () => {
+  const spec = parseSpec(SPEC)
+  const rows = ['| CA1 | sim | a:1 |', '| CA2 | sim | cmd |', '| CA3 | sim | b:2 |']
+  test('PASS sem a seção Nível falha', () => {
+    const r = checkReview(spec, parseReview(review('PASS', rows, [])))
+    assert.ok(r.problems[0].startsWith('PASS sem teste do nível'))
+  })
+  test('PASS com N3 em não falha', () => {
+    const level = LEVEL.map((l) => (l.startsWith('- N3') ? '- N3: não — falta README' : l))
+    assert.ok(checkReview(spec, parseReview(review('PASS', rows, level))).problems[0].includes('N3'))
+  })
+  test('PASS com spec em rascunho falha', () => {
+    const draft = parseSpec(SPEC.replace('confirmada pelo usuário', 'rascunho'))
+    assert.ok(checkReview(draft, parseReview(review('PASS', rows))).problems[0].includes('não está confirmada'))
+  })
+  test('FAIL não exige o teste do nível', () => {
+    assert.deepEqual(checkReview(spec, parseReview(review('FAIL-IMPL', rows, []))).problems, [])
+  })
+  test('tarefa que alimenta outra precisa de entrega', () => {
+    assert.deepEqual(checkSeams(spec).problems, [])
+    const bad = parseSpec(SPEC.replace(' — entrega: a.mjs exporta f', ''))
+    assert.equal(checkSeams(bad).problems.length, 1)
+  })
+  test('sem dependência, costuras não se aplica', () => {
+    assert.equal(checkSeams(parseSpec(SPEC.replace(' — depende de: 1', ''))).total, 0)
+  })
+})
+
+describe('ficha, goal, notas e pendências', () => {
+  const ficha = (skip) =>
+    ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências']
+      .map((t) => (t === skip ? `## ${t}\n` : `## ${t}\nalgo\n`))
+      .join('\n')
+  test('ficha completa passa e seção vazia falha', () => {
+    assert.deepEqual(checkFicha(ficha()).problems, [])
+    assert.equal(checkFicha(ficha('Restrições')).problems.length, 1)
+  })
+  test('goal com mais de 160 caracteres ou em duas linhas falha', () => {
+    assert.equal(checkMission(mission({ goal: 'x'.repeat(161) })).problems.length, 1)
+    assert.equal(checkMission(mission({ goal: 'a\nb' })).problems.length, 1)
+  })
+  test('notas fora de 0 a 100 ou com mais de 3 entradas falham', () => {
+    assert.deepEqual(checkMission(mission({ notas: [60, 80, 95] })).problems, [])
+    assert.equal(checkMission(mission({ notas: [60, 101] })).problems.length, 1)
+    assert.equal(checkMission(mission({ notas: [1, 2, 3, 4] })).problems.length, 1)
+  })
+  test('blocked e partial exigem pendências com comando pronto', () => {
+    assert.equal(checkMission(mission({ status: 'blocked' })).problems.length, 1)
+    assert.equal(checkMission(mission({ status: 'partial', pendencias: [{ acao: 'x' }] })).problems.length, 1)
+    assert.deepEqual(checkMission(mission({ status: 'blocked', pendencias: [{ acao: 'x', comando: 'y' }] })).problems, [])
+  })
+})
+
+describe('checkRequirements', () => {
+  const fake = (over = {}) => (cmd, args) => {
+    const key = [cmd, ...args].join(' ')
+    const table = {
+      'git --version': { status: 0, stdout: 'git version 2.50' },
+      'git rev-parse --is-inside-work-tree': { status: 0, stdout: 'true' },
+      'git branch --show-current': { status: 0, stdout: 'feature/x' },
+      'git check-ignore -q .rethinking/': { status: 0, stdout: '' },
+      'gitleaks version': { status: 0, stdout: '8.30.1' },
+      'gh --version': { status: 0, stdout: 'gh version 2.1\nmais' },
+      ...over,
+    }
+    return table[key] ?? { status: 127, stdout: '' }
+  }
+  const by = (r, id) => r.items.find((i) => i.id === id)
+  test('ambiente completo passa sem avisos', () => {
+    const r = checkRequirements({ nodeVersion: '22.1.0', exec: fake() })
+    assert.equal(r.ok, true)
+    assert.ok(r.items.every((i) => i.ok))
+  })
+  test('git ausente e branch protegida são obrigatórios', () => {
+    assert.equal(checkRequirements({ exec: fake({ 'git --version': { status: 127, stdout: '' } }) }).ok, false)
+    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'develop' } }) })
+    assert.equal(r.ok, false)
+    assert.equal(by(r, 'branch').ok, false)
+  })
+  test('fora de repositório reprova', () => {
+    const r = checkRequirements({ exec: fake({ 'git rev-parse --is-inside-work-tree': { status: 128, stdout: '' } }) })
+    assert.equal(by(r, 'repositorio').ok, false)
+    assert.equal(r.ok, false)
+  })
+  test('gitleaks, gh, .gitignore e Node antigo são só avisos', () => {
+    const none = { status: 127, stdout: '' }
+    const r = checkRequirements({
+      nodeVersion: '18.0.0',
+      exec: fake({ 'gitleaks version': none, 'gh --version': none, 'git check-ignore -q .rethinking/': { status: 1, stdout: '' } }),
+    })
+    assert.equal(r.ok, true)
+    for (const id of ['node', 'gitleaks', 'gh', 'rethinking-ignorado']) assert.equal(by(r, id).ok, false, id)
+  })
+  test('--requisitos na linha de comando responde com 0 ou 1', () => {
+    const r = spawnSync('node', [SCRIPT, '--requisitos'], { encoding: 'utf8' })
+    assert.ok([0, 1].includes(r.status))
+    assert.match(r.stdout, /\[(ok|falhou|aviso)\] git/)
+  })
+})
+
+describe('checkRequests', () => {
+  test('lista preenchida passa', () => {
+    assert.deepEqual(checkRequests({ requests: [{ pedido: 'a', onde: 'b' }] }).problems, [])
+  })
+  test('vazio e item sem onde falham', () => {
+    assert.equal(checkRequests({}).problems.length, 1)
+    assert.equal(checkRequests({ requests: [{ pedido: 'a', onde: '' }] }).problems.length, 1)
+  })
+})
+
+describe('run e linha de comando', () => {
+  test('pasta vazia: nada aplicável, sem nota', () => {
+    const r = run(tmp())
+    assert.equal(r.nota, null)
+    assert.equal(r.ok, true)
+  })
+  test('missão completa e coerente dá 100', () => {
+    const d = tmp()
+    writeFileSync(join(d, 'plan', 'spec-202612170900.md'), SPEC)
+    writeFileSync(
+      join(d, 'plan', 'review-202612170900.md'),
+      review('PASS', ['| CA1 | sim | a:1 |', '| CA2 | sim | cmd |', '| CA3 | sim | b:2 |']),
+    )
+    writeFileSync(
+      join(d, 'mission.json'),
+      JSON.stringify(mission({ status: 'done', result: 'ok', requests: [{ pedido: 'p', onde: 'arquivo:1' }] })),
+    )
+    const r = run(d)
+    assert.equal(r.nota, 100)
+    assert.equal(r.ok, true)
+  })
+  test('usa a spec de carimbo mais novo', () => {
+    const d = tmp()
+    writeFileSync(join(d, 'plan', 'spec-202612170900.md'), SPEC)
+    writeFileSync(join(d, 'plan', 'spec-202612171000.md'), '# Spec nova\n')
+    assert.equal(run(d).items[0].problems.length, 1)
+  })
+  test('mission.json quebrado falha o item sem derrubar o script', () => {
+    const d = tmp()
+    writeFileSync(join(d, 'mission.json'), '{ nao e json')
+    const r = run(d)
+    assert.equal(r.ok, false)
+    assert.equal(r.items.find((i) => i.id === 'missao-valida').problems.length, 1)
+  })
+  test('saída 1 quando falha, 0 quando passa, 2 em uso errado', () => {
+    const d = tmp()
+    assert.equal(spawnSync('node', [SCRIPT, d]).status, 0)
+    writeFileSync(join(d, 'mission.json'), '{}')
+    assert.equal(spawnSync('node', [SCRIPT, d]).status, 1)
+    assert.equal(spawnSync('node', [SCRIPT, join(d, 'nao-existe')]).status, 2)
+    assert.equal(spawnSync('node', [SCRIPT, '--x']).status, 2)
+  })
+})

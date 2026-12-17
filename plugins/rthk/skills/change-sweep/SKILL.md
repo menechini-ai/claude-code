@@ -17,7 +17,7 @@ Use o menor intervalo útil: `git diff develop...HEAD` e os arquivos que ele toc
 2. **Falha silenciosa:** erro engolido, `catch` vazio, retorno de sucesso quando algo falhou. Em hook de bloqueio, ausência de `.catch` (o hook que falha passa a ação).
 3. **Segurança básica:** segredo, comando montado com texto externo, caminho sem validação. Se achar sinal forte, pare e passe para o agente `security`, que usa `rthk:security-review`.
 4. **Teste fraco:** teste que passa sem testar nada, que não falha sem a mudança, ou `CA` sem teste. Teste instável (depende de hora, ordem ou rede) entra aqui.
-5. **Duplicação e valores soltos:** trecho copiado, número ou texto fixo repetido sem nome, abstração criada para um caso só.
+5. **Duplicação e valores soltos:** trecho copiado, número ou texto fixo repetido sem nome, abstração criada para um caso só. Para os sinais de código escrito no automático, leia `references/anti-slop.md` desta skill.
 6. **Documentação velha:** README, comentário ou ajuda que descreve o comportamento anterior. Mudança de interface sem texto atualizado é achado `IMPORTANTE`.
 
 ## Como relatar

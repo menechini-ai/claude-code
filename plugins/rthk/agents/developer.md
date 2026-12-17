@@ -2,6 +2,7 @@
 name: developer
 description: Implementa a mudança de código pedida. É o único agente do enxame que escreve arquivos de código.
 model: sonnet
+effort: medium
 tools: Read, Glob, Grep, Edit, Write, Bash
 skills:
   - rthk:simplify
