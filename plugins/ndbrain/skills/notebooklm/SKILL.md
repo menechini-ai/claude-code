@@ -8,7 +8,8 @@ description: >
   Use sempre que o pedido citar NotebookLM, caderno, "manda pro caderno", "atualiza o caderno",
   "pergunta ao caderno", "configura o NotebookLM", "faz um áudio/quiz/mapa mental das minhas
   notas" ou "como está o caderno", mesmo sem dizer o nome da skill. Não use para busca local no
-  vault (use study-brain e memory_query) nem como substituto do ai-memory.
+  vault (use study-brain e memory_query) nem como substituto do ai-memory. Segredos e pastas privadas
+  (`.env`, chaves, `tasks/`, `journal/`) nunca sobem, nem com confirmação do usuário: recuse e explique.
 ---
 
 # ndbrain
