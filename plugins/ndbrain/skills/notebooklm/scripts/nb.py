@@ -10,9 +10,9 @@ Comandos:
   ask      pergunta ao caderno e recebe resposta citada
   pull     gera e baixa um artefato (report, mind-map, quiz, flashcards, audio,
            video, slide-deck, infographic); --latest só baixa o mais recente
-  colecao  coleções do NotebookLM: list, pendentes, add CADERNO COLEÇÃO [--create]
   templates  garante os modelos do Obsidian (_templates/) no cofre; só instala os que faltam
   list     lista os cadernos da conta e o mapeamento local
+  colecao  coleções do NotebookLM: listar, ver cadernos sem coleção, adicionar (list, pendentes, add)
   status   o que mudou no vault e nos cadernos desde o último sync (só lê)
   doctor   diagnóstico completo (CLI, config, login, vault, limites)
 

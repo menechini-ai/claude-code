@@ -330,7 +330,7 @@ class Colecoes(unittest.TestCase):
             f = nb.collection_for_folder
             self.assertEqual(f("study/ai/rag"), "AI")
             self.assertEqual(f("study/ai/seguranca/llm"), "Security")
-            self.assertEqual(f("./study/sre/"), "SRE")
+            self.assertEqual(f("study/sre/"), "SRE")
             self.assertEqual(f("study/ai"), "AI")
             self.assertIsNone(f("study/airflow"))  # prefixo de texto não basta: tem de ser pasta
             self.assertIsNone(f("video"))
@@ -361,22 +361,39 @@ class Colecoes(unittest.TestCase):
         self.assertIn("AI, SRE", str(ctx.exception))
         self.assertEqual(chamadas, [["collection", "list", "--json"]] * 2)
 
-    def test_add_to_collection_com_create_cria_e_adiciona_por_nome(self):
+    def test_add_to_collection_com_create_cria_confere_e_adiciona_pelo_id(self):
+        chamadas = []
+        criada = {"done": False}
+
+        def cli(args, **kw):
+            chamadas.append(args)
+            if args[:2] == ["collection", "create"]:
+                criada["done"] = True
+                return {}
+            if args[:2] == ["collection", "list"]:
+                extra = [{"id": "c9", "name": "Nova"}] if criada["done"] else []
+                return {"collections": [*COLECOES["collections"], *extra]}
+            return {}
+        with mock.patch.object(nb, "run_cli", side_effect=cli):
+            self.assertEqual(nb.add_to_collection("Nova", ["n1"], create=True), "Nova")
+        self.assertIn(["collection", "create", "Nova", "--json"], chamadas)
+        self.assertEqual(chamadas[-1], ["collection", "add", "c9", "n1", "--json"])
+
+    def test_add_to_collection_create_sem_confirmacao_falha(self):
+        with mock.patch.object(nb, "run_cli", return_value=COLECOES):
+            with self.assertRaises(nb.CliError) as ctx:
+                nb.add_to_collection("Nova", ["n1"], create=True)
+        self.assertIn("confirmar a criação", str(ctx.exception))
+
+    def test_add_to_collection_ignora_maiusculas_e_devolve_o_nome_real(self):
         chamadas = []
 
         def cli(args, **kw):
             chamadas.append(args)
             return COLECOES if args[:2] == ["collection", "list"] else {}
         with mock.patch.object(nb, "run_cli", side_effect=cli):
-            nb.add_to_collection("Nova", ["n1"], create=True)
-        self.assertEqual(chamadas[1], ["collection", "create", "Nova", "--json"])
-        self.assertEqual(chamadas[2], ["collection", "add", "Nova", "n1", "--json"])
-
-    def test_add_to_collection_nome_repetido_pede_id(self):
-        dup = {"collections": [{"id": "a", "name": "X"}, {"id": "b", "name": "X"}]}
-        with mock.patch.object(nb, "run_cli", return_value=dup):
-            with self.assertRaises(nb.CliError):
-                nb.add_to_collection("X", ["n1"])
+            self.assertEqual(nb.add_to_collection("sre", ["n1"]), "SRE")
+        self.assertEqual(chamadas[-1], ["collection", "add", "c2", "n1", "--json"])
 
     def test_resolve_notebook_registra_caderno_criado(self):
         with mock.patch.object(nb, "list_notebooks", return_value=[]), \

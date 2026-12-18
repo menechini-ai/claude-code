@@ -44,8 +44,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import nb_common as nb  # noqa: E402
 import nb_colecao  # noqa: E402
+import nb_common as nb  # noqa: E402
 
 URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com")

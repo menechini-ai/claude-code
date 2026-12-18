@@ -114,9 +114,26 @@ class Ask(unittest.TestCase):
         self.assertIn("Pasta existente usada", c1[1])
         self.assertEqual(notas, ["cilium-notebooklm-2.md", "cilium-notebooklm.md"])
 
-    def test_auto_save_cria_pasta_nova_do_assunto(self):
+    def test_auto_save_em_caderno_de_assunto_grava_na_pasta_do_caderno(self):
+        # Caderno "Study: Cilium" manda na pasta, mesmo que a pergunta fale de outro assunto.
         with temp_vault({"study/outra/a.md": "texto\n"}) as root:
             code, out, err, _ = run_main(nb_ask, ["Study: Cilium", "fala sobre Tetragon", "--auto-save"], cli=self.cli({"answer": "R"}))
+            self.assertTrue((root / "study/cilium/cilium-notebooklm.md").exists())
+            self.assertFalse((root / "study/tetragon").exists())
+        self.assertEqual(code, 0, err)
+        self.assertIn("Pasta criada", out)
+
+    def test_auto_save_em_caderno_sem_assunto_cria_pasta_pela_pergunta(self):
+        def cli(args, **kw):
+            if args[0] == "list":
+                return {"notebooks": [{"id": "n1", "title": "SecondBrain"}]}
+            if args[:2] == ["source", "list"]:
+                return {"sources": []}
+            if args[0] == "ask":
+                return {"answer": "R"}
+            raise AssertionError(args)
+        with temp_vault({"study/outra/a.md": "texto\n"}) as root:
+            code, out, err, _ = run_main(nb_ask, ["SecondBrain", "fala sobre Tetragon", "--auto-save"], cli=cli)
             self.assertTrue((root / "study/tetragon/tetragon-notebooklm.md").exists())
         self.assertEqual(code, 0, err)
         self.assertIn("Pasta criada", out)

@@ -198,7 +198,21 @@ def main(argv: list[str] | None = None) -> int:
     nb_id = notebook["id"]
     nb_title = str(notebook.get("title") or args.notebook)
 
-    cmd = ["ask", "-n", nb_id, "--json", "--prompt-file", "-"]
+    if target is not None:
+        # Caderno de assunto (ex.: mapeado em [cadernos]) grava na pasta dele, não na adivinhada pela pergunta.
+        folder_rel = nb.topic_folder(nb_title)
+        if folder_rel:
+            folder = nb.VAULT.expanduser().resolve() / folder_rel
+            target = {
+                "path": folder,
+                "relpath": folder_rel,
+                "existed": folder.is_dir(),
+                "created": False,
+                "topic": Path(folder_rel).name,
+                "matched_folder": True,
+            }
+
+    cmd =["ask", "-n", nb_id, "--json", "--prompt-file", "-"]
     if args.new:
         cmd += ["--new", "-y"]
     data = nb.run_cli(cmd, input_text=question, timeout=args.timeout)

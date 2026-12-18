@@ -1,0 +1,59 @@
+{
+  "goal": "Validar o e-mail no cadastro, para quem se cadastra, sem aceitar endereço sem arroba.",
+  "status": "done",
+  "tasks": [
+    {
+      "id": "1",
+      "title": "Criar a função e o teste",
+      "agent": "developer",
+      "state": "done"
+    },
+    {
+      "id": "2",
+      "title": "Ligar ao formulário e ao README",
+      "agent": "developer",
+      "depends": [
+        "1"
+      ],
+      "state": "done"
+    }
+  ],
+  "approvals": [
+    {
+      "id": "a1",
+      "action": "Aprovar a spec",
+      "reason": "nada é codificado antes",
+      "impact": "2 tarefas",
+      "recommendation": "aprovar",
+      "decision": "approved"
+    }
+  ],
+  "rulings": [
+    "Usei regex simples em vez de biblioteca — evita dependência nova — custo se errado: trocar 1 função"
+  ],
+  "notas": [
+    88,
+    100
+  ],
+  "requests": [
+    {
+      "pedido": "rejeitar e-mail sem arroba",
+      "onde": "validator.mjs:3"
+    },
+    {
+      "pedido": "documentar no README",
+      "onde": "README.md:41"
+    }
+  ],
+  "result": "E-mail validado no cadastro; 3 critérios atendidos e testes verdes.",
+  "verificacoes": [
+    {
+      "comando": "node --test",
+      "resultado": "ok"
+    },
+    {
+      "comando": "claude plugin validate .",
+      "resultado": "ok"
+    }
+  ]
+}

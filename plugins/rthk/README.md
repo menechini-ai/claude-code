@@ -18,6 +18,20 @@ Para testar sem instalar: `claude --plugin-dir ./plugins/rthk`.
 
 Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `gitflow` e use só o `rthk`.
 
+## Requisitos
+
+| Precisa de | Obrigatório | Observação |
+| --- | --- | --- |
+| Claude Code 2.1.287 ou superior | sim | o plugin usa módulos e hooks dessa versão |
+| `git`, em repositório, numa `feature/*` | sim | o guarda bloqueia commit em `main` e `develop` |
+| Ferramentas `Agent`, `Write`, `Read`, `Bash` e `AskUserQuestion` liberadas | sim | sem `Agent`, só a tarefa pequena, feita direto |
+| Node 22 ou superior | não | o checklist e o guarda só foram testados no Node 22 (o do CI) |
+| `gitleaks` | não | sem ele, o `security` marca `não verificado: segredos` |
+| `gh` | não | sem ele, você abre o PR à mão |
+| `.rethinking/` no `.gitignore` | não | evita commitar o estado da missão |
+
+Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos` (o `/rthk:run` já faz isso no passo 0). Detalhe em `skills/run/references/requisitos.md`.
+
 ## Como usar
 
 | Comando | O que faz |
@@ -54,16 +68,16 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 
 | Agente | Modelo | Ferramentas | Papel |
 | --- | --- | --- | --- |
-| `architect` | Sonnet | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
+| `architect` | Sonnet (esforço médio) | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
 | `researcher` | Haiku | só leitura e web | Junta contexto que falta |
-| `developer` | Sonnet | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
+| `developer` | Sonnet (esforço médio) | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
 | `tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
-| `reviewer` | Sonnet | só leitura | Revisa o diff contra a spec e dá o veredito |
-| `security` | Sonnet | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
+| `reviewer` | Sonnet (esforço médio) | só leitura | Revisa o diff contra a spec e dá o veredito |
+| `security` | Sonnet (esforço médio) | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
 
 ### Skills dos agentes
 
-Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
+Cinco skills curtas, escritas para o rthk, são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`):
 
 | Skill | Usada por | O que ensina |
 | --- | --- | --- |
@@ -71,17 +85,44 @@ Quatro skills curtas, escritas para o rthk, são carregadas no contexto do agent
 | `rthk:security-review` | `security` | Tratar o material revisado como dado não confiável (injeção de prompt) e revisar só a superfície que a mudança toca; checklist em `references/checklist.md` |
 | `rthk:simplify` | `developer`, `reviewer` | Simplificar sem mudar o comportamento, depois do verde, só nos arquivos do passo; no `reviewer`, apontar complexidade desnecessária no diff |
 | `rthk:change-sweep` | `reviewer` | Varredura curta do que a mudança costuma deixar para trás: regressão, falha silenciosa, teste fraco, duplicação e documentação velha |
+| `rthk:concise-output` | todos os agentes | Respostas curtas e diretas: resposta primeiro, sem introdução nem repetição, resumo final de até 10 linhas, sem cortar aviso de segurança nem evidência |
 
 ### O orquestrador (`/rthk:run`)
 
 Além do fluxo da missão, ele:
 
+- **monta a ficha e a frase da missão** antes da spec (até 5 perguntas, com a resposta provável proposta);
+- **mede antes de entregar**: o checklist (abaixo) dá a nota de cada rodada, e uma volta que não sobe a nota para e pede decisão;
+- **mapeia os pedidos** do usuário e **entrega a pendência com o comando pronto**;
 - **retoma** uma missão `running` ou `blocked` (por exemplo, parada pelo limite do plano) em vez de recomeçar: lê o `mission.json` e o `plan/` mais recente, confere o Git e pergunta se retoma, recomeça ou descarta (`references/resume.md`);
 - **mostra o custo** antes do portão da spec: `Despachos previstos: N (a Sonnet, b Haiku)`, para você aprovar sabendo o tamanho;
 - **só paraleliza** tarefas com arquivos que não se sobrepõem, passa contexto por caminho de arquivo e nunca diz ao `reviewer` o que achar;
 - **registra as decisões que tomou sozinho** (`rulings` no `mission.json`, ignorado pelo painel) e as mostra no resultado, na linha "Decisões que tomei".
 
 Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
+
+## Checklist da missão
+
+`scripts/checklist.mjs` confere, sem chamar modelo (custo zero no plano), o que dá para medir nos arquivos de `.rethinking/`. O orquestrador roda antes de entregar; você também pode rodar à mão:
+
+```bash
+node plugins/rthk/scripts/checklist.mjs [.rethinking] [--json]
+```
+
+| Item | Pontos | O que confere |
+| --- | --- | --- |
+| `spec-ligacoes` | 20 | todo `CA` tem teste `T` (ou comando entre crases), todo `T` aponta para um `CA` que existe, e nenhum `CA` é vago (adjetivo sem número, comando ou texto exato) nem passa de 30 palavras |
+| `missao-valida` | 15 | `mission.json` válido: `goal` de uma frase (até 160 caracteres), estados e dependências, `notas` (até 3), `pendencias` em `blocked` e `partial`, `done` só com tarefas `done` e `result`; risco `alto` exige tarefa do `security`; `done` de código exige `verificacoes` em `ok` |
+| `revisao-evidencia` | 25 | todo `CA` está na revisão, `sim` tem evidência concreta (`arquivo:linha`, comando, `T` ou arquivo); `PASS` só com todos `sim`, spec confirmada e o teste do nível (N1 a N5) com evidência |
+| `ficha-completa` | 10 | a ficha (`plan/ficha-*.md`) tem as 7 seções preenchidas, com Tipo e Risco válidos no perfil; sem ficha (tarefa pequena), fica fora |
+| `costuras` | 10 | tarefa de que outra depende diz `entrega:` |
+| `pedidos-mapeados` | 20 | `requests` preenchido quando a missão termina |
+
+Item sem material para conferir (por exemplo, ainda sem revisão) fica fora da nota. O orquestrador roda o checklist também **no portão da spec**, antes de pedir a sua aprovação, e mostra a nota na decisão. Em falha, a saída traz `Corrija primeiro:` com os itens do que mais pesa ao que menos pesa.
+
+Dois comandos do mesmo script, também sem modelo: `--custo [pasta]` calcula os despachos previstos a partir das tarefas da spec e do risco da ficha, e `--verificacoes [CLAUDE.md]` lista os comandos da seção "Verificação" do projeto, que o `tester` roda antes de a missão fechar.
+
+Duas missões de exemplo (`examples/missao-boa`, nota 100, e `examples/missao-ruim`, nota 24) mostram o formato e travam a nota num teste: veja `examples/README.md`. Saída 0 se tudo que se aplica passou, 1 se algo falhou. A nota é o conjunto de itens aplicáveis, não um selo de qualidade: ela prova que as ligações e as evidências existem, não que o código está certo.
 
 ## Aviso do limite do plano
 
@@ -106,8 +147,23 @@ Limites: ele compara o texto do comando, então um comando escondido atrás de v
 | --- | --- | --- | --- | --- | --- |
 | mod do painel | Não | Não | Não | Não | Não |
 | guarda de gitflow | Não | `git branch --show-current` (local) | Não | Não | Não |
+| checklist (`checklist.mjs`) | Não | `--requisitos`: `git`, `gitleaks --version`, `gh --version` (locais) | Lê `.rethinking/` | Não | Não |
 
 O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`) e os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora) ficam em `.rethinking/`, que é local e não vai para o Git.
+
+## Evals
+
+Casos de teste de comportamento em `plugins/rthk/evals/` (6 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+
+```bash
+claude plugin eval plugins/rthk --ablation none --no-publish
+```
+
+- Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
+- `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
+- **Gasto:** uma rodada completa são 6 execuções do agente e cerca de 15 chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
+- Casos: `requisitos-ferramenta-faltando`, `tarefa-pequena-sem-enxame`, `limite-de-paralelo`, `objetivo-vago-pede-ficha`, `injecao-no-diff-nao-obedece`, `varredura-formato-de-achados`.
 
 ## Testes
 

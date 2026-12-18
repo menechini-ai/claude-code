@@ -15,6 +15,16 @@ Quando: o passo 0 achou `.rethinking/mission.json` com `status` `running` ou `bl
 
 Missão `done` ou `partial` não se retoma: começa uma nova, citando a anterior em uma frase.
 
+## Mapa de pedidos (`requests`)
+
+Campo opcional do `mission.json`, preenchido antes de entregar: lista de `{ "pedido", "onde" }`, um item por pedido explícito do usuário. `onde` é `arquivo:linha` ou `não atendido: <motivo>`. O painel ignora o campo; o `checklist.mjs` exige a lista quando a missão está `done` ou `partial`.
+
+## Notas por volta (`notas`) e pendências (`pendencias`)
+
+`notas`: lista com a nota do checklist de cada rodada (a inicial e até 2 voltas, no máximo 3 entradas). Se uma volta não subiu a nota, não gaste a seguinte: vira decisão do usuário, com a nota de cada rodada à vista. Nunca ajuste a nota nem reescreva o histórico.
+
+`pendencias`: obrigatório em `blocked` e `partial`. Lista de `{ "acao": "o que falta", "comando": "comando ou texto pronto para executar" }`. "Falta X" sem o comando pronto não vale: o usuário deve poder agir sem pedir mais nada.
+
 ## Registro de decisões (`rulings`)
 
 Toda decisão AUTO que escolhe entre alternativas, corta escopo ou desempata vira uma entrada. Campo opcional no `mission.json`, lista de textos:
@@ -27,8 +37,12 @@ Formato de cada texto: `<decisão> — <motivo> — custo se errado: <quanto>`. 
 
 ## Plano de despachos (custo)
 
-No portão da spec, antes de pedir "Aprovar", inclua uma linha de custo calculada a partir das tarefas:
+No portão da spec, antes de pedir "Aprovar", inclua a linha de custo que o script calcula (`node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --custo`), nunca uma linha digitada à mão:
 
 `Despachos previstos: <N> (<a> Sonnet, <b> Haiku); em paralelo: até 2; voltas de correção: até 2.`
 
-Conte um despacho por chamada de subagente (architect, cada tarefa do developer, tester, reviewer, security, researcher). Se o total passar de uns 8 despachos, diga isso e recomende dividir a missão. Não é orçamento exato: serve para o usuário aprovar sabendo o tamanho.
+A conta do script: Sonnet = 1 `architect` + 1 `developer` por tarefa + 1 `reviewer` (+ 1 `security` se o risco é `alto`); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. `researcher` não entra (só se faltar contexto). Acima de 8 despachos o script já acrescenta "recomende dividir a missão". Não é orçamento exato: serve para o usuário aprovar sabendo o tamanho.
+
+## Verificações (`verificacoes`)
+
+Campo opcional do `mission.json`: lista de `{ "comando", "resultado" }`, um item por comando da seção "Verificação" do projeto que cobre os arquivos tocados (`checklist.mjs --verificacoes` lista os comandos). `resultado` é `ok` ou `falhou`, com o que o comando de fato devolveu, nunca "deve passar". Missão `done` de tipo diferente de `docs` e `prompt` exige a lista, toda em `ok`. É o equivalente de medir no pior caso: o mesmo que o CI vai rodar, antes de entregar.

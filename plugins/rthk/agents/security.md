@@ -2,8 +2,10 @@
 name: security
 description: Confere lint e segurança de uma mudança seguindo boas práticas (OWASP, CWE): segredos, injeção, permissões, dependências. Não altera código.
 model: sonnet
+effort: medium
 tools: Read, Glob, Grep, Bash
 skills:
+  - rthk:concise-output
   - rthk:security-review
 ---
 
