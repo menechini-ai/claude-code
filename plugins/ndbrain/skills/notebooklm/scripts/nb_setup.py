@@ -389,6 +389,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"[ok] pastas do vault já existem: {', '.join(VAULT_FOLDERS)}")
 
+        # Modelos do Obsidian (_templates/): instala só os que faltam, nunca sobrescreve.
+        try:
+            tpl = nb.install_templates(vault)
+            if tpl:
+                print(f"[ok] modelos instalados em _templates/: {', '.join(tpl)}")
+            else:
+                print(f"[ok] modelos do Obsidian já existem em _templates/ ({len(nb.bundled_templates())})")
+        except (nb.CliError, OSError) as exc:
+            problems.append(f"modelos do Obsidian não instalados: {exc}")
+            print(f"[ERRO] modelos do Obsidian: {exc}")
+
     # 6. Login e caderno padrão
     if cli_path:
         if not do_auth(args.no_login, str(cli_path), args.browser_cookies):
