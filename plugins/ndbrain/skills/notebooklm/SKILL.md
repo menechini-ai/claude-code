@@ -39,6 +39,7 @@ Se a skill foi carregada por link (ex.: `~/.claude/skills/ndbrain`), entrar pelo
 | `pull` | gera e baixa um artefato: `report`, `mind-map`, `quiz`, `flashcards`, `audio`, `video`, `slide-deck`, `infographic`; `--latest` só baixa o mais recente; nunca sobrescreve sem `--force` |
 | `list` | lista os cadernos da conta e quais estão mapeados pelo vault |
 | `colecao` | coleções do NotebookLM: `list`, `pendentes`, `add CADERNO COLEÇÃO [--create]`; caderno novo sempre termina numa coleção, e o usuário decide se é existente ou nova |
+| `templates` | garante os modelos do Obsidian (`_templates/`: study, source, idea, project, article...) no vault; instala só os que faltam, nunca sobrescreve; `--check` só mostra |
 | `status` | mostra o que mudou no vault e nos cadernos desde o último sync; só lê (`--local` não usa rede) |
 | `doctor` | diagnóstico completo: CLI, config, login, vault, cadernos, fontes x limite de 50 |
 
@@ -87,7 +88,7 @@ O que o setup faz:
    ```
 
    Pode mudar o arquivo à mão; para usar outro caminho, `NOTEBOOKLM_BRAIN_CONFIG=/outro/config.toml`.
-4. Cria as pastas que faltarem no vault (`video/`, `study/`, `tasks/`, `projects/`; nunca mexe no que existe) e, com o login válido, garante que o caderno padrão existe na conta (`--no-notebook` pula isso).
+4. Cria as pastas que faltarem no vault (`video/`, `study/`, `tasks/`, `projects/`; nunca mexe no que existe), instala em `_templates/` os modelos do Obsidian que faltarem (cópia padrão em `templates/` da skill; o modelo do vault sempre vale mais) e, com o login válido, garante que o caderno padrão existe na conta (`--no-notebook` pula isso).
 5. Verifica o login com `notebooklm auth check --test`; se faltar e houver tela, roda `notebooklm login` (janela do navegador para o login Google). Sem tela, orienta a rodar `notebooklm login` ou `notebooklm login --browser-cookies chrome` num terminal com tela.
 
 **Nenhuma senha/cookie vai para o `config.toml`**: o login continua guardado só em `~/.notebooklm` (da própria CLI). Nunca copie esses arquivos para o vault.

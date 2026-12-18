@@ -110,6 +110,10 @@ NEVER_UPLOAD = (
     "secrets.*",
 )
 
+# Padrões de NOME de arquivo de segredo: valem em qualquer subpasta (os demais de NEVER_UPLOAD,
+# como "log-*.md" e "bootstrap.md", só valem no caminho do vault).
+SECRET_NAME_PATTERNS = ("*.env", ".env*", "*.pem", "*.key", "*.kdbx", "id_rsa*", "*credentials*", "secrets.*")
+
 # Marcadores de segredo no conteúdo. Se aparecerem, o arquivo é recusado.
 _PEM_KINDS = ("PRIVATE KEY", "OPENSSH PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "PGP PRIVATE KEY BLOCK")
 # Montados em partes para o próprio código não parecer uma chave real aos scanners de segredo.
@@ -132,6 +136,52 @@ SECRET_REGEXES = (
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
     re.compile(r"\bnpm_[0-9A-Za-z]{36}\b"),
 )
+
+
+# Modelos do Obsidian que a skill traz (cópia do padrão); o do cofre sempre vale mais.
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+
+
+def bundled_templates() -> dict[str, Path]:
+    """{nome do arquivo: caminho} dos modelos embutidos na skill."""
+    if not TEMPLATES_DIR.is_dir():
+        return {}
+    return {p.name: p for p in sorted(TEMPLATES_DIR.glob("*.md")) if p.is_file() and not p.is_symlink()}
+
+
+def missing_templates(vault: Path) -> list[str]:
+    """Modelos embutidos que ainda não existem em <cofre>/_templates/."""
+    folder = vault / "_templates"
+    return [name for name in bundled_templates() if not (folder / name).exists() and not (folder / name).is_symlink()]
+
+
+def install_templates(vault: Path) -> list[str]:
+    """Copia para <cofre>/_templates/ só os modelos que faltam. Nunca sobrescreve. Devolve os criados."""
+    folder = vault / "_templates"
+    if folder.is_symlink():
+        raise CliError(f"{folder} é um link simbólico; o cofre não usa links dentro dele.")
+    bundled = bundled_templates()
+    created: list[str] = []
+    for name in missing_templates(vault):
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / name
+        # "x" falha se o arquivo aparecer entre a checagem e a gravação: nunca sobrescreve.
+        with dest.open("x", encoding="utf-8") as fh:
+            fh.write(bundled[name].read_text(encoding="utf-8"))
+        created.append(name)
+    return created
+
+
+def clean_relpath(relpath: str) -> str:
+    """Tira só o prefixo "./" (e "/" inicial): ".obsidian/a.md" continua com o ponto.
+
+    `str.lstrip("./")` remove caracteres, não prefixo, e transformava ".obsidian/a.md" em
+    "obsidian/a.md", o que escapava do bloqueio de pastas ocultas.
+    """
+    rel = relpath
+    while rel.startswith("./"):
+        rel = rel[2:]
+    return rel.lstrip("/")
 
 
 def has_secret(text: str) -> bool:

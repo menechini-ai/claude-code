@@ -51,6 +51,16 @@ def main(argv: list[str] | None = None) -> int:
         problems += 1
         print(f"[ERRO] vault não encontrado em {vault} (defina SECOND_BRAIN_VAULT)")
 
+    # 3b. Modelos do Obsidian
+    if vault.is_dir():
+        faltam = nb.missing_templates(vault)
+        if faltam:
+            problems += 1
+            print(f"[ERRO] faltam {len(faltam)} modelo(s) em _templates/: {', '.join(faltam)}")
+            print("       instale com: python3 scripts/nb.py templates")
+        else:
+            print(f"[ok] modelos do Obsidian: {len(nb.bundled_templates())} em _templates/")
+
     # 4. Estado local
     state = nb.load_state()
     if nb.STATE_FILE.exists():
