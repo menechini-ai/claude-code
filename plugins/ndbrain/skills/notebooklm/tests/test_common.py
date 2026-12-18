@@ -309,6 +309,87 @@ class Estado(unittest.TestCase):
         self.assertIsNone(nb.external_source_info(state, "n", "s3"))
 
 
+COLECOES = {"collections": [{"id": "c1", "name": "AI"}, {"id": "c2", "name": "SRE"}]}
+
+
+class Colecoes(unittest.TestCase):
+    def tearDown(self):
+        nb.CREATED_THIS_RUN.clear()
+
+    def test_list_collections_e_notebooks(self):
+        with mock.patch.object(nb, "run_cli", return_value=COLECOES) as run:
+            self.assertEqual([c["name"] for c in nb.list_collections()], ["AI", "SRE"])
+        self.assertEqual(run.call_args.args[0], ["collection", "list", "--json"])
+        with mock.patch.object(nb, "run_cli", return_value={"notebooks": [{"id": "n1"}, "lixo"]}) as run:
+            self.assertEqual(nb.collection_notebooks("c1"), [{"id": "n1"}])
+        self.assertEqual(run.call_args.args[0], ["collection", "notebooks", "c1", "--json"])
+
+    def test_collection_for_folder_usa_o_prefixo_mais_especifico(self):
+        mapa = {"colecoes": {"study/ai": "AI", "study/ai/seguranca": "Security", "study/sre": "SRE"}}
+        with mock.patch.object(nb, "CONFIG", mapa):
+            f = nb.collection_for_folder
+            self.assertEqual(f("study/ai/rag"), "AI")
+            self.assertEqual(f("study/ai/seguranca/llm"), "Security")
+            self.assertEqual(f("./study/sre/"), "SRE")
+            self.assertEqual(f("study/ai"), "AI")
+            self.assertIsNone(f("study/airflow"))  # prefixo de texto não basta: tem de ser pasta
+            self.assertIsNone(f("video"))
+        with mock.patch.object(nb, "CONFIG", {}):
+            self.assertIsNone(nb.collection_for_folder("study/ai"))
+
+    def test_add_to_collection_existente_usa_o_id(self):
+        chamadas = []
+
+        def cli(args, **kw):
+            chamadas.append(args)
+            return COLECOES if args[:2] == ["collection", "list"] else {}
+        with mock.patch.object(nb, "run_cli", side_effect=cli):
+            self.assertEqual(nb.add_to_collection("SRE", ["n1", "n2"]), "SRE")
+        self.assertEqual(chamadas[-1], ["collection", "add", "c2", "n1", "n2", "--json"])
+        self.assertFalse(any(c[:2] == ["collection", "create"] for c in chamadas))
+
+    def test_add_to_collection_inexistente_sem_create_e_erro(self):
+        chamadas = []
+
+        def cli(args, **kw):
+            chamadas.append(args)
+            return COLECOES
+        with mock.patch.object(nb, "run_cli", side_effect=cli):
+            with self.assertRaises(nb.CliError) as ctx:
+                nb.add_to_collection("Nova", ["n1"])
+        self.assertIn("--create", str(ctx.exception))
+        self.assertIn("AI, SRE", str(ctx.exception))
+        self.assertEqual(chamadas, [["collection", "list", "--json"]] * 2)
+
+    def test_add_to_collection_com_create_cria_e_adiciona_por_nome(self):
+        chamadas = []
+
+        def cli(args, **kw):
+            chamadas.append(args)
+            return COLECOES if args[:2] == ["collection", "list"] else {}
+        with mock.patch.object(nb, "run_cli", side_effect=cli):
+            nb.add_to_collection("Nova", ["n1"], create=True)
+        self.assertEqual(chamadas[1], ["collection", "create", "Nova", "--json"])
+        self.assertEqual(chamadas[2], ["collection", "add", "Nova", "n1", "--json"])
+
+    def test_add_to_collection_nome_repetido_pede_id(self):
+        dup = {"collections": [{"id": "a", "name": "X"}, {"id": "b", "name": "X"}]}
+        with mock.patch.object(nb, "run_cli", return_value=dup):
+            with self.assertRaises(nb.CliError):
+                nb.add_to_collection("X", ["n1"])
+
+    def test_resolve_notebook_registra_caderno_criado(self):
+        with mock.patch.object(nb, "list_notebooks", return_value=[]), \
+                mock.patch.object(nb, "run_cli", return_value={"notebook": {"id": "novo", "title": "X"}}):
+            nb.resolve_notebook("X", allow_create=True)
+        self.assertEqual(nb.CREATED_THIS_RUN, [{"id": "novo", "title": "X"}])
+
+    def test_caderno_existente_nao_e_registrado_como_criado(self):
+        with mock.patch.object(nb, "list_notebooks", return_value=NOTEBOOKS):
+            nb.resolve_notebook("id-1", allow_create=True)
+        self.assertEqual(nb.CREATED_THIS_RUN, [])
+
+
 class Nomes(unittest.TestCase):
     def test_display_name(self):
         self.assertEqual(nb.display_name("graphrag"), "GraphRAG")

@@ -129,6 +129,40 @@ SECRET_REGEXES = (
 )
 
 
+# Modelos do Obsidian que a skill traz (cópia do padrão); o do cofre sempre vale mais.
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+
+
+def bundled_templates() -> dict[str, Path]:
+    """{nome do arquivo: caminho} dos modelos embutidos na skill."""
+    if not TEMPLATES_DIR.is_dir():
+        return {}
+    return {p.name: p for p in sorted(TEMPLATES_DIR.glob("*.md")) if p.is_file() and not p.is_symlink()}
+
+
+def missing_templates(vault: Path) -> list[str]:
+    """Modelos embutidos que ainda não existem em <cofre>/_templates/."""
+    folder = vault / "_templates"
+    return [name for name in bundled_templates() if not (folder / name).exists() and not (folder / name).is_symlink()]
+
+
+def install_templates(vault: Path) -> list[str]:
+    """Copia para <cofre>/_templates/ só os modelos que faltam. Nunca sobrescreve. Devolve os criados."""
+    folder = vault / "_templates"
+    if folder.is_symlink():
+        raise CliError(f"{folder} é um link simbólico; o cofre não usa links dentro dele.")
+    bundled = bundled_templates()
+    created: list[str] = []
+    for name in missing_templates(vault):
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / name
+        # "x" falha se o arquivo aparecer entre a checagem e a gravação: nunca sobrescreve.
+        with dest.open("x", encoding="utf-8") as fh:
+            fh.write(bundled[name].read_text(encoding="utf-8"))
+        created.append(name)
+    return created
+
+
 def clean_relpath(relpath: str) -> str:
     """Tira só o prefixo "./" (e "/" inicial): ".obsidian/a.md" continua com o ponto.
 
@@ -298,6 +332,7 @@ def resolve_notebook(title_or_id: str | None, *, allow_create: bool = False, exa
         payload = run_cli(["create", title_or_id, "--json"])
         nb = payload.get("notebook") if isinstance(payload, dict) else None
         if isinstance(nb, dict) and nb.get("id"):
+            CREATED_THIS_RUN.append(nb)
             return nb
         raise CliError(f"create não devolveu o id do caderno: {payload!r}")
     if not rows:
@@ -309,6 +344,56 @@ def resolve_notebook(title_or_id: str | None, *, allow_create: bool = False, exa
         f"Caderno {title_or_id!r} não encontrado. Cadernos existentes:\n{known}\n"
         f'Para criar: python3 scripts/nb_sync.py "{title_or_id}" PASTA --create'
     )
+
+
+# Cadernos criados nesta execução: quem criou precisa avisar o usuário sobre a coleção (nb_colecao).
+CREATED_THIS_RUN: list[dict] = []
+
+
+def list_collections() -> list[dict]:
+    """Coleções da conta: [{id, name, notebook_count, ...}]."""
+    payload = run_cli(["collection", "list", "--json"])
+    return [row for row in items(payload, "collections") if isinstance(row, dict)]
+
+
+def collection_notebooks(collection_id: str) -> list[dict]:
+    """Cadernos de uma coleção: [{id, title}]."""
+    payload = run_cli(["collection", "notebooks", collection_id, "--json"])
+    return [row for row in items(payload, "notebooks") if isinstance(row, dict)]
+
+
+def collection_for_folder(folder: str) -> str | None:
+    """Coleção ligada a uma pasta do vault pela tabela `[colecoes]` do config.
+
+    Vale o prefixo mais específico: "study/ai" cobre "study/ai/rag". Sem mapa, devolve None
+    (a skill nunca adivinha a coleção).
+    """
+    table = CONFIG.get("colecoes")
+    if not isinstance(table, dict):
+        return None
+    path = clean_relpath(folder).rstrip("/")
+    for key in sorted(table, key=len, reverse=True):
+        base = clean_relpath(str(key)).rstrip("/")
+        if base and (path == base or path.startswith(base + "/")):
+            return str(table[key])
+    return None
+
+
+def add_to_collection(name: str, notebook_ids: list[str], create: bool = False) -> str:
+    """Põe cadernos numa coleção pelo nome exato. Sem `create`, coleção inexistente é erro."""
+    match = [c for c in list_collections() if str(c.get("name")) == name]
+    if len(match) > 1:
+        raise CliError(f"Mais de uma coleção chamada {name!r}; use o id da coleção na CLI.")
+    if match:
+        ref = str(match[0].get("id"))
+    elif create:
+        run_cli(["collection", "create", name, "--json"])
+        ref = name
+    else:
+        known = ", ".join(str(c.get("name")) for c in list_collections()) or "(nenhuma)"
+        raise CliError(f"Coleção {name!r} não existe. Existentes: {known}. Use --create para criar.")
+    run_cli(["collection", "add", ref, *notebook_ids, "--json"])
+    return name
 
 
 def source_rows(notebook_id: str) -> list[dict]:

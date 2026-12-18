@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nb_common as nb  # noqa: E402
+import nb_colecao  # noqa: E402
 
 
 def sha256_file(path: Path) -> str:
@@ -143,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
             notebook = None
         else:
             notebook = nb.resolve_notebook(args.notebook, allow_create=True, exact=args.exact)
+            nb_colecao.announce_created(args.folders)
 
     if notebook is not None:
         nb_id = notebook["id"]

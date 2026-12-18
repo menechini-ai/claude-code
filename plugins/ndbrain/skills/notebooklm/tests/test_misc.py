@@ -66,9 +66,7 @@ class Roteador(unittest.TestCase):
             with mock.patch.object(nb_list, "main", return_value=None):
                 self.assertEqual(roteador.main(["falso"]), 0)
 
-    @unittest.expectedFailure
     def test_colecao_esta_registrada(self):
-        # BUG conhecido: SKILL.md documenta `nb.py colecao`, mas o comando não está em COMMANDS.
         self.assertIn("colecao", roteador.COMMANDS)
 
 
@@ -164,7 +162,8 @@ class Doctor(unittest.TestCase):
             return run_main(nb_doctor, [], cli=cli, login_ok=login_ok)
 
     def test_tudo_certo(self):
-        with temp_vault({"study/a.md": "x\n"}):
+        with temp_vault({"study/a.md": "x\n"}) as root:
+            nb.install_templates(root)
             c, out, _, _ = self.run_doctor(self.cli())
         self.assertEqual(c, 0)
         self.assertIn("[ok] CLI: notebooklm 1.0", out)
@@ -311,12 +310,16 @@ class Colecao(unittest.TestCase):
         self.assertEqual(pend, [{"id": "n2"}])
         self.assertEqual(nb_colecao.uncollected([{"id": "n1"}], {}), [{"id": "n1"}])
 
-    @unittest.expectedFailure
     def test_nb_common_tem_a_api_de_colecoes(self):
-        # BUG conhecido: nb_colecao.py chama estas funções, mas elas não existem em nb_common.py
-        # (nb_colecao.py também está fora do git, por isso o cache do plugin 0.3.0 não o traz).
+        # Regressão: nb_colecao.py chamava funções que não existiam em nb_common.py.
         for nome in ("list_collections", "collection_notebooks", "add_to_collection", "collection_for_folder", "CREATED_THIS_RUN"):
             self.assertTrue(hasattr(nb, nome), nome)
+
+    def test_roteador_chama_colecao(self):
+        with self.com_api():
+            r, out, _ = capturar(roteador.main, ["colecao", "pendentes"])
+        self.assertEqual(r, 0)
+        self.assertIn("Sem coleção (1)", out)
 
     def com_api(self):
         """Simula a API de coleções (que falta no nb_common) para testar a lógica do comando."""

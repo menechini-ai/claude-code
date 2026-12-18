@@ -3,6 +3,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import nb, reset_state, run_main, temp_vault  # noqa: E402
@@ -206,6 +207,54 @@ class Sync(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("criaria o caderno 'Outro'", out)
         self.assertFalse(any(c[0] == "create" for c in calls))
+
+    def test_create_avisa_que_o_caderno_novo_esta_sem_colecao(self):
+        criados = []
+
+        def cli(args, **kw):
+            if args[0] == "list":
+                return {"notebooks": []}
+            if args[0] == "create":
+                return {"notebook": {"id": "n9", "title": "Novo"}}
+            if args[:2] == ["collection", "list"]:
+                return {"collections": [{"id": "c1", "name": "AI"}]}
+            if args[:2] == ["source", "list"]:
+                return {"sources": []}
+            if args[:2] == ["source", "add"]:
+                return {"source": {"id": "s1"}}
+            if args[:2] == ["source", "wait"]:
+                return {"status": "ready"}
+            raise AssertionError(args)
+        with temp_vault(NOTAS):
+            code, out, _, calls = run_main(nb_sync, ["Novo", "study/cilium", "--create"], cli=cli)
+        self.assertEqual(code, 0)
+        self.assertIn("COLEÇÃO PENDENTE", out)
+        self.assertIn("Coleções existentes: AI", out)
+        self.assertFalse(any(c[:2] == ["collection", "add"] for c in calls), "nunca move caderno sem a resposta")
+        self.assertEqual(nb.CREATED_THIS_RUN, [])
+
+    def test_create_com_pasta_mapeada_poe_na_colecao(self):
+        def cli(args, **kw):
+            if args[0] == "list":
+                return {"notebooks": []}
+            if args[0] == "create":
+                return {"notebook": {"id": "n9", "title": "Novo"}}
+            if args[:2] == ["collection", "list"]:
+                return {"collections": [{"id": "c1", "name": "AI"}]}
+            if args[:2] == ["collection", "add"]:
+                return {}
+            if args[:2] == ["source", "list"]:
+                return {"sources": []}
+            if args[:2] == ["source", "add"]:
+                return {"source": {"id": "s1"}}
+            if args[:2] == ["source", "wait"]:
+                return {"status": "ready"}
+            raise AssertionError(args)
+        with temp_vault(NOTAS), mock.patch.object(nb, "CONFIG", {"colecoes": {"study/cilium": "AI"}}):
+            code, out, _, calls = run_main(nb_sync, ["Novo", "study/cilium", "--create"], cli=cli)
+        self.assertEqual(code, 0)
+        self.assertIn("entrou em 'AI'", out)
+        self.assertIn(["collection", "add", "c1", "n9", "--json"], calls)
 
     def test_caderno_inexistente_sem_create(self):
         with temp_vault(NOTAS):
