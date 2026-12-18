@@ -129,6 +129,18 @@ SECRET_REGEXES = (
 )
 
 
+def clean_relpath(relpath: str) -> str:
+    """Tira só o prefixo "./" (e "/" inicial): ".obsidian/a.md" continua com o ponto.
+
+    `str.lstrip("./")` remove caracteres, não prefixo, e transformava ".obsidian/a.md" em
+    "obsidian/a.md", o que escapava do bloqueio de pastas ocultas.
+    """
+    rel = relpath
+    while rel.startswith("./"):
+        rel = rel[2:]
+    return rel.lstrip("/")
+
+
 def has_secret(text: str) -> bool:
     """True se o texto contém marcador ou formato conhecido de segredo."""
     return any(m in text for m in SECRET_MARKERS) or any(r.search(text) for r in SECRET_REGEXES)

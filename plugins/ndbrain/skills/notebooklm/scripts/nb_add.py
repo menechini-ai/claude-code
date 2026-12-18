@@ -115,7 +115,7 @@ def check_local_file(source: str) -> Path:
     except ValueError:
         rel = None
     if rel is not None:
-        rel_clean = rel.lstrip("./")
+        rel_clean = nb.clean_relpath(rel)
         if any(part.startswith(".") for part in rel_clean.split("/")):
             raise nb.CliError(f"Arquivo bloqueado por privacidade (pasta oculta do vault): {rel}")
         if _pattern_blocked(rel_clean, real.name):

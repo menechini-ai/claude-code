@@ -39,11 +39,13 @@ def sha256_file(path: Path) -> str:
 
 
 def is_blocked(relpath: str, extra_excludes: list[str]) -> bool:
-    rel = relpath.lstrip("./")
+    rel = nb.clean_relpath(relpath)
+    name = rel.rsplit("/", 1)[-1]
     if any(part.startswith(".") for part in rel.split("/")):
         return True
     for pat in (*nb.NEVER_UPLOAD, *extra_excludes):
-        if fnmatch.fnmatch(rel, pat):
+        # Também pelo nome do arquivo: "secrets.*" e "id_rsa*" valem em qualquer subpasta.
+        if fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(name, pat):
             return True
         if not pat.endswith("/") and fnmatch.fnmatch(rel, pat + "/*"):
             return True
