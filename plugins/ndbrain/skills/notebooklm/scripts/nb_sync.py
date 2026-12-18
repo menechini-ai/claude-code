@@ -45,12 +45,12 @@ def is_blocked(relpath: str, extra_excludes: list[str]) -> bool:
     if any(part.startswith(".") for part in rel.split("/")):
         return True
     for pat in (*nb.NEVER_UPLOAD, *extra_excludes):
-        # Também pelo nome do arquivo: "secrets.*" e "id_rsa*" valem em qualquer subpasta.
-        if fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(name, pat):
+        if fnmatch.fnmatch(rel, pat):
             return True
         if not pat.endswith("/") and fnmatch.fnmatch(rel, pat + "/*"):
             return True
-    return False
+    # Nome de arquivo de segredo vale em qualquer subpasta ("study/x/secrets.md", "a/id_rsa").
+    return any(fnmatch.fnmatch(name, pat) for pat in nb.SECRET_NAME_PATTERNS)
 
 
 def has_secret_marker(path: Path) -> bool:

@@ -67,6 +67,13 @@ class Helpers(unittest.TestCase):
         # Regressão: "secrets.*" e "id_rsa*" só valiam na raiz; agora o nome vale em qualquer subpasta.
         self.assertTrue(nb_sync.is_blocked("study/x/secrets.md", []))
 
+    def test_nome_de_estrutura_em_subpasta_nao_e_bloqueado(self):
+        # "log-*.md" e "bootstrap.md" só valem na raiz; uma nota de estudo com esse nome sobe.
+        for rel in ("study/security/log-aggregation.md", "study/x/bootstrap.md", "study/x/_meta.md"):
+            self.assertFalse(nb_sync.is_blocked(rel, []), rel)
+        for rel in ("a/id_rsa", "study/x/my-credentials.md", "x/secrets.md"):
+            self.assertTrue(nb_sync.is_blocked(rel, []), rel)
+
     def test_sha256_muda_com_o_conteudo(self):
         with temp_vault({"a.md": "um", "b.md": "dois"}) as root:
             a, b = nb_sync.sha256_file(root / "a.md"), nb_sync.sha256_file(root / "b.md")

@@ -51,7 +51,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ok] os {len(bundled)} modelos já estão em {vault / '_templates'}")
         return 0
 
-    created = nb.install_templates(vault)
+    try:
+        created = nb.install_templates(vault)
+    except OSError as exc:
+        nb.eprint(f"Erro: não consegui gravar os modelos em {vault / '_templates'}: {exc}")
+        return 1
     print(f"Instalados {len(created)} modelo(s) em {vault / '_templates'}: {', '.join(created)}")
     print("Os que já existiam não foram tocados.")
     return 0

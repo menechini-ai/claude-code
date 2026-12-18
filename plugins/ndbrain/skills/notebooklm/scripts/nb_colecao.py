@@ -40,10 +40,17 @@ def announce_created(folders: list[str] | None = None) -> None:
     for notebook in created:
         title = str(notebook.get("title") or notebook.get("id"))
         wanted = next((c for c in (nb.collection_for_folder(f) for f in folders or []) if c), None)
-        existing = [str(c.get("name")) for c in nb.list_collections()]
-        if wanted and wanted.casefold() in {e.casefold() for e in existing}:
-            nb.add_to_collection(wanted, [str(notebook["id"])])
-            print(f"Coleção: {title!r} entrou em {wanted!r} (mapeada em [colecoes]).")
+        try:
+            existing = [str(c.get("name")) for c in nb.list_collections()]
+            if wanted and wanted.casefold() in {e.casefold() for e in existing}:
+                nb.add_to_collection(wanted, [str(notebook["id"])])
+                print(f"Coleção: {title!r} entrou em {wanted!r} (mapeada em [colecoes]).")
+                continue
+        except nb.CliError as exc:
+            # O caderno já foi criado: não derruba o comando por causa da coleção.
+            nb.eprint(f"Aviso: não deu para conferir as coleções ({exc}).")
+            print(f"\nCOLEÇÃO PENDENTE: o caderno {title!r} foi criado e não está em nenhuma coleção.")
+            print(f'  Depois, resolva com: python3 scripts/nb.py colecao add "{title}" "<coleção>" [--create]')
             continue
         print(f"\nCOLEÇÃO PENDENTE: o caderno {title!r} foi criado e não está em nenhuma coleção.")
         if wanted:

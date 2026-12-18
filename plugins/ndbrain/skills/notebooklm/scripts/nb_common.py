@@ -105,6 +105,10 @@ NEVER_UPLOAD = (
     "secrets.*",
 )
 
+# Padrões de NOME de arquivo de segredo: valem em qualquer subpasta (os demais de NEVER_UPLOAD,
+# como "log-*.md" e "bootstrap.md", só valem no caminho do vault).
+SECRET_NAME_PATTERNS = ("*.env", ".env*", "*.pem", "*.key", "*.kdbx", "id_rsa*", "*credentials*", "secrets.*")
+
 # Marcadores de segredo no conteúdo. Se aparecerem, o arquivo é recusado.
 _PEM_KINDS = ("PRIVATE KEY", "OPENSSH PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "PGP PRIVATE KEY BLOCK")
 # Montados em partes para o próprio código não parecer uma chave real aos scanners de segredo.

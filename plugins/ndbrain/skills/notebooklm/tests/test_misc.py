@@ -362,6 +362,16 @@ class Colecao(unittest.TestCase):
         self.assertIn("entrou em 'IA'", out)
         self.assertEqual(restantes, [])
 
+    def test_announce_created_nao_derruba_se_a_conta_falhar(self):
+        def falha():
+            raise nb.CliError("rede caiu")
+        with self.com_api():
+            with mock.patch.object(nb, "list_collections", falha):
+                nb.CREATED_THIS_RUN.append({"id": "n9", "title": "Novo"})
+                _, out, err = capturar(nb_colecao.announce_created, ["study/ai/x"])
+        self.assertIn("COLEÇÃO PENDENTE", out)
+        self.assertIn("rede caiu", err)
+
     def test_announce_created_sem_mapa_pede_para_perguntar(self):
         with self.com_api():
             nb.CREATED_THIS_RUN.append({"id": "n9", "title": "Novo"})

@@ -14,7 +14,7 @@ Ponte entre o vault Obsidian (`~/vault/secondbrain`) e o NotebookLM, pela CLI `n
 
 - `claude plugin validate plugins/ndbrain`
 - `claude plugin test plugins/ndbrain` (formatação do comando, sem rede nem login)
-- `python3 -m unittest discover plugins/ndbrain/skills/notebooklm/tests` (scripts da skill: 248 testes offline, sem rede nem login)
+- `python3 -m unittest discover plugins/ndbrain/skills/notebooklm/tests` (scripts da skill: testes offline, sem rede nem login)
 
 ## Skills do Obsidian incluídas
 

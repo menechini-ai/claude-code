@@ -91,6 +91,13 @@ class Comando(unittest.TestCase):
         self.assertIn("Instalados", out1)
         self.assertIn("[ok]", out2)
 
+    def test_erro_de_gravacao_nao_vira_traceback(self):
+        with temp_vault({"study/a.md": "x\n"}):
+            with mock.patch.object(nb, "install_templates", side_effect=PermissionError("sem permissão")):
+                code, _, err, _ = run_main(nb_templates, [], cli=None)
+        self.assertEqual(code, 1)
+        self.assertIn("sem permissão", err)
+
     def test_list(self):
         code, out, _, _ = run_main(nb_templates, ["--list"], cli=None)
         self.assertEqual(code, 0)
