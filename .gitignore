@@ -4,3 +4,4 @@ node_modules/
 docs/
 __pycache__/
 plugins/*/tsconfig.json
+.notebooklm/
