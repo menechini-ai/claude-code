@@ -72,7 +72,8 @@ export function summarize(m) {
 }
 
 const wasSubagent = (input) => input.tool_name === 'Agent' || input.tool_name === 'Task'
-const OPENCODE_CMD = /scripts[\\/]opencode\.mjs/
+// Só o comando que roda o script (node .../scripts/opencode.mjs), não qualquer Bash que cite o caminho (grep, edição).
+const OPENCODE_CMD = /(?:^|[;&|(]\s*)node\s+["']?[^\s"']*scripts[\\/]opencode\.mjs/
 const subagentType = (input) => String(input.tool_input?.subagent_type ?? '')
 
 function onWrite(dir) {

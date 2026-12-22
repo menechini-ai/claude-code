@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fileOf, waitingOn, parseMission, pendingApprovals, progress, finish, labelOf, peakConcurrency, reconcile, resolve, summary, toolEnd, toolStart, tree, upsert } from './model'
+import { opencodeAgent, fileOf, waitingOn, parseMission, pendingApprovals, progress, finish, labelOf, peakConcurrency, reconcile, resolve, summary, toolEnd, toolStart, tree, upsert } from './model'
 
 const T = 1_000_000
 
@@ -80,4 +80,28 @@ test('dependencies hold a task back and edits record files once', async () => {
   let list = toolStart([], 'w', 'Edit', 'editing a', T, fileOf('Edit', { file_path: '/p/a.ts' }))
   list = toolStart(list, 'w', 'Edit', 'editing a', T + 1, '/p/a.ts')
   expect(list[0]!.files).toEqual(['/p/a.ts'])
+})
+
+test('opencode task shows as an agent row: running, done, failed and stale', () => {
+  const at = 1_000_000
+  const run = opencodeAgent({ id: '3', agent: 'developer', model: 'x/y', at, timeoutS: 600, status: 'running' }, at + 5000)!
+  expect(run.id).toBe('opencode-3')
+  expect(run.patch.type).toBe('rthk:developer')
+  expect(run.patch.via).toBe('opencode')
+  expect(run.patch.label).toBe('tarefa 3')
+  expect(opencodeAgent({ id: '3', at, status: 'running' }, at, 'Spec pesquisa web')!.patch.label).toBe('Spec pesquisa web')
+  expect(run.patch.status).toBe('running')
+  expect(run.patch.startedAt).toBe(at)
+  const done = opencodeAgent({ id: '3', agent: 'tester', at, endedAt: at + 9000, status: 'done', ok: true, fallback: false, tools: 27, files: ['a.ts'], text: 'feito' }, at + 20000)!
+  expect(done.patch.status).toBe('completed')
+  expect(done.patch.endedAt).toBe(at + 9000)
+  expect(done.patch.files).toEqual(['a.ts'])
+  expect(done.patch.tools).toBe(27)
+  expect(done.patch.result).toBe('feito')
+  const failed = opencodeAgent({ id: '3', at, endedAt: at + 1, status: 'done', ok: false, fallback: true, reason: '429/limite: x' }, at + 20000)!
+  expect(failed.patch.status).toBe('failed')
+  expect(failed.patch.result).toBe('429/limite: x')
+  const stale = opencodeAgent({ id: '3', at, timeoutS: 60, status: 'running' }, at + 200_000)!
+  expect(stale.patch.status).toBe('failed')
+  expect(opencodeAgent({ id: '3' } as never, at)).toBeNull()
 })

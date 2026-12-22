@@ -10,7 +10,8 @@ const ev = (o) => `${JSON.stringify(o)}\n`
 const textEv = (t) => ev({ type: 'text', part: { text: t } })
 
 describe('classify', () => {
-  test('sucesso devolve o texto', () => assert.deepEqual(classify({ code: 0, stdout: textEv('feito'), stderr: '' }), { ok: true, fallback: false, reason: '', text: 'feito' }))
+  test('sucesso devolve o texto', () => assert.deepEqual(classify({ code: 0, stdout: textEv('feito'), stderr: '' }), { ok: true, fallback: false, reason: '', text: 'feito', tools: 0 }))
+  test('conta os eventos tool_use', () => assert.equal(classify({ code: 0, stdout: `${ev({ type: 'tool_use' })}${ev({ type: 'tool_use' })}${textEv('ok')}`, stderr: '' }).tools, 2))
   test('429 no stderr com código != 0 vira fallback', () => {
     const r = classify({ code: 1, stdout: '', stderr: 'Error: 429 Too Many Requests' })
     assert.equal(r.fallback, true)
@@ -148,6 +149,9 @@ describe('resultado gravado e interrupção', () => {
     const st = JSON.parse(await collect(cli('--status', '9')))
     assert.equal(st.status, 'done')
     assert.deepEqual(st.files, ['b.txt'])
+    assert.equal(st.agent, 'developer')
+    assert.equal(typeof st.at, 'number')
+    assert.equal(typeof st.endedAt, 'number')
     JSON.parse(await collect(cli('--discard', '9')))
     assert.equal(existsSync(resultPath), false)
   })

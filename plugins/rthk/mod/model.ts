@@ -97,6 +97,40 @@ export const reconcile = (list: Agent[], listed: ListedAgent[], now: number): { 
   return { agents, finished }
 }
 
+/** The result file `scripts/opencode.mjs` writes per task (`.rethinking/plan/tarefa-<id>.resultado.json`). */
+export type OpencodeRun = { status?: string; id?: string; agent?: string; model?: string; tools?: number; at?: number; endedAt?: number; timeoutS?: number; ok?: boolean; fallback?: boolean; reason?: string; files?: string[]; text?: string }
+
+/**
+ * An opencode task as a row of the tree, like a subagent. The process is not in `$.agent.list()`, so the
+ * pane draws it from its result file. A `running` file older than its timeout (plus a minute) means the
+ * script died without writing the end: it shows as failed instead of running forever.
+ */
+export const opencodeAgent = (r: OpencodeRun, now: number, title?: string): { id: string; patch: Partial<Agent> } | null => {
+  if (!r || typeof r.id !== 'string' || !r.id || typeof r.at !== 'number') return null
+  const stale = r.status === 'running' && now - r.at > ((r.timeoutS ?? 600) + 60) * 1000
+  const failed = r.status === 'done' ? r.fallback === true || r.ok === false : stale
+  const status = r.status === 'running' && !stale ? 'running' : failed ? 'failed' : 'completed'
+  const files = (r.files ?? []).filter(f => typeof f === 'string').slice(0, 30)
+  const result = status === 'failed' ? (r.reason ?? (stale ? 'o processo terminou sem gravar o resultado' : '')) : (r.text ?? '')
+  return {
+    id: `opencode-${r.id}`,
+    patch: {
+      // Same look as the rthk agent it stands for (`rthk:developer`), the task title as its name, and a tag.
+      label: title || `tarefa ${r.id}`,
+      type: `rthk:${r.agent ?? 'developer'}`,
+      via: 'opencode',
+      tools: Number.isFinite(r.tools) ? Math.max(0, Math.floor(r.tools as number)) : 0,
+      status,
+      startedAt: r.at,
+      ...(r.model ? { model: r.model } : {}),
+      ...(status !== 'running' ? { endedAt: r.endedAt ?? now, busy: false } : { busy: true }),
+      ...(files.length ? { files } : {}),
+      ...(result ? { result: result.replace(/\s+/g, ' ').trim().slice(0, 300) } : {}),
+      doing: status === 'running' ? 'rodando na worktree' : status === 'failed' ? 'falhou: fallback para o developer' : `terminou: ${files.length} arquivo(s)`,
+    },
+  }
+}
+
 /** Resolve a SendMessage recipient (a name, an id, "main", "team-lead") to an id we draw. */
 export const resolve = (list: Agent[], to: string): string => {
   const t = to.trim()

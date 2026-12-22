@@ -16,6 +16,7 @@ import {
   isFailed,
   isLive,
   labelOf,
+  opencodeAgent,
   MAIN,
   MISSION_FILE,
   nameOf,
@@ -33,6 +34,7 @@ import {
   upsert,
   waitingOn,
 } from './model'
+import type { OpencodeRun } from './model'
 
 const PANE = 'rethinking'
 const TITLE = 'Rethinking'
@@ -92,6 +94,42 @@ const syncMission = async ($: EngineInterface) => {
   await update($, tickAtom, n => n + 1)
 }
 
+const PLAN_DIR = '.rethinking/plan'
+
+/**
+ * Shows each opencode task as an agent row (`opencode:developer`, like `rthk:architect`). opencode runs as a
+ * process behind `scripts/opencode.mjs`, so the engine does not list it: the script's result file is the source.
+ */
+const syncOpencode = async ($: EngineInterface) => {
+  const entries = await $.fs.list(PLAN_DIR).catch(() => [])
+  const now = await $.clock.now()
+  const tasks = (await read($, missionAtom))?.tasks ?? []
+  for (const e of entries) {
+    if (!/^tarefa-[\w.-]+\.resultado\.json$/.test(e.name)) continue
+    const text = await $.fs.read(`${PLAN_DIR}/${e.name}`).catch(() => null)
+    let raw: OpencodeRun | null = null
+    try {
+      raw = typeof text === 'string' ? (JSON.parse(text) as OpencodeRun) : null
+    } catch {}
+    const row = raw && opencodeAgent(raw, now, tasks.find(t => t.id === raw?.id)?.title)
+    if (!row) continue
+    const seen: { before?: Agent } = {}
+    const agents = await update($, agentsAtom, cur => {
+      seen.before = cur.find(a => a.id === row.id)
+      const next = upsert(cur, row.id, now, row.patch)
+      return JSON.stringify(next) === JSON.stringify(cur) ? cur : next
+    })
+    const after = agents.find(a => a.id === row.id)
+    const before = seen.before
+    if (!after) continue
+    const who = after.name || after.label
+    if (!before) await beat($, who, 'spawn', `${after.label}${after.model ? ` · ${after.model}` : ''}`)
+    if ((!before || isLive(before.status)) && !isLive(after.status)) {
+      await beat($, who, isFailed(after.status) ? 'fail' : 'done', `${statusWord(after.status)} in ${elapsed((after.endedAt ?? now) - after.startedAt)}, ${after.files?.length ?? 0} arquivo(s)`)
+    }
+  }
+}
+
 /** One read of `$.agent.list()` folded into the tree; redraws only when something moved. */
 const poll = async ($: EngineInterface) => {
   const now = await $.clock.now()
@@ -106,6 +144,7 @@ const poll = async ($: EngineInterface) => {
   })
   for (const a of finished) await beat($, a.name || a.label, isFailed(a.status) ? 'fail' : 'done', `${statusWord(a.status)} in ${elapsed(now - a.startedAt)}, ${a.tools} tool calls`)
   await syncMission($).catch(() => undefined)
+  await syncOpencode($).catch(() => undefined)
   if (agents.some(a => isLive(a.status))) await update($, tickAtom, n => n + 1)
   await pushStatus($)
 }
@@ -487,7 +526,8 @@ export const register: Register = on => {
                 <Box justifyContent="space-between">
                   <Text>
                     <Text color={tone(a)}>{'◌ '}</Text>
-                    <Text bold>{nm.slice(0, nameMax)}</Text>
+                    <Text bold>{nm.slice(0, a.via ? Math.max(4, nameMax - a.via.length - 3) : nameMax)}</Text>
+                    {a.via && <Text color={GOLD_HI}>{` [${a.via}]`}</Text>}
                   </Text>
                   <Text>
                     {track(a).map((t, k) => (
