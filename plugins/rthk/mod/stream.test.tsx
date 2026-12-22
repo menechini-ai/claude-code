@@ -48,3 +48,28 @@ test('a poll keeps a tool call recorded while it was running', async ($, on) => 
   expect(drawn).toContain('1 chamadas')
   await ui.unmount()
 })
+
+// Guard: the docs agent is refused outside *.md and .env.example, and the call never reaches the tool.
+test('the docs agent cannot write outside Markdown and .env.example', async ($, on) => {
+  let reached = 0
+  baseline(on as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'd1' }) as never)
+  on('tool.call', () => {
+    reached++
+    return { result: 'ok', text: 'ok' }
+  })
+
+  await $.agent.spawn({ prompt: 'go', description: 'Docs', subagentType: 'rthk:docs', tool_use_id: 'tu9' } as never)
+  const refused = await $.tool.call({ tool: 'Write', agentId: 'd1', file_path: '/p/.env', content: 'X=1' } as never)
+  expect(JSON.stringify(refused)).toContain('só edita arquivos .md e .env.example')
+  const refusedSrc = await $.tool.call({ tool: 'Edit', agentId: 'd1', file_path: '/p/src/a.ts' } as never)
+  expect(JSON.stringify(refusedSrc)).toContain('recusado')
+  await $.tool.call({ tool: 'Write', agentId: 'd1', file_path: '/p/README.md', content: '# x' } as never)
+  await $.tool.call({ tool: 'Edit', agentId: 'd1', file_path: '/p/.env.example' } as never)
+  await $.tool.call({ tool: 'Write', file_path: '/p/src/a.ts', content: 'x' } as never)
+  // README.md and .env.example (docs agent) plus src/a.ts (lead, no agentId): the two refusals never reached the tool.
+  expect(reached).toBe(3)
+})
