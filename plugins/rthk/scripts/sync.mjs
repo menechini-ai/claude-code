@@ -145,6 +145,18 @@ export function handle(input) {
         const out = input.tool_response
         r = JSON.parse(String(typeof out === 'string' ? out : (out?.stdout ?? '')).trim().split('\n').pop())
       } catch {}
+      const taskId = /tarefa-([\w.-]+)\.md/.exec(cmd)?.[1] ?? '<id>'
+      const status = `node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --status ${taskId}`
+      // Em segundo plano o Bash devolve só "iniciado": o opencode ainda roda, então não há resultado nem pendência.
+      if (input.tool_input?.run_in_background === true && !/--(apply|discard|status)\b/.test(cmd)) {
+        return context(`rthk: o opencode roda em segundo plano (tarefa ${taskId}). Não passe a tarefa ao rthk:developer nem rode o opencode de novo: espere o aviso de término, depois leia o resultado com ${status} (ou .rethinking/plan/tarefa-${taskId}.resultado.json) e siga o passo 3 de references/opencode.md.`)
+      }
+      if (/--status\b/.test(cmd)) {
+        const st = r?.status
+        if (st === 'running') return context(`rthk: o opencode ainda está rodando a tarefa ${taskId}. Espere; não passe ao rthk:developer.`)
+        if (st === 'none') return context(`rthk: não há resultado do opencode para a tarefa ${taskId}. Ele não rodou: rode opencode.mjs ou passe ao rthk:developer.`)
+        if (r?.fallback) return context(`rthk: o opencode não entregou a tarefa ${taskId} (${r.reason ?? st}). Passe agora ao rthk:developer, registre o ruling e atualize o mission.json.`)
+      }
       const state = loadState(dir)
       saveState(dir, { ...state, pending: { agent: 'opencode', at: Date.now() } })
       if (/--(apply|discard)\b/.test(cmd)) {
@@ -152,7 +164,7 @@ export function handle(input) {
         return context(`rthk: ${done} Depois atualize .rethinking/mission.json (Write, arquivo inteiro): state da tarefa, "phase" e "status".`)
       }
       const sync = 'Depois atualize .rethinking/mission.json (Write, arquivo inteiro): state da tarefa, "phase" e "status".'
-      if (!r) return context(`rthk: o opencode rodou, mas a saída não é o JSON esperado. Trate como falha: passe a tarefa ao rthk:developer (Claude). ${sync}`)
+      if (!r) return context(`rthk: a saída do opencode não é o JSON esperado (provável corte pelo timeout do Bash). Antes de refazer, rode ${status}: se ele ainda roda, espere; se terminou, use o resultado; só com "fallback: true" ou "perdido" passe a tarefa ao rthk:developer. ${sync}`)
       if (r.fallback) return context(`rthk: o opencode falhou (${r.reason}). Passe esta tarefa agora ao agente rthk:developer (Claude), com o mesmo arquivo de tarefa, e registre o ruling "opencode falhou: ${r.reason}". ${sync}`)
       return context(`rthk: o opencode terminou a tarefa ${r.id} numa worktree (${(r.files ?? []).join(', ') || 'nenhum arquivo'}). Confira se são só os arquivos permitidos; se estiver certo, rode node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --apply ${r.id}, senão --discard ${r.id} e passe a tarefa ao rthk:developer. ${sync}`)
     }
