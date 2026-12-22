@@ -2,10 +2,32 @@
 
 Vale para os passos de código: testes vermelhos e implementação verde. Detalhe do passo 4 do `SKILL.md`.
 
-1. Grave a tarefa em `.rethinking/plan/tarefa-<id>.md`: contexto (por caminho de arquivo), arquivos permitidos, `CA` e `T`.
-2. Rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" .rethinking/plan/tarefa-<id>.md`. O opencode trabalha numa git worktree (`.rethinking/wt/<id>`, branch `rthk/tarefa-<id>`), nunca na árvore principal.
+## Perguntar ao usuário (uma vez por missão)
+
+O opencode usa outra conta e outro limite, então quem decide é o usuário, nunca o lead.
+
+1. Se a missão não tem passo de código, não pergunte. Se `.rethinking/mission.json` já tem `executor` (missão retomada), use-o e não pergunte de novo.
+2. Confira que existe: `command -v opencode`. Sem o binário, não pergunte: `executor: claude` e um `ruling` ("opencode não instalado").
+3. Pergunte com AskUserQuestion, uma pergunta, antes do primeiro código (os testes vermelhos contam). Em missão com ficha, junte-a às perguntas da ficha (ainda no máximo 5):
+   - "Quer que o opencode escreva o código desta missão?" Opções: "Sim, usar o opencode (Recomendado quando o limite do Claude está curto)" e "Não, só o Claude". Diga em uma linha que, se o opencode falhar, a tarefa volta ao `rthk:developer`.
+   - Não é uma aprovação (sem o bloco DECISÃO NECESSÁRIA nem entrada em `approvals`).
+4. Grave a resposta em `executor` (`opencode` ou `claude`). Sem resposta, `claude`: silêncio nunca liga o opencode.
+5. Com `executor: claude`, pule o resto deste arquivo.
+
+1. Grave a tarefa em `.rethinking/plan/tarefa-<id>.md`: contexto (por caminho de arquivo), arquivos permitidos, `CA` e `T`. Primeira linha opcional `agente: <architect|developer|researcher|reviewer|security|tester>` (padrão `developer`); `--agent` no comando vale mais. O opencode roda com o agente `rthk-<nome>`, gerado do plugin na worktree, com as mesmas permissões do agente do Claude (reviewer, architect e tester não editam).
+2. Rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" .rethinking/plan/tarefa-<id>.md` **com `run_in_background: true`**: o Bash corta em 2 minutos por padrão (10 no máximo) e o opencode costuma demorar mais. Espere o aviso de término; não rode o opencode de novo nem passe ao `rthk:developer` enquanto ele roda. O resultado também fica em `.rethinking/plan/tarefa-<id>.resultado.json`. O opencode trabalha numa git worktree (`.rethinking/wt/<id>`, branch `rthk/tarefa-<id>`), nunca na árvore principal.
 3. Leia o JSON de saída:
    - `fallback: false`: veja `files`. Só os arquivos permitidos? Rode `... opencode.mjs --apply <id>` (aplica o patch) e depois o tester. Fora do escopo: `--discard <id>`.
    - `fallback: true` (429, limite, erro, timeout, resposta vazia) ou `--apply` com `ok: false`: passe a mesma tarefa ao `rthk:developer`, sem pedir ao usuário, e anote um ruling com o motivo.
 4. O opencode não conta nos 2 subagentes em paralelo, mas dois no mesmo arquivo nunca rodam juntos. Ele não passa pelo guarda de gitflow: o prompt proíbe commit, push e apagar arquivos, e o `git diff` do passo 7 confere.
 5. O hook `scripts/sync.mjs` lembra de tudo isso depois de cada chamada e cobra a atualização do `mission.json`.
+
+## Se perder a saída (corte, compactação, sessão nova)
+
+Rode `... opencode.mjs --status <id>` antes de qualquer outra coisa:
+- `running`: ainda trabalha. Espere.
+- `done` com `fallback: false`: siga o passo 3 normalmente (`files`, `--apply`).
+- `done` com `fallback: true`, `perdido` (o processo morreu sem gravar) ou `ilegivel`: passe a tarefa ao `rthk:developer` e anote o ruling.
+- `none`: não rodou.
+
+Se o Bash cortar o comando, o script mata o opencode, descarta a worktree e grava `fallback: true` ("interrompido").

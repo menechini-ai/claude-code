@@ -1,10 +1,15 @@
 #!/usr/bin/env node
 // Delega uma tarefa de código ao opencode, isolada numa git worktree, e devolve um resultado estruturado.
-// Uso: node opencode.mjs <tarefa-<id>.md> [--model provider/modelo] [--timeout segundos]   (roda na worktree)
+// Uso: node opencode.mjs <tarefa-<id>.md> [--agent nome] [--model provider/modelo] [--timeout segundos]   (roda na worktree)
 //      node opencode.mjs --apply <id>     (confere e aplica o patch da tarefa na árvore principal; remove a worktree)
 //      node opencode.mjs --discard <id>   (descarta a worktree e o patch)
+//      node opencode.mjs --status <id>    (lê o resultado gravado: running | done | perdido | none)
+// Rode em segundo plano (run_in_background) ou com timeout do Bash de 600000: o padrão do Bash é 120 s e o opencode demora mais.
+// O resultado também fica em .rethinking/plan/tarefa-<id>.resultado.json, para o lead retomar se perder a saída.
 // O arquivo da tarefa tem o contexto, os arquivos permitidos e os critérios (o lead passa caminho, não texto colado).
-// Saída (JSON em uma linha): { ok, text, fallback, reason, id, files, patch }.
+// O agente (architect, developer, reviewer, security, tester, researcher) vem de --agent ou da linha `agente: <nome>` da tarefa
+//   (padrão developer). Os agentes do opencode são gerados de agents/ e skills/ do plugin e gravados na worktree.
+// Saída (JSON em uma linha): { ok, text, fallback, reason, id, agent, files, patch }.
 //   exit 0 sempre (um exit != 0 vira falha de ferramenta no Claude Code e o hook de sincronia não roda).
 //   `fallback: false`: o opencode terminou; `files` e `patch` mostram o que ele mexeu, ainda fora da árvore principal.
 //   `fallback: true`: falhou (429, limite, erro, timeout, resposta vazia, worktree): a worktree é descartada e o lead
@@ -16,10 +21,12 @@ import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
+import { AGENT_PREFIX, DEFAULT_AGENT, installAgents, listAgents } from './opencode-agents.mjs'
 
 export { atomicWrite }
 
 const DEFAULT_TIMEOUT_S = 600
+const children = new Set()
 
 // Regras que o opencode não herda dos hooks do Claude Code.
 export const PREAMBLE = [
@@ -59,13 +66,14 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
   return { ok: true, fallback: false, reason: '', text }
 }
 
-export function runOpencode({ prompt, model, timeoutS = DEFAULT_TIMEOUT_S, cwd = process.cwd(), bin = 'opencode' }) {
+export function runOpencode({ prompt, model, agent, timeoutS = DEFAULT_TIMEOUT_S, cwd = process.cwd(), bin = 'opencode' }) {
   return new Promise((resolve) => {
-    const args = ['run', '--format', 'json', ...(model ? ['--model', model] : []), prompt]
+    const args = ['run', '--format', 'json', ...(model ? ['--model', model] : []), ...(agent ? ['--agent', agent] : []), prompt]
     let stdout = ''
     let stderr = ''
     let timedOut = false
     const child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    children.add(child)
     const timer = setTimeout(() => {
       timedOut = true
       child.kill('SIGTERM')
@@ -73,10 +81,12 @@ export function runOpencode({ prompt, model, timeoutS = DEFAULT_TIMEOUT_S, cwd =
     child.stdout.on('data', (d) => (stdout += d))
     child.stderr.on('data', (d) => (stderr += d))
     child.on('error', (spawnError) => {
+      children.delete(child)
       clearTimeout(timer)
       resolve(classify({ code: 1, stdout, stderr, spawnError }))
     })
     child.on('close', (code) => {
+      children.delete(child)
       clearTimeout(timer)
       resolve(classify({ code: code ?? 1, stdout, stderr, timedOut }))
     })
@@ -87,6 +97,30 @@ const git = (cwd, args, input) => execFileSync('git', args, { cwd, encoding: 'ut
 const GIT_ID = ['-c', 'user.name=rthk', '-c', 'user.email=rthk@localhost']
 const safeId = (id) => /^[\w.-]+$/.test(id ?? '')
 const paths = (root, id) => ({ wt: join(root, '.rethinking', 'wt', id), branch: `rthk/tarefa-${id}`, patch: join(root, '.rethinking', 'plan', `tarefa-${id}.patch`) })
+
+const resultFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.resultado.json`)
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Resultado gravado da tarefa. `running` com processo morto vira `perdido` (o lead passa ao developer). */
+export function readStatus(root, id) {
+  const f = resultFile(root, id)
+  if (!existsSync(f)) return { status: 'none', id }
+  let r
+  try {
+    r = JSON.parse(readFileSync(f, 'utf8'))
+  } catch {
+    return { status: 'ilegivel', id, fallback: true, reason: 'resultado ilegível' }
+  }
+  if (r.status === 'running' && !alive(r.pid)) return { status: 'perdido', id, fallback: true, reason: 'o processo terminou sem gravar o resultado (cortado pelo timeout do Bash ou sessão caiu)' }
+  return r
+}
 
 export function removeWorktree(root, id) {
   const { wt, branch } = paths(root, id)
@@ -115,7 +149,7 @@ export function createWorktree(root, id) {
 /** O que o opencode mudou na worktree, em relação à base: grava o patch e lista os arquivos. */
 export function collect(root, id) {
   const { wt, patch } = paths(root, id)
-  git(wt, ['add', '-A'])
+  git(wt, ['add', '-A', '--', '.', `:(exclude).opencode/agents/${AGENT_PREFIX}*`])
   const files = git(wt, ['diff', '--cached', '--name-only', 'HEAD']).split('\n').filter(Boolean)
   atomicWrite(patch, git(wt, ['diff', '--cached', '--binary', 'HEAD']))
   return { files, patch }
@@ -135,20 +169,35 @@ export function applyTask(root, id) {
   return { ok: true, reason: '' }
 }
 
-export async function delegate({ file, id, root = process.cwd(), model, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode' }) {
+/** Agente da tarefa: --agent, ou a linha `agente: <nome>` do arquivo, ou developer. Nome fora de agents/ vira developer. */
+export function pickAgent(text, flag) {
+  const name = flag ?? /^agente:\s*([\w-]+)/im.exec(text)?.[1] ?? DEFAULT_AGENT
+  return listAgents().includes(name) ? name : DEFAULT_AGENT
+}
+
+export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode' }) {
   let wt
   try {
     wt = createWorktree(root, id)
   } catch (e) {
     return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id }
   }
-  const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${readFileSync(file, 'utf8')}`, model, timeoutS, cwd: wt, bin })
+  const task = readFileSync(file, 'utf8')
+  let name
+  try {
+    name = pickAgent(task, agent)
+    installAgents(wt)
+  } catch (e) {
+    removeWorktree(root, id)
+    return { ok: false, fallback: true, reason: `não consegui instalar os agentes: ${e.message}`, text: '', id }
+  }
+  const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${task}`, model, agent: `${AGENT_PREFIX}${name}`, timeoutS, cwd: wt, bin })
   if (r.fallback) {
     removeWorktree(root, id)
     return { ...r, id }
   }
   try {
-    return { ...r, id, ...collect(root, id) }
+    return { ...r, id, agent: name, ...collect(root, id) }
   } catch (e) {
     removeWorktree(root, id)
     return { ok: false, fallback: true, reason: `não consegui coletar o diff: ${e.message}`, text: r.text, id }
@@ -166,21 +215,47 @@ async function main(argv) {
     if (mode === '--discard') {
       removeWorktree(root, id)
       rmSync(paths(root, id).patch, { force: true })
+      rmSync(resultFile(root, id), { force: true })
       out({ ok: true, id })
-    } else out({ ...applyTask(root, id), id })
+    } else {
+      const r = applyTask(root, id)
+      if (r.ok) rmSync(resultFile(root, id), { force: true })
+      out({ ...r, id })
+    }
     return 0
   }
-  const skip = new Set(['--model', '--timeout'])
+  if (argv.includes('--status')) {
+    const id = opt('--status')
+    if (!safeId(id)) return usage()
+    out(readStatus(root, id))
+    return 0
+  }
+  const skip = new Set(['--model', '--timeout', '--agent'])
   const file = argv.find((a, i) => !a.startsWith('--') && !skip.has(argv[i - 1]))
   const id = file && /^tarefa-(.+)\.md$/.exec(basename(file))?.[1]
   if (!file || !existsSync(file) || !safeId(id)) return usage()
   const timeoutS = argv.includes('--timeout') ? Number(opt('--timeout')) : DEFAULT_TIMEOUT_S
-  out(await delegate({ file, id, root, model: argv.includes('--model') ? opt('--model') : undefined, timeoutS: Number.isFinite(timeoutS) && timeoutS > 0 ? timeoutS : DEFAULT_TIMEOUT_S }))
+  const write = (o) => atomicWrite(resultFile(root, id), `${JSON.stringify(o)}\n`)
+  write({ status: 'running', id, pid: process.pid, at: Date.now() })
+  // Cortado (timeout do Bash, Ctrl+C, fim da sessão): mata o opencode, limpa a worktree e deixa o fallback gravado.
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+    process.on(sig, () => {
+      for (const c of children) c.kill('SIGTERM')
+      removeWorktree(root, id)
+      const o = { status: 'done', ok: false, fallback: true, reason: `interrompido (${sig}): passe a tarefa ao rthk:developer`, text: '', id }
+      write(o)
+      out(o)
+      process.exit(0)
+    })
+  }
+  const res = await delegate({ file, id, root, model: argv.includes('--model') ? opt('--model') : undefined, agent: argv.includes('--agent') ? opt('--agent') : undefined, timeoutS: Number.isFinite(timeoutS) && timeoutS > 0 ? timeoutS : DEFAULT_TIMEOUT_S })
+  write({ status: 'done', ...res })
+  out(res)
   return 0
 }
 
 function usage() {
-  process.stderr.write('uso: node opencode.mjs <tarefa-<id>.md> [--model m] [--timeout s] | --apply <id> | --discard <id>\n')
+  process.stderr.write('uso: node opencode.mjs <tarefa-<id>.md> [--model m] [--agent nome] [--timeout s] | --apply <id> | --discard <id> | --status <id>\n')
   return 2
 }
 
