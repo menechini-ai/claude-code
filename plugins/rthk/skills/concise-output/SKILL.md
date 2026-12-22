@@ -1,6 +1,6 @@
 ---
 name: concise-output
-description: Respostas curtas, diretas e acionáveis, sem introdução, repetição nem explicação óbvia. Use em todo subagente do rthk (architect, developer, tester, reviewer, security, researcher) ao escrever o resumo final.
+description: Respostas curtas, diretas e acionáveis, sem introdução, repetição nem explicação óbvia. Use em todo subagente do rthk (architect, developer, tester, reviewer, security, search, docs, pr-audit) ao escrever o resumo final.
 ---
 
 # Saída concisa

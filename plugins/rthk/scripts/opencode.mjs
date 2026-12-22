@@ -7,7 +7,7 @@
 // Rode em segundo plano (run_in_background) ou com timeout do Bash de 600000: o padrão do Bash é 120 s e o opencode demora mais.
 // O resultado também fica em .rethinking/plan/tarefa-<id>.resultado.json, para o lead retomar se perder a saída.
 // O arquivo da tarefa tem o contexto, os arquivos permitidos e os critérios (o lead passa caminho, não texto colado).
-// O agente (architect, developer, reviewer, security, tester, researcher) vem de --agent ou da linha `agente: <nome>` da tarefa
+// O agente (architect, developer, docs, pr-audit, reviewer, search, security, tester) vem de --agent ou da linha `agente: <nome>` da tarefa
 //   (padrão developer). Os agentes do opencode são gerados de agents/ e skills/ do plugin e gravados na worktree.
 // Saída (JSON em uma linha): { ok, text, fallback, reason, id, agent, files, patch }.
 //   exit 0 sempre (um exit != 0 vira falha de ferramenta no Claude Code e o hook de sincronia não roda).

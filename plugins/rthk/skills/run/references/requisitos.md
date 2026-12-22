@@ -20,7 +20,9 @@ Você não consegue conferir isso por script: veja se elas estão na sua lista d
 | `architect`, `reviewer` | `Read`, `Glob`, `Grep` | só leitura |
 | `developer` | `Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash` | o único que escreve código |
 | `tester`, `security` | `Read`, `Glob`, `Grep`, `Bash` | `Bash` só para testes, lint e auditoria |
-| `researcher` | `Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch` | só entra se faltar contexto; a rede fica com ele |
+| `search` | `Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch` | só entra se faltar contexto; a rede fica com ele; pode rodar no opencode |
+| `pr-audit` | `Read`, `Glob`, `Grep`, `Bash` | `Bash` só para ler PR e diff (`gh pr view/diff/checks`, `git diff/log`); nunca faz merge |
+| `docs` | `Read`, `Glob`, `Grep`, `Edit`, `Write` | só `*.md` e `.env.example`; o plugin recusa o resto |
 
 ## Ambiente (`checklist.mjs --requisitos` confere)
 

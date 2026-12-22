@@ -5,6 +5,7 @@ import type { Agent, Beat, Lead, Limit, Mission, Msg } from '../types'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
+import { docsDenial } from './docs-guard'
 import { BLUE, GOLD, GOLD_HI, GREEN, RED } from './theme'
 import {
   addBeat,
@@ -175,6 +176,13 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const who = e.agentId
     const now = await $.clock.now()
+    // Only the docs agent is held to Markdown and .env.example; every other call goes on untouched.
+    const type = who ? (await read($, agentsAtom)).find(a => a.id === who)?.type : undefined
+    const refused = docsDenial(type, e.tool, input.file_path ?? input.notebook_path)
+    if (refused) {
+      await beat($, nameOf(await read($, agentsAtom), who ?? ''), 'deny', refused)
+      return { deny: refused } as never
+    }
     const doing = labelOf(e.tool, input)
     if (who) await update($, agentsAtom, list => toolStart(list, who, e.tool, doing, now, fileOf(e.tool, input)))
     else await update($, leadAtom, l => ({ ...l, doing, doingTool: e.tool, busy: true, tools: l.tools + 1, lastAt: now }))

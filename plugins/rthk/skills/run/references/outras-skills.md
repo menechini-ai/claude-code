@@ -17,7 +17,7 @@ O rthk decide o **quê** e o **porquê** (ficha, spec, portão, checklist). Outr
 | Revisão de código por bugs | revisão (por exemplo `code-review`) | passo 5, junto com o `reviewer` |
 | Varredura de segurança mais funda | segurança (por exemplo `claude-security`) | passo 5, junto com o `security` |
 | Limpar o diff | `simplify` | já está no `developer` e no `reviewer`: não chame outra igual |
-| Pesquisa em fonte oficial | pesquisa | antes da spec, no `researcher` |
+| Pesquisa no código ou em fonte oficial | pesquisa | antes da spec, no `search` |
 
 ## O que não fazer
 

@@ -21,7 +21,7 @@ describe('agentes do opencode', () => {
   })
   test('todo agente do plugin vira agente do opencode com as skills embutidas', () => {
     const names = listAgents()
-    assert.deepEqual(names, ['architect', 'developer', 'researcher', 'reviewer', 'security', 'tester'])
+    assert.deepEqual(names, ['architect', 'developer', 'docs', 'pr-audit', 'reviewer', 'search', 'security', 'tester'])
     for (const n of names) assert.match(buildAgent(n), /^---\ndescription: .+\nmode: all\npermission:\n/)
     assert.match(buildAgent('developer'), /## Skill simplify/)
     assert.match(buildAgent('reviewer'), /edit: deny\n {2}bash: deny/)
@@ -72,7 +72,7 @@ describe('delegate com agente', () => {
   })
   test('installAgents grava um arquivo por agente', () => {
     const d = mkdtempSync(join(tmpdir(), 'rthk-in-'))
-    assert.equal(installAgents(d).length, 6)
+    assert.equal(installAgents(d).length, 8)
     assert.equal(existsSync(join(d, '.opencode', 'agents', 'rthk-security.md')), true)
     rmSync(d, { recursive: true, force: true })
   })
