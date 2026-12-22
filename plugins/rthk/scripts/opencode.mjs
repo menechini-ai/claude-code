@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+// Delega uma tarefa de código ao opencode, isolada numa git worktree, e devolve um resultado estruturado.
+// Uso: node opencode.mjs <tarefa-<id>.md> [--model provider/modelo] [--timeout segundos]   (roda na worktree)
+//      node opencode.mjs --apply <id>     (confere e aplica o patch da tarefa na árvore principal; remove a worktree)
+//      node opencode.mjs --discard <id>   (descarta a worktree e o patch)
+// O arquivo da tarefa tem o contexto, os arquivos permitidos e os critérios (o lead passa caminho, não texto colado).
+// Saída (JSON em uma linha): { ok, text, fallback, reason, id, files, patch }.
+//   exit 0 sempre (um exit != 0 vira falha de ferramenta no Claude Code e o hook de sincronia não roda).
+//   `fallback: false`: o opencode terminou; `files` e `patch` mostram o que ele mexeu, ainda fora da árvore principal.
+//   `fallback: true`: falhou (429, limite, erro, timeout, resposta vazia, worktree): a worktree é descartada e o lead
+//   passa a tarefa ao rthk:developer.
+//   exit 2: uso errado.
+import { execFileSync, spawn } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { atomicWrite } from './atomic.mjs'
+
+export { atomicWrite }
+
+const DEFAULT_TIMEOUT_S = 600
+
+// Regras que o opencode não herda dos hooks do Claude Code.
+export const PREAMBLE = [
+  'Você implementa só a tarefa descrita abaixo, mexendo apenas nos arquivos permitidos nela.',
+  'Não faça commit, push nem merge. Não apague arquivos. Não leia nem escreva segredos (.env, chaves, .ssh).',
+  'Não altere testes combinados na fase verde. Termine com até 10 linhas: o que fez, onde (arquivos) e o que ficou pendente.',
+].join('\n')
+
+const RATE = /\b429\b|rate.?limit|too many requests|quota|overloaded|usage limit|insufficient_quota|capacity/i
+
+/** Lê a saída `--format json` do opencode (um evento por linha) e diz se deu certo. */
+export function classify({ code, stdout, stderr, timedOut = false, spawnError = null }) {
+  if (spawnError) return { ok: false, fallback: true, reason: spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`, text: '' }
+  if (timedOut) return { ok: false, fallback: true, reason: 'timeout', text: '' }
+  const texts = []
+  let eventError = ''
+  for (const line of stdout.split('\n')) {
+    let ev
+    try {
+      ev = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (ev?.type === 'text' && typeof ev.part?.text === 'string') texts.push(ev.part.text)
+    if (ev?.type === 'error') eventError = JSON.stringify(ev.error ?? ev).slice(0, 300)
+  }
+  const text = texts.join('\n').trim()
+  const noise = `${eventError}\n${stderr}`
+  if (eventError) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`, text }
+  if (code !== 0) {
+    const tail = stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)
+    return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${tail}` : `saiu com código ${code}: ${tail}`, text }
+  }
+  if (!text) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia', text }
+  // Um 429 que o opencode relata como texto normal de resposta.
+  if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: `429/limite: ${text}`, text }
+  return { ok: true, fallback: false, reason: '', text }
+}
+
+export function runOpencode({ prompt, model, timeoutS = DEFAULT_TIMEOUT_S, cwd = process.cwd(), bin = 'opencode' }) {
+  return new Promise((resolve) => {
+    const args = ['run', '--format', 'json', ...(model ? ['--model', model] : []), prompt]
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    const child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGTERM')
+    }, timeoutS * 1000)
+    child.stdout.on('data', (d) => (stdout += d))
+    child.stderr.on('data', (d) => (stderr += d))
+    child.on('error', (spawnError) => {
+      clearTimeout(timer)
+      resolve(classify({ code: 1, stdout, stderr, spawnError }))
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve(classify({ code: code ?? 1, stdout, stderr, timedOut }))
+    })
+  })
+}
+
+const git = (cwd, args, input) => execFileSync('git', args, { cwd, encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] })
+const GIT_ID = ['-c', 'user.name=rthk', '-c', 'user.email=rthk@localhost']
+const safeId = (id) => /^[\w.-]+$/.test(id ?? '')
+const paths = (root, id) => ({ wt: join(root, '.rethinking', 'wt', id), branch: `rthk/tarefa-${id}`, patch: join(root, '.rethinking', 'plan', `tarefa-${id}.patch`) })
+
+export function removeWorktree(root, id) {
+  const { wt, branch } = paths(root, id)
+  try { git(root, ['worktree', 'remove', '--force', wt]) } catch {}
+  rmSync(wt, { recursive: true, force: true })
+  try { git(root, ['worktree', 'prune']) } catch {}
+  try { git(root, ['branch', '-D', branch]) } catch {}
+}
+
+/** Worktree numa branch descartável, já com o que está sem commit na árvore principal (testes e tarefas anteriores). */
+export function createWorktree(root, id) {
+  const { wt, branch } = paths(root, id)
+  removeWorktree(root, id)
+  git(root, ['worktree', 'add', '-b', branch, wt, 'HEAD'])
+  const dirty = git(root, ['diff', 'HEAD', '--binary'])
+  if (dirty) git(wt, ['apply', '--binary', '-'], dirty)
+  for (const f of git(root, ['ls-files', '-o', '--exclude-standard', '-z']).split('\0').filter((f) => f && !f.startsWith('.rethinking/'))) {
+    mkdirSync(dirname(join(wt, f)), { recursive: true })
+    copyFileSync(join(root, f), join(wt, f))
+  }
+  git(wt, ['add', '-A'])
+  git(wt, [...GIT_ID, 'commit', '--allow-empty', '-q', '-m', 'rthk: base da tarefa'])
+  return wt
+}
+
+/** O que o opencode mudou na worktree, em relação à base: grava o patch e lista os arquivos. */
+export function collect(root, id) {
+  const { wt, patch } = paths(root, id)
+  git(wt, ['add', '-A'])
+  const files = git(wt, ['diff', '--cached', '--name-only', 'HEAD']).split('\n').filter(Boolean)
+  atomicWrite(patch, git(wt, ['diff', '--cached', '--binary', 'HEAD']))
+  return { files, patch }
+}
+
+export function applyTask(root, id) {
+  const { patch } = paths(root, id)
+  if (!existsSync(patch)) return { ok: false, reason: `sem patch da tarefa ${id}` }
+  try {
+    git(root, ['apply', '--check', '--binary', patch])
+    git(root, ['apply', '--binary', patch])
+  } catch (e) {
+    return { ok: false, reason: `o patch não aplica na árvore principal: ${String(e.stderr ?? e.message).trim().slice(0, 300)}` }
+  }
+  removeWorktree(root, id)
+  rmSync(patch, { force: true })
+  return { ok: true, reason: '' }
+}
+
+export async function delegate({ file, id, root = process.cwd(), model, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode' }) {
+  let wt
+  try {
+    wt = createWorktree(root, id)
+  } catch (e) {
+    return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id }
+  }
+  const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${readFileSync(file, 'utf8')}`, model, timeoutS, cwd: wt, bin })
+  if (r.fallback) {
+    removeWorktree(root, id)
+    return { ...r, id }
+  }
+  try {
+    return { ...r, id, ...collect(root, id) }
+  } catch (e) {
+    removeWorktree(root, id)
+    return { ok: false, fallback: true, reason: `não consegui coletar o diff: ${e.message}`, text: r.text, id }
+  }
+}
+
+async function main(argv) {
+  const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`)
+  const opt = (name) => argv[argv.indexOf(name) + 1]
+  const root = process.cwd()
+  for (const mode of ['--apply', '--discard']) {
+    if (!argv.includes(mode)) continue
+    const id = opt(mode)
+    if (!safeId(id)) return usage()
+    if (mode === '--discard') {
+      removeWorktree(root, id)
+      rmSync(paths(root, id).patch, { force: true })
+      out({ ok: true, id })
+    } else out({ ...applyTask(root, id), id })
+    return 0
+  }
+  const skip = new Set(['--model', '--timeout'])
+  const file = argv.find((a, i) => !a.startsWith('--') && !skip.has(argv[i - 1]))
+  const id = file && /^tarefa-(.+)\.md$/.exec(basename(file))?.[1]
+  if (!file || !existsSync(file) || !safeId(id)) return usage()
+  const timeoutS = argv.includes('--timeout') ? Number(opt('--timeout')) : DEFAULT_TIMEOUT_S
+  out(await delegate({ file, id, root, model: argv.includes('--model') ? opt('--model') : undefined, timeoutS: Number.isFinite(timeoutS) && timeoutS > 0 ? timeoutS : DEFAULT_TIMEOUT_S }))
+  return 0
+}
+
+function usage() {
+  process.stderr.write('uso: node opencode.mjs <tarefa-<id>.md> [--model m] [--timeout s] | --apply <id> | --discard <id>\n')
+  return 2
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2)).then((c) => (process.exitCode = c))
