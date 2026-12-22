@@ -105,3 +105,17 @@ describe('opencode em segundo plano ou cortado', () => {
   test('status running manda esperar', () => assert.match(ctx(run(project(mission()), 'node x/scripts/opencode.mjs --status 7', {}, JSON.stringify({ status: 'running', id: '7' }))), /ainda está rodando.*não passe/i))
   test('status perdido manda ao developer', () => assert.match(ctx(run(project(mission()), 'node x/scripts/opencode.mjs --status 7', {}, JSON.stringify({ status: 'perdido', fallback: true, reason: 'cortado' }))), /não entregou.*rthk:developer/))
 })
+
+describe('opencode: só o comando que roda o script conta', () => {
+  const run = (cwd, command) => handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: 'x' }, cwd })
+  test('comando que só cita o caminho é ignorado', () => {
+    const cwd = project(mission())
+    assert.equal(run(cwd, 'grep -n opencode plugins/rthk/scripts/opencode.mjs'), null)
+    assert.equal(run(cwd, "python3 - <<'EOF'\np='scripts/opencode.mjs'\nEOF"), null)
+  })
+  test('node com caminho entre aspas ou depois de cd ainda conta', () => {
+    const cwd = project(mission())
+    assert.match(ctx(run(cwd, 'node "/x/scripts/opencode.mjs" .rethinking/plan/tarefa-1.md')), /opencode/)
+    assert.match(ctx(run(cwd, 'cd /p && node /x/scripts/opencode.mjs .rethinking/plan/tarefa-2.md')), /opencode/)
+  })
+})

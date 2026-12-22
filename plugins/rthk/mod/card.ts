@@ -169,7 +169,7 @@ export const rethinkingSvg = (v: RethinkingView): { source: string; width: numbe
       .join(' · ')
     out.push(`<g class="row"><title>${esc(tip)}</title><rect class="hl" x="${PAD - 4}" y="${y + 1}" width="${W - PAD * 2 + 8}" height="${RH - 2}" rx="3" fill="${PAPER}"/>`)
     out.push(node(nx, cy - 5, a))
-    const nameText = clip(nm, Math.min(room, 26))
+    const nameText = clip(a.via ? `${nm} [${a.via}]` : nm, Math.min(room, 26))
     out.push(`<text x="${tx}" y="${cy - 2}" font-size="12" font-weight="700">${esc(nameText)}</text>`)
     const pillX = tx + nameText.length * 6.6 + 6
     if (pillX < GUT - 90) out.push(pill(pillX, cy - 2, a.type === 'general-purpose' ? 'general' : clip(a.type, 14), c))
