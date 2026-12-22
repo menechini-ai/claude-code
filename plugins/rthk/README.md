@@ -173,3 +173,17 @@ node --test 'plugins/rthk/scripts/*.test.mjs'
 ```
 
 Repositório: [menechini-ai/claude-code](https://github.com/menechini-ai/claude-code). Licença MIT.
+
+## Sincronia automática da missão
+
+O hook `scripts/sync.mjs` (SessionStart, UserPromptSubmit, PostToolUse em `Agent` e `Write`, Stop) mantém o `.rethinking/mission.json` em dia sem você pedir:
+
+- Ao abrir a sessão, mostra a missão em andamento ou lembra de usar o enxame (`rthk:run`) em tarefa grande.
+- Quando um subagente `rthk:*` termina, a missão fica pendente de sincronizar e o turno não fecha até o `mission.json` ser regravado (estado das tarefas, `phase` e `status`).
+- A cada Write do `mission.json`, relata o que mudou (tarefas, fase, status) e roda o checklist.
+
+Testes: `node --test 'plugins/rthk/scripts/*.test.mjs'`.
+
+## Delegação ao opencode
+
+O lead manda primeiro o código (testes vermelhos e implementação verde) ao `opencode` com `scripts/opencode.mjs <tarefa.md>`. Se o opencode devolver 429, limite, erro, timeout ou resposta vazia (`fallback: true`), a mesma tarefa vai ao agente `rthk:developer`, no Claude. architect, reviewer, security e tester continuam no Claude. O opencode edita numa git worktree própria (`.rethinking/wt/<id>`, branch `rthk/tarefa-<id>`); o lead confere os arquivos e só então aplica o patch (`--apply <id>`) ou descarta (`--discard <id>`). O estado de sincronia é gravado de forma atômica e marca queda de sessão. Requer `opencode` e `git` no PATH.

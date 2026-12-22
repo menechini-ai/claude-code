@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+
+import { diff, handle, snapshot } from './sync.mjs'
+
+const dirs = []
+const project = (mission) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'rthk-sync-'))
+  dirs.push(cwd)
+  mkdirSync(join(cwd, '.rethinking'))
+  if (mission) writeFileSync(join(cwd, '.rethinking', 'mission.json'), JSON.stringify(mission))
+  return cwd
+}
+after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
+
+const mission = (over = {}) => ({
+  goal: 'g', status: 'running', phase: 'verde',
+  tasks: [{ id: '1', title: 'a', agent: 'developer', state: 'running' }],
+  ...over,
+})
+const ctx = (r) => r?.hookSpecificOutput?.additionalContext ?? ''
+const agentDone = (cwd, type = 'rthk:developer') => handle({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_input: { subagent_type: type }, cwd })
+const wrote = (cwd) => handle({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: join(cwd, '.rethinking', 'mission.json') }, cwd })
+
+describe('diff', () => {
+  test('aponta tarefa, fase e status', () => {
+    const a = snapshot(mission())
+    const b = snapshot(mission({ phase: 'validacao', status: 'done', tasks: [{ id: '1', title: 'a', state: 'done' }] }))
+    assert.deepEqual(diff(a, b), ['status running → done', 'fase verde → validacao', 'tarefa 1 running → done'])
+  })
+})
+
+describe('SessionStart', () => {
+  test('sem missão, lembra do enxame', () => assert.match(ctx(handle({ hook_event_name: 'SessionStart', cwd: project() })), /rthk:run/))
+  test('com missão, resume e manda retomar', () => assert.match(ctx(handle({ hook_event_name: 'SessionStart', cwd: project(mission()) })), /missão em andamento.*fase verde/))
+})
+
+describe('subagente terminou', () => {
+  test('marca pendência e o Stop bloqueia', () => {
+    const cwd = project(mission())
+    assert.match(ctx(agentDone(cwd)), /rthk:developer terminou/)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }).decision, 'block')
+    assert.equal(handle({ hook_event_name: 'Stop', cwd, stop_hook_active: true }), null)
+  })
+  test('agente de fora sem missão é ignorado', () => assert.equal(agentDone(project(), 'Explore'), null))
+  test('agente rthk sem missão manda criar o arquivo', () => assert.match(ctx(agentDone(project())), /crie o arquivo/))
+  test('Write do mission.json libera a pendência e relata mudanças', () => {
+    const cwd = project(mission())
+    wrote(cwd)
+    agentDone(cwd)
+    writeFileSync(join(cwd, '.rethinking', 'mission.json'), JSON.stringify(mission({ tasks: [{ id: '1', title: 'a', agent: 'developer', state: 'done' }] })))
+    const out = ctx(wrote(cwd))
+    assert.match(out, /tarefa 1 running → done/)
+    assert.match(out, /Checklist: \d+\/100/)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }), null)
+  })
+  test('mission.json inválido pede regravar e mantém a pendência', () => {
+    const cwd = project(mission())
+    agentDone(cwd)
+    writeFileSync(join(cwd, '.rethinking', 'mission.json'), '{')
+    assert.match(ctx(wrote(cwd)), /inválido/)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }).decision, 'block')
+  })
+})
+
+describe('UserPromptSubmit', () => {
+  test('sem missão fica quieto', () => assert.equal(handle({ hook_event_name: 'UserPromptSubmit', cwd: project() }), null))
+  test('missão ativa traz o resumo', () => assert.match(ctx(handle({ hook_event_name: 'UserPromptSubmit', cwd: project(mission()) })), /1 running/))
+})
+
+describe('opencode', () => {
+  const bash = (cwd, stdout) => handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node "/x/scripts/opencode.mjs" .rethinking/plan/tarefa-1.md' }, tool_response: { stdout }, cwd })
+  test('429 manda a tarefa ao developer e deixa pendência', () => {
+    const cwd = project(mission())
+    const out = ctx(bash(cwd, JSON.stringify({ ok: false, fallback: true, reason: '429/limite: x', text: '' })))
+    assert.match(out, /falhou \(429\/limite: x\).*rthk:developer/)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }).decision, 'block')
+  })
+  test('sucesso pede conferir os arquivos e aplicar', () => assert.match(ctx(bash(project(mission()), JSON.stringify({ ok: true, fallback: false, id: '1', files: ['a.ts'] }))), /a\.ts.*--apply 1/))
+  test('apply com falha manda ao developer', () => assert.match(ctx(handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node x/scripts/opencode.mjs --apply 1' }, tool_response: { stdout: JSON.stringify({ ok: false, reason: 'não aplica' }) }, cwd: project(mission()) })), /apply falhou.*rthk:developer/))
+  test('queda sem Stop limpo é avisada na próxima sessão', () => {
+    const cwd = project(mission())
+    bash(cwd, '{}')
+    handle({ hook_event_name: 'Stop', cwd })
+    handle({ hook_event_name: 'Stop', cwd, stop_hook_active: true })
+    wrote(cwd)
+    assert.match(ctx(handle({ hook_event_name: 'SessionStart', cwd })), /queda/)
+  })
+  test('saída ilegível conta como falha', () => assert.match(ctx(bash(project(mission()), 'lixo')), /Trate como falha/))
+  test('outro Bash é ignorado', () => assert.equal(handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: project(mission()) }), null))
+})
