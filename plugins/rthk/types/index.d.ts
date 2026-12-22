@@ -34,6 +34,8 @@ export type Agent = {
   files?: string[]
   /** What it handed back to the lead, clipped. */
   result?: string
+  /** What really ran it when it is not the engine's own loop, e.g. 'opencode' (drawn as a tag after the name). */
+  via?: string
 }
 
 /** The main loop: the orchestrator / team lead. */

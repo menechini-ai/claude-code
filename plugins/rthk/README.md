@@ -60,7 +60,7 @@ especificar -> portão da spec (você aprova) -> testes primeiro (vermelho)
 4. **Implementar (verde):** o `developer` implementa até os testes passarem, sem alterar os testes combinados. No máximo 2 subagentes ao mesmo tempo.
 5. **Validar:** `tester`, `reviewer` e, quando há segredos, rede, comandos ou permissões, `security`. Os achados saem como `[GRAVIDADE|confiança] arquivo:linha` (`CRITICO`, `IMPORTANTE` ou `INFO`; confiança `alta`, `media` ou `baixa`), e o que não foi checado vira `não verificado: X`. O `reviewer` devolve um relatório (`references/review.md`: tabela de critérios, achados e o que não foi verificado), gravado como `plan/review-<carimbo>.md`, e fecha com `PASS`, `FAIL-IMPL`, `FAIL-DESIGN` ou `FAIL-SPEC`.
 6. **Corrigir:** `FAIL-IMPL` volta ao `developer`, `FAIL-DESIGN` ao `architect` e `FAIL-SPEC` ao portão da spec. No máximo 2 voltas; depois vira uma decisão sua.
-7. **Entregar:** confere o `git diff` e entrega o resultado (status, validação, alterações, pendências). Commit, push e PR só quando você pedir, e o merge é sempre seu.
+7. **Entregar:** confere o `git diff` e entrega o resultado (status, validação, alterações, pendências). Em `fix`, `feature` e `bug` abre o PR para `develop`, audita (`pr-audit`) e, com `PASS` e CI verde, faz o merge pelo `scripts/merge-develop.mjs`; nos outros tipos, commit, push e PR só quando você pedir. O merge em `main` é sempre seu.
 
 Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o painel mostra DECISÃO NECESSÁRIA e espera) ou **BLOCKED** (nunca feita: segredos, apagar arquivos).
 
@@ -69,7 +69,9 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 | Agente | Modelo | Ferramentas | Papel |
 | --- | --- | --- | --- |
 | `architect` | Sonnet (esforço médio) | só leitura | Confirma o objetivo, escreve a spec e divide em passos com testes planejados |
-| `researcher` | Haiku | só leitura e web | Junta contexto que falta |
+| `search` | Haiku | só leitura e web | Pesquisa no código e na web; pode rodar no opencode |
+| `pr-audit` | Sonnet (esforço médio) | leitura e `gh`/`git` de leitura | Audita o PR (`PASS` ou `FAIL`); nunca faz merge |
+| `docs` | Haiku | leitura e escrita só em `*.md` e `.env.example` | Atualiza a documentação; o plugin recusa qualquer outro arquivo |
 | `developer` | Sonnet (esforço médio) | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
 | `tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
 | `reviewer` | Sonnet (esforço médio) | só leitura | Revisa o diff contra a spec e dá o veredito |
@@ -135,7 +137,7 @@ Um hook `PreToolUse` no Bash (`scripts/guard.mjs`) bloqueia, com código de saí
 - `git commit`, `merge`, `cherry-pick`, `revert` e `am` em `main` ou `develop`;
 - `git push` para essas branches (`origin main`, `HEAD:main`, `--delete main`, `--all`, `--mirror`);
 - `git pull` nelas sem `--ff-only`;
-- `gh pr merge` em qualquer branch, porque o merge é feito por uma pessoa.
+- `gh pr merge` solto no Bash, em qualquer branch. O merge automático só existe em `scripts/merge-develop.mjs` (PR seu, base `develop`, veredito `PASS` do `pr-audit` no SHA atual, CI verde); `main` nunca é automático.
 
 Ele entende `git -C <pasta>`, `cd <pasta> && git ...`, opções globais, `sudo`, `bash -c` e subshell.
 

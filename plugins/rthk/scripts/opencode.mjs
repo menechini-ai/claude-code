@@ -7,7 +7,7 @@
 // Rode em segundo plano (run_in_background) ou com timeout do Bash de 600000: o padrão do Bash é 120 s e o opencode demora mais.
 // O resultado também fica em .rethinking/plan/tarefa-<id>.resultado.json, para o lead retomar se perder a saída.
 // O arquivo da tarefa tem o contexto, os arquivos permitidos e os critérios (o lead passa caminho, não texto colado).
-// O agente (architect, developer, reviewer, security, tester, researcher) vem de --agent ou da linha `agente: <nome>` da tarefa
+// O agente (architect, developer, docs, pr-audit, reviewer, search, security, tester) vem de --agent ou da linha `agente: <nome>` da tarefa
 //   (padrão developer). Os agentes do opencode são gerados de agents/ e skills/ do plugin e gravados na worktree.
 // Saída (JSON em uma linha): { ok, text, fallback, reason, id, agent, files, patch }.
 //   exit 0 sempre (um exit != 0 vira falha de ferramenta no Claude Code e o hook de sincronia não roda).
@@ -42,6 +42,7 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
   if (spawnError) return { ok: false, fallback: true, reason: spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`, text: '' }
   if (timedOut) return { ok: false, fallback: true, reason: 'timeout', text: '' }
   const texts = []
+  let tools = 0
   let eventError = ''
   for (const line of stdout.split('\n')) {
     let ev
@@ -51,6 +52,7 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
       continue
     }
     if (ev?.type === 'text' && typeof ev.part?.text === 'string') texts.push(ev.part.text)
+    if (ev?.type === 'tool_use') tools++
     if (ev?.type === 'error') eventError = JSON.stringify(ev.error ?? ev).slice(0, 300)
   }
   const text = texts.join('\n').trim()
@@ -63,7 +65,7 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
   if (!text) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia', text }
   // Um 429 que o opencode relata como texto normal de resposta.
   if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: `429/limite: ${text}`, text }
-  return { ok: true, fallback: false, reason: '', text }
+  return { ok: true, fallback: false, reason: '', text, tools }
 }
 
 export function runOpencode({ prompt, model, agent, timeoutS = DEFAULT_TIMEOUT_S, cwd = process.cwd(), bin = 'opencode' }) {
@@ -236,20 +238,24 @@ async function main(argv) {
   if (!file || !existsSync(file) || !safeId(id)) return usage()
   const timeoutS = argv.includes('--timeout') ? Number(opt('--timeout')) : DEFAULT_TIMEOUT_S
   const write = (o) => atomicWrite(resultFile(root, id), `${JSON.stringify(o)}\n`)
-  write({ status: 'running', id, pid: process.pid, at: Date.now() })
+  // O painel do rthk lê este arquivo para mostrar o opencode como um agente (nome, modelo, início e fim).
+  const agent = pickAgent(readFileSync(file, 'utf8'), argv.includes('--agent') ? opt('--agent') : undefined)
+  const model = argv.includes('--model') ? opt('--model') : undefined
+  const meta = { id, agent, ...(model ? { model } : {}), at: Date.now(), timeoutS: Number.isFinite(timeoutS) && timeoutS > 0 ? timeoutS : DEFAULT_TIMEOUT_S }
+  write({ status: 'running', pid: process.pid, ...meta })
   // Cortado (timeout do Bash, Ctrl+C, fim da sessão): mata o opencode, limpa a worktree e deixa o fallback gravado.
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {
       for (const c of children) c.kill('SIGTERM')
       removeWorktree(root, id)
-      const o = { status: 'done', ok: false, fallback: true, reason: `interrompido (${sig}): passe a tarefa ao rthk:developer`, text: '', id }
+      const o = { ...meta, status: 'done', endedAt: Date.now(), ok: false, fallback: true, reason: `interrompido (${sig}): passe a tarefa ao rthk:developer`, text: '' }
       write(o)
       out(o)
       process.exit(0)
     })
   }
-  const res = await delegate({ file, id, root, model: argv.includes('--model') ? opt('--model') : undefined, agent: argv.includes('--agent') ? opt('--agent') : undefined, timeoutS: Number.isFinite(timeoutS) && timeoutS > 0 ? timeoutS : DEFAULT_TIMEOUT_S })
-  write({ status: 'done', ...res })
+  const res = await delegate({ file, id, root, model, agent, timeoutS: meta.timeoutS })
+  write({ ...meta, status: 'done', endedAt: Date.now(), ...res })
   out(res)
   return 0
 }
