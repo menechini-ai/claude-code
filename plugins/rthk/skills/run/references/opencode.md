@@ -2,7 +2,19 @@
 
 Vale para os passos de código: testes vermelhos e implementação verde. Detalhe do passo 4 do `SKILL.md`.
 
-1. Grave a tarefa em `.rethinking/plan/tarefa-<id>.md`: contexto (por caminho de arquivo), arquivos permitidos, `CA` e `T`.
+## Perguntar ao usuário (uma vez por missão)
+
+O opencode usa outra conta e outro limite, então quem decide é o usuário, nunca o lead.
+
+1. Se a missão não tem passo de código, não pergunte. Se `.rethinking/mission.json` já tem `executor` (missão retomada), use-o e não pergunte de novo.
+2. Confira que existe: `command -v opencode`. Sem o binário, não pergunte: `executor: claude` e um `ruling` ("opencode não instalado").
+3. Pergunte com AskUserQuestion, uma pergunta, antes do primeiro código (os testes vermelhos contam). Em missão com ficha, junte-a às perguntas da ficha (ainda no máximo 5):
+   - "Quer que o opencode escreva o código desta missão?" Opções: "Sim, usar o opencode (Recomendado quando o limite do Claude está curto)" e "Não, só o Claude". Diga em uma linha que, se o opencode falhar, a tarefa volta ao `rthk:developer`.
+   - Não é uma aprovação (sem o bloco DECISÃO NECESSÁRIA nem entrada em `approvals`).
+4. Grave a resposta em `executor` (`opencode` ou `claude`). Sem resposta, `claude`: silêncio nunca liga o opencode.
+5. Com `executor: claude`, pule o resto deste arquivo.
+
+1. Grave a tarefa em `.rethinking/plan/tarefa-<id>.md`: contexto (por caminho de arquivo), arquivos permitidos, `CA` e `T`. Primeira linha opcional `agente: <architect|developer|researcher|reviewer|security|tester>` (padrão `developer`); `--agent` no comando vale mais. O opencode roda com o agente `rthk-<nome>`, gerado do plugin na worktree, com as mesmas permissões do agente do Claude (reviewer, architect e tester não editam).
 2. Rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" .rethinking/plan/tarefa-<id>.md`. O opencode trabalha numa git worktree (`.rethinking/wt/<id>`, branch `rthk/tarefa-<id>`), nunca na árvore principal.
 3. Leia o JSON de saída:
    - `fallback: false`: veja `files`. Só os arquivos permitidos? Rode `... opencode.mjs --apply <id>` (aplica o patch) e depois o tester. Fora do escopo: `--discard <id>`.
