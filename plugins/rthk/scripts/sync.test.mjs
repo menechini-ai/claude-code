@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -89,6 +89,19 @@ describe('opencode', () => {
     wrote(cwd)
     assert.match(ctx(handle({ hook_event_name: 'SessionStart', cwd })), /queda/)
   })
-  test('saída ilegível conta como falha', () => assert.match(ctx(bash(project(mission()), 'lixo')), /Trate como falha/))
+  test('saída ilegível manda conferir o status antes de refazer', () => assert.match(ctx(bash(project(mission()), 'lixo')), /não é o JSON esperado.*--status 1/))
   test('outro Bash é ignorado', () => assert.equal(handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: project(mission()) }), null))
+})
+
+describe('opencode em segundo plano ou cortado', () => {
+  const run = (cwd, command, extra = {}, stdout = '') => handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command, ...extra }, tool_response: { stdout }, cwd })
+  const cmd = 'node "/x/scripts/opencode.mjs" .rethinking/plan/tarefa-7.md'
+  test('segundo plano não vira falha nem deixa pendência', () => {
+    const cwd = project(mission())
+    assert.match(ctx(run(cwd, cmd, { run_in_background: true }, 'iniciado')), /segundo plano.*Não passe.*--status 7/)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }), null)
+  })
+  test('saída cortada manda conferir o status antes de refazer', () => assert.match(ctx(run(project(mission()), cmd, {}, '')), /rode .*--status 7.*só com "fallback: true"/))
+  test('status running manda esperar', () => assert.match(ctx(run(project(mission()), 'node x/scripts/opencode.mjs --status 7', {}, JSON.stringify({ status: 'running', id: '7' }))), /ainda está rodando.*não passe/i))
+  test('status perdido manda ao developer', () => assert.match(ctx(run(project(mission()), 'node x/scripts/opencode.mjs --status 7', {}, JSON.stringify({ status: 'perdido', fallback: true, reason: 'cortado' }))), /não entregou.*rthk:developer/))
 })

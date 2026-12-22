@@ -104,3 +104,64 @@ describe('worktree', () => {
     assert.deepEqual(readdirSync(join(root, 'x')), ['y.json'])
   })
 })
+
+import { spawn } from 'node:child_process'
+
+import { readStatus } from './opencode.mjs'
+
+describe('resultado gravado e interrupção', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rthk-st-'))
+  after(() => rmSync(root, { recursive: true, force: true }))
+  const sh = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' })
+  sh('init', '-q', '-b', 'feature/x')
+  writeFileSync(join(root, 'a.txt'), 'um\n')
+  sh('add', '.')
+  sh('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'i')
+  mkdirSync(join(root, '.rethinking', 'plan'), { recursive: true })
+  writeFileSync(join(root, '.rethinking', 'plan', 'tarefa-9.md'), 'faça')
+  const fakeBin = join(root, 'bin')
+  mkdirSync(fakeBin)
+  const script = (body) => {
+    writeFileSync(join(fakeBin, 'opencode'), `#!/bin/sh\n${body}\n`)
+    chmodSync(join(fakeBin, 'opencode'), 0o755)
+  }
+  const cli = (...args) => spawn(process.execPath, [join(import.meta.dirname, 'opencode.mjs'), ...args], { cwd: root, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` } })
+  const collect = (p) => new Promise((res) => {
+    let out = ''
+    p.stdout.on('data', (d) => (out += d))
+    p.on('close', () => res(out.trim()))
+  })
+  const resultPath = join(root, '.rethinking', 'plan', 'tarefa-9.resultado.json')
+
+  test('sem resultado, status é none; processo morto vira perdido', () => {
+    assert.equal(readStatus(root, '9').status, 'none')
+    writeFileSync(resultPath, JSON.stringify({ status: 'running', id: '9', pid: 999999999 }))
+    const r = readStatus(root, '9')
+    assert.equal(r.status, 'perdido')
+    assert.equal(r.fallback, true)
+    rmSync(resultPath)
+  })
+  test('grava o resultado ao terminar e --status o devolve', async () => {
+    script(`echo novo > b.txt; echo '{"type":"text","part":{"text":"feito"}}'`)
+    const out = JSON.parse(await collect(cli('.rethinking/plan/tarefa-9.md')))
+    assert.equal(out.fallback, false, out.reason)
+    const st = JSON.parse(await collect(cli('--status', '9')))
+    assert.equal(st.status, 'done')
+    assert.deepEqual(st.files, ['b.txt'])
+    JSON.parse(await collect(cli('--discard', '9')))
+    assert.equal(existsSync(resultPath), false)
+  })
+  test('SIGTERM mata o opencode, limpa a worktree e grava o fallback', async () => {
+    script('sleep 30')
+    const p = cli('.rethinking/plan/tarefa-9.md')
+    const done = collect(p)
+    for (let i = 0; i < 50 && readStatus(root, '9').status !== 'running'; i++) await new Promise((r) => setTimeout(r, 100))
+    await new Promise((r) => setTimeout(r, 400))
+    p.kill('SIGTERM')
+    const out = JSON.parse(await done)
+    assert.equal(out.fallback, true)
+    assert.match(out.reason, /interrompido \(SIGTERM\)/)
+    assert.equal(readStatus(root, '9').status, 'done')
+    assert.equal(existsSync(join(root, '.rethinking', 'wt', '9')), false)
+  })
+})

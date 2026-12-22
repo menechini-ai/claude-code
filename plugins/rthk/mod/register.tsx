@@ -5,11 +5,10 @@ import type { Agent, Beat, Lead, Limit, Mission, Msg } from '../types'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
-import { BLUE, GOLD, GOLD_HI, GREEN, INK, RED } from './theme'
+import { BLUE, GOLD, GOLD_HI, GREEN, RED } from './theme'
 import {
   addBeat,
   addMsg,
-  blank,
   fileOf,
   ago,
   elapsed,
@@ -77,6 +76,22 @@ const pushStatus = async ($: EngineInterface) => {
   $.ui.status(text)
 }
 
+const MISSION_PATH = '.rethinking/mission.json'
+
+/**
+ * Reads `.rethinking/mission.json` from disk. The Write hook only sees the lead's own Write, so a file
+ * changed any other way (Edit, a script, another session, a restart) never reached the pane. A missing or
+ * malformed file keeps the last good mission.
+ */
+const syncMission = async ($: EngineInterface) => {
+  const text = await $.fs.read(MISSION_PATH).catch(() => null)
+  const m = typeof text === 'string' ? parseMission(text) : null
+  if (!m) return
+  if (JSON.stringify(await read($, missionAtom)) === JSON.stringify(m)) return
+  await update($, missionAtom, () => m)
+  await update($, tickAtom, n => n + 1)
+}
+
 /** One read of `$.agent.list()` folded into the tree; redraws only when something moved. */
 const poll = async ($: EngineInterface) => {
   const now = await $.clock.now()
@@ -90,6 +105,7 @@ const poll = async ($: EngineInterface) => {
     return JSON.stringify(r.agents) === JSON.stringify(current) ? current : r.agents
   })
   for (const a of finished) await beat($, a.name || a.label, isFailed(a.status) ? 'fail' : 'done', `${statusWord(a.status)} in ${elapsed(now - a.startedAt)}, ${a.tools} tool calls`)
+  await syncMission($).catch(() => undefined)
   if (agents.some(a => isLive(a.status))) await update($, tickAtom, n => n + 1)
   await pushStatus($)
 }
