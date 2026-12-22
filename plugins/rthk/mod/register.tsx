@@ -5,11 +5,10 @@ import type { Agent, Beat, Lead, Limit, Mission, Msg } from '../types'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
-import { BLUE, GOLD, GOLD_HI, GREEN, INK, RED } from './theme'
+import { BLUE, GOLD, GOLD_HI, GREEN, RED } from './theme'
 import {
   addBeat,
   addMsg,
-  blank,
   fileOf,
   ago,
   elapsed,

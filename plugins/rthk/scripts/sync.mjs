@@ -75,7 +75,7 @@ const wasSubagent = (input) => input.tool_name === 'Agent' || input.tool_name ==
 const OPENCODE_CMD = /scripts[\\/]opencode\.mjs/
 const subagentType = (input) => String(input.tool_input?.subagent_type ?? '')
 
-function onWrite(dir, input) {
+function onWrite(dir) {
   const file = join(dir, 'mission.json')
   const read = readJson(file)
   const state = loadState(dir)
@@ -169,7 +169,7 @@ export function handle(input) {
       return context(`rthk: o opencode terminou a tarefa ${r.id} numa worktree (${(r.files ?? []).join(', ') || 'nenhum arquivo'}). Confira se são só os arquivos permitidos; se estiver certo, rode node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --apply ${r.id}, senão --discard ${r.id} e passe a tarefa ao rthk:developer. ${sync}`)
     }
     if (input.tool_name === 'Write' && MISSION_PATH.test(String(input.tool_input?.file_path ?? ''))) {
-      return context(onWrite(dir, input))
+      return context(onWrite(dir))
     }
     return null
   }
