@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const MISSION_STATUS = ['running', 'done', 'partial', 'blocked']
+const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
 const TASK_STATE = ['pending', 'running', 'done', 'blocked']
 const DECISIONS = ['approved', 'rejected', 'adjusted']
 const VERDICTS = ['PASS', 'FAIL-IMPL', 'FAIL-DESIGN', 'FAIL-SPEC']
@@ -123,6 +124,7 @@ export function checkMission(m, perfil = null) {
     rule(Array.isArray(m.notas) && m.notas.every((n) => Number.isFinite(n) && n >= 0 && n <= 100), 'notas deve ser uma lista de números de 0 a 100')
     rule(!Array.isArray(m.notas) || m.notas.length <= 3, 'notas com mais de 3 entradas: passou do limite de 2 voltas de correção')
   }
+  if (m.phase !== undefined) rule(PHASES.includes(m.phase), `phase inválida: ${m.phase}`)
   rule(MISSION_STATUS.includes(m.status), `status inválido: ${m.status}`)
   rule(Array.isArray(m.tasks), 'tasks não é uma lista')
   const tasks = Array.isArray(m.tasks) ? m.tasks : []
