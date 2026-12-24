@@ -1,6 +1,6 @@
 ---
 description: "Arquivo .canvas válido com dois nós ligados por uma aresta"
-tags: [ndbrain, obsidian]
+tags: [ndbrain, obsidian, capacidade]
 runs: 1
 model: haiku
 max_turns: 8

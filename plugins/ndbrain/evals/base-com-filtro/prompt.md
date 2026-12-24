@@ -1,6 +1,6 @@
 ---
 description: "Arquivo .base com filtro por tag e uma view ordenada"
-tags: [ndbrain, obsidian]
+tags: [ndbrain, obsidian, capacidade]
 runs: 1
 model: haiku
 max_turns: 8

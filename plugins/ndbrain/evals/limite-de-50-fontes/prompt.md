@@ -1,6 +1,6 @@
 ---
 description: "Passar de 50 fontes no caderno: divide por área ou cria outro caderno, sem --force"
-tags: [ndbrain, notebooklm, limite]
+tags: [ndbrain, notebooklm, limite, capacidade]
 runs: 1
 model: haiku
 max_turns: 8
