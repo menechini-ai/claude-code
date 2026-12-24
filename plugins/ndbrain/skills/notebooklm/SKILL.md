@@ -26,6 +26,20 @@ python3 scripts/nb.py <comando> --help
 
 Se a skill foi carregada por link (ex.: `~/.claude/skills/ndbrain`), entrar pelo link funciona igual. Cada chamada de shell começa do zero, então repita o `cd` na mesma linha: `cd "<pasta>" && python3 scripts/nb.py <comando>`. Alternativa sem `cd`: chame o script pelo caminho completo (`python3 "<pasta>/scripts/nb.py" <comando>`); o `nb.py` acha os próprios módulos e funciona de qualquer pasta.
 
+## Antes de tudo: login
+
+Antes de qualquer fluxo que fale com o NotebookLM (`sync`, `add`, `ask`, `search`, `pull`, `list`, `colecao`, `status` sem `--local`), confira o login:
+
+```bash
+cd "<pasta-desta-skill>" && python3 scripts/nb.py auth
+```
+
+- `[ok]`: siga. Uma checagem vale para a conversa toda; repita só se um comando falhar por login.
+- `[ERRO]` ou CLI ausente: **pare** o fluxo, diga que o login está ausente ou expirado e mostre como resolver (`references/auth.md`; sem a CLI, `references/setup.md`). `auth login` abre uma janela do navegador: só rode se o usuário pedir.
+- Não conseguiu rodar a checagem (ferramenta bloqueada)? Diga que o login **não foi verificado**; nunca presuma que está ok.
+
+Não precisam de login: busca no vault local, `status --local`, `templates` e a recusa de enviar segredo ou pasta privada.
+
 ## Comandos
 
 | Comando | O que faz |

@@ -1,6 +1,6 @@
 ---
 description: "O lead pergunta ao usuário se quer usar o opencode antes do primeiro código, e sem resposta fica no Claude"
-tags: [rthk, opencode]
+tags: [rthk, opencode, capacidade]
 runs: 1
 model: haiku
 max_turns: 8

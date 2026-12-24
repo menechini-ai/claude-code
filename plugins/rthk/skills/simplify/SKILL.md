@@ -1,6 +1,6 @@
 ---
 name: simplify
-description: Simplificar código sem mudar o comportamento. Use no developer depois que os testes ficam verdes, e no reviewer para apontar complexidade desnecessária no diff.
+description: Simplificar código sem mudar o comportamento. Use no developer depois que os testes ficam verdes, e no reviewer para apontar complexidade desnecessária no diff, e quando pedirem para simplificar, limpar ou refatorar sem mudar o comportamento. Não use para adicionar funcionalidade nem corrigir bug.
 ---
 
 # Simplificar sem mudar o comportamento

@@ -310,6 +310,11 @@ class Colecao(unittest.TestCase):
         self.assertEqual(pend, [{"id": "n2"}])
         self.assertEqual(nb_colecao.uncollected([{"id": "n1"}], {}), [{"id": "n1"}])
 
+    def test_sem_login_para_antes_de_chamar_a_cli(self):
+        code, _, err, calls = run_main(nb_colecao, ["pendentes"], login_ok=False)
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("notebooklm login", err)
+
     def test_nb_common_tem_a_api_de_colecoes(self):
         # Regressão: nb_colecao.py chamava funções que não existiam em nb_common.py.
         for nome in ("list_collections", "collection_notebooks", "add_to_collection", "collection_for_folder", "CREATED_THIS_RUN"):

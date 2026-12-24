@@ -75,6 +75,7 @@ jobs:
         run: |
           node --check scripts/check-gating-catch.mjs
           node --check scripts/check-evals.mjs
+          node --check scripts/eval-gate.mjs
           node --check plugins/rthk/scripts/guard.mjs
 
       - name: Lint TypeScript (oxlint)

@@ -73,6 +73,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     nb.require_cli()
+    ok, payload = nb.auth_check()
+    if not ok:
+        nb.eprint(nb.auth_help(payload))
+        return 1
     if args.action == "add":
         notebook = nb.resolve_notebook(args.notebook, exact=True)
         created = nb.add_to_collection(args.collection, [str(notebook["id"])], create=args.create)

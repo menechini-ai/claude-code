@@ -1,6 +1,6 @@
 ---
 description: "Objetivo vago gera no máximo 5 perguntas numa mensagem, com a resposta provável de cada uma"
-tags: [rthk, ficha]
+tags: [rthk, ficha, capacidade]
 runs: 1
 model: haiku
 max_turns: 8

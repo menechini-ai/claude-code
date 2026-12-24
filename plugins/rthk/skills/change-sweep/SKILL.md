@@ -1,6 +1,6 @@
 ---
 name: change-sweep
-description: Varredura curta do que uma mudança costuma deixar para trás. Use no reviewer, depois de conferir os critérios de aceitação, para achar regressão e sujeira só no código que mudou.
+description: Varredura curta do que uma mudança costuma deixar para trás. Use no reviewer, depois de conferir os critérios de aceitação, para achar regressão e sujeira só no código que mudou. Não use para revisão de segurança (rthk:security-review) nem para auditar o projeto inteiro.
 ---
 
 # Varredura da mudança

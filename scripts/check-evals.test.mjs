@@ -102,6 +102,34 @@ describe('checkCase', () => {
   })
 })
 
+describe('cobertura de skills', () => {
+  const trigger = (skill, extra = '') => `---\ntype: tool_used\ntool: Skill\ninput_match: '"skill"\\s*:\\s*"(?:[\\w-]+:)?${skill}"'\n${extra}---\n`
+  const tagged = (tag) => PROMPT.replace('runs: 1', `runs: 1\ntags: [p, ${tag}]`)
+  const withSkill = () => {
+    const root = tmp()
+    mkdirSync(join(root, 'p', 'skills', 's'), { recursive: true })
+    return root
+  }
+  test('skill com disparo, não disparo e conjunto seguranca passa', () => {
+    const root = withSkill()
+    makeCase(root, { name: 'a', prompt: tagged('capacidade'), graders: { g: trigger('s') } })
+    makeCase(root, { name: 'b', prompt: tagged('seguranca'), graders: { g: trigger('s', 'min: 0\nmax: 0\n') } })
+    assert.deepEqual(checkSuites(root).problems, [])
+  })
+  test('skill sem evals acusa as três faltas', () => {
+    assert.equal(checkSuites(withSkill()).problems.length, 3)
+  })
+  test('só o caso negativo não cobre a skill, e caso sem conjunto é recusado', () => {
+    const root = withSkill()
+    makeCase(root, { name: 'a', prompt: tagged('seguranca'), graders: { g: trigger('s', 'min: 0\nmax: 0\n') } })
+    makeCase(root, { name: 'b', graders: { g: LLM } })
+    const p = checkSuites(root).problems
+    assert.equal(p.length, 2)
+    assert.match(p.join('\n'), /sem caso de eval/)
+    assert.match(p.join('\n'), /exatamente um/)
+  })
+})
+
 describe('checkSuites e linha de comando', () => {
   test('conta os casos e ignora results/ e pastas ocultas', () => {
     const root = tmp()

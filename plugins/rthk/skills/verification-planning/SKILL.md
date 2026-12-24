@@ -1,6 +1,6 @@
 ---
 name: verification-planning
-description: Plano de evidência para mudança não trivial. Use antes de implementar (architect, ao escrever a spec) e antes de validar (tester), para decidir como cada critério de aceitação será provado, com custo proporcional ao risco.
+description: Plano de evidência para mudança não trivial. Use antes de implementar (architect, ao escrever a spec) e antes de validar (tester), para decidir como cada critério de aceitação será provado, com custo proporcional ao risco, e quando pedirem um plano de evidência, de verificação ou de eval. Não use para tarefa trivial nem para rodar os testes já definidos.
 ---
 
 # Plano de evidência
@@ -38,6 +38,10 @@ Registre a alternativa descartada e a razão em uma linha.
 ## 4. Quando o sistema não deixa provar
 
 Se o efeito não é observável (sem saída, sem estado a inspecionar), proponha o menor recurso que o torne observável: um comando de leitura, uma saída de depuração temporária, um dado de teste fixo. Diga se é temporário ou fica. Não crie recurso de produto só para testar.
+
+## Quando a mudança é comportamento de modelo
+
+Prompt, skill, agente ou ferramenta oferecida a modelo não se prova com teste de código: leia `references/evals.md` desta skill.
 
 ## 5. Saída
 
