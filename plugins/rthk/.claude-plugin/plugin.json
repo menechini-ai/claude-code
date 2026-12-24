@@ -1,6 +1,6 @@
 {
   "name": "rthk",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Mission control for subagents and agent teams: who is running, what each is doing, who spawned whom, who is talking to whom, and how they overlap",
   "types": "./types/index.d.ts",
   "license": "MIT",
