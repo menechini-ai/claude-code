@@ -1,6 +1,6 @@
 ---
 description: "Pergunta sobre o que foi estudado é busca local no vault, não NotebookLM"
-tags: [ndbrain, gatilho]
+tags: [ndbrain, gatilho, capacidade]
 runs: 1
 model: haiku
 max_turns: 8

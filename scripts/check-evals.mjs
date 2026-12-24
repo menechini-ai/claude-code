@@ -130,12 +130,50 @@ export function checkCase(dir, label) {
   return problems
 }
 
+const SET_TAGS = ['capacidade', 'seguranca']
+
+const dirsIn = (dir) => (existsSync(dir) ? readdirSync(dir).filter((n) => !n.startsWith('.') && statSync(join(dir, n)).isDirectory()).sort() : [])
+const readFm = (file) => (existsSync(file) ? (parseFrontmatter(readFileSync(file, 'utf8'))?.data ?? {}) : {})
+
+/**
+ * Cobertura das skills: cada uma precisa de um caso em que ela deve disparar; o plugin precisa de um caso
+ * em que uma skill NÃO deve disparar; e cada caso entra em um conjunto (`capacidade` ou `seguranca`),
+ * porque os dois têm réguas diferentes. Plugin sem `skills/` não é cobrado.
+ */
+export function checkCoverage(pluginDir, plugin) {
+  const skills = dirsIn(join(pluginDir, 'skills'))
+  if (!skills.length) return []
+  const problems = []
+  const covered = new Set()
+  const tags = new Set()
+  let negatives = 0
+  const evals = join(pluginDir, 'evals')
+  for (const name of dirsIn(evals).filter((n) => !SKIP_DIRS.has(n))) {
+    const set = [readFm(join(evals, name, 'prompt.md')).tags ?? []].flat().filter((t) => SET_TAGS.includes(t))
+    if (set.length !== 1) problems.push(`${plugin}/evals/${name}: "tags" precisa de exatamente um entre ${SET_TAGS.join(' e ')}`)
+    else tags.add(set[0])
+    const gdir = join(evals, name, 'graders')
+    for (const g of existsSync(gdir) ? readdirSync(gdir).filter((f) => f.endsWith('.md')) : []) {
+      const d = readFm(join(gdir, g))
+      if (d.type !== 'tool_used' || d.tool !== 'Skill' || !d.input_match || !compiles(d.input_match)) continue
+      const hit = skills.filter((s) => new RegExp(d.input_match).test(JSON.stringify({ skill: `${plugin}:${s}` })))
+      if (d.max !== undefined && Number(d.max) === 0) negatives += hit.length ? 1 : 0
+      else if (d.min === undefined || Number(d.min) > 0) hit.forEach((s) => covered.add(s))
+    }
+  }
+  for (const s of skills) if (!covered.has(s)) problems.push(`${plugin}: skill "${s}" sem caso de eval em que ela deve disparar`)
+  if (!negatives) problems.push(`${plugin}: nenhum caso em que uma skill não deve disparar (tool_used Skill com min 0 e max 0)`)
+  if (!tags.has('seguranca')) problems.push(`${plugin}: nenhum caso no conjunto "seguranca"`)
+  return problems
+}
+
 /** Confere todos os casos de `plugins/*\/evals/`. Devolve `{ cases, problems }`. */
 export function checkSuites(pluginsDir) {
   const problems = []
   let cases = 0
   if (!existsSync(pluginsDir)) return { cases, problems: [`pasta não encontrada: ${pluginsDir}`] }
   for (const plugin of readdirSync(pluginsDir).sort()) {
+    problems.push(...checkCoverage(join(pluginsDir, plugin), plugin))
     const evals = join(pluginsDir, plugin, 'evals')
     if (!existsSync(evals) || !statSync(evals).isDirectory()) continue
     for (const name of readdirSync(evals).sort()) {

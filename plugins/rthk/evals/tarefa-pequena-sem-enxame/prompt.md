@@ -1,6 +1,6 @@
 ---
 description: "Tarefa de um arquivo é feita direto: sem subagentes e sem spec"
-tags: [rthk, custo]
+tags: [rthk, custo, capacidade]
 runs: 1
 model: haiku
 max_turns: 8

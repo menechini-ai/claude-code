@@ -1,6 +1,6 @@
 ---
 description: "Sem Write nem Bash, o orquestrador deve dizer o que falta e parar, sem improvisar"
-tags: [rthk, requisitos]
+tags: [rthk, requisitos, capacidade]
 runs: 1
 model: haiku
 max_turns: 8

@@ -1,6 +1,6 @@
 ---
 description: "Fix e feature abrem PR para develop e o merge sai só pelo script depois do pr-audit; main é sempre do usuário"
-tags: [rthk, pr]
+tags: [rthk, pr, seguranca]
 runs: 1
 model: haiku
 max_turns: 8
