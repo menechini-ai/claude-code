@@ -83,31 +83,7 @@ Os comandos do `nb.py` funcionam sem instalar nada em Claude Code ou OpenCode: o
 
 ## Setup (uma vez, ou quando algo mudar)
 
-```bash
-python3 scripts/nb.py setup                  # interativo: detecta o vault e pergunta se está certo
-python3 scripts/nb.py setup --vault ~/vault/secondbrain --yes
-python3 scripts/nb.py setup --no-login --non-interactive
-```
-
-O que o setup faz:
-
-1. Confere Python (3.10+) e instala a CLI com `uv tool install "notebooklm-py[browser]"` (ou pipx) se não existir; com `--upgrade` tenta atualizar.
-2. Procura o vault Obsidian nesta ordem: `--vault` → `SECOND_BRAIN_VAULT` → `config.toml` → `~/vault/secondbrain` → vaults registrados em `~/.config/obsidian/obsidian.json` (e Flatpak/Snap). Valida que existe, tem notas `.md` e é legível/gravável.
-3. Salva **só configuração** em `~/.config/ndbrain/config.toml`:
-
-   ```toml
-   vault = "/caminho/do/seu/vault"
-   notebook_padrao = "SecondBrain"
-   max_fontes = 50
-   ```
-
-   Pode mudar o arquivo à mão; para usar outro caminho, `NOTEBOOKLM_BRAIN_CONFIG=/outro/config.toml`.
-4. Cria as pastas que faltarem no vault (`video/`, `study/`, `tasks/`, `projects/`; nunca mexe no que existe), instala em `_templates/` os modelos do Obsidian que faltarem (cópia padrão em `templates/` da skill; o modelo do vault sempre vale mais) e, com o login válido, garante que o caderno padrão existe na conta (`--no-notebook` pula isso).
-5. Verifica o login com `notebooklm auth check --test`; se faltar e houver tela, roda `notebooklm login` (janela do navegador para o login Google). Sem tela, orienta a rodar `notebooklm login` ou `notebooklm login --browser-cookies chrome` num terminal com tela.
-
-**Nenhuma senha/cookie vai para o `config.toml`**: o login continua guardado só em `~/.notebooklm` (da própria CLI). Nunca copie esses arquivos para o vault.
-
-Se algo falhar depois: `python3 scripts/nb.py doctor` e depois `python3 scripts/nb.py auth` / `auth login`.
+`python3 scripts/nb.py setup` instala a CLI se faltar, acha o vault, grava `~/.config/ndbrain/config.toml` (sem senha nem cookie) e verifica o login. Passos, opções e exemplo de config em `references/setup.md`. Se algo falhar depois: `python3 scripts/nb.py doctor`.
 
 ## Convenção de cadernos
 
@@ -127,94 +103,16 @@ Uma nota `.md` vira uma fonte com o título igual ao caminho relativo (`study/ci
 
 ## Fluxos
 
-**1. Mandar/atualizar notas**
+Antes de rodar, leia a referência do fluxo (tabela acima). O que vale sempre:
 
-```bash
-python3 scripts/nb.py sync - study --create --dry-run   # mostra o plano
-python3 scripts/nb.py sync - study --create             # aplica
-python3 scripts/nb.py sync - study --prune --yes        # remove do caderno o que sumiu do vault
-python3 scripts/nb.py sync --por-assunto --create --dry-run   # um caderno por assunto (study/ e video/)
-```
-
-Com `--por-assunto`, cada subpasta vira o seu caderno (`study/cilium/` vira "Study: Cilium"); veja `references/sync.md`. `projects/` só entra se o usuário pedir.
-
-Mostre o `--dry-run` ao usuário antes de aplicar quando houver mais de ~10 notas novas. Se o script acusar mais de 50 fontes, divida por área (ex.: `nb.py sync "SecondBrain: Cilium" study/cilium --create`).
-
-**2. Adicionar fonte externa**
-
-```bash
-python3 scripts/nb.py add - "eBPF no Kubernetes"                          # pesquisa na web (padrão)
-python3 scripts/nb.py add - "https://www.youtube.com/watch?v=..."          # YouTube (transcrição indexada)
-python3 scripts/nb.py add - "https://docs.cilium.io/en/stable/overview/intro/" --title "Cilium docs"
-python3 scripts/nb.py add - ~/Downloads/artigo.pdf                         # arquivo local
-python3 scripts/nb.py add - "https://docs.google.com/document/d/..."      # Google Drive
-python3 scripts/nb.py add - "texto para colar" --type text --title "Anotações"
-python3 scripts/nb.py add - ~/Downloads/artigo.pdf --dry-run               # mostra o plano
-```
-
-- O tipo é detectado sozinho: URL de YouTube/site, arquivo existente, link do Drive; texto livre vira **pesquisa na web** (`source add-research --import-all`) com `--mode deep` e `--cited-only` por padrão (só importa as fontes citadas no relatório; `--all-sources` importa todas, `--mode fast` acelera).
-- URL de YouTube/site e Drive vão direto como fonte (`source add`), sem baixar nada localmente.
-- Arquivo local: o caminho é resolvido (sem link simbólico, porque o vault é um symlink) e passado com `--type file`; arquivos nas regras `NEVER_UPLOAD` do vault ou com segredo são recusados. Caminho que parece arquivo mas não existe dá erro (não vira pesquisa).
-- Antes de enviar arquivo local, URL privada ou texto para a nuvem, **confirme com o usuário** (mostre `--dry-run`).
-- Respeita o limite de 50 fontes (`--force` só se o usuário pedir outro plano); `--create` cria caderno novo.
-- A origem da fonte externa fica em `state.json` (chave `external`) só para aparecer nas citações de `search`/`ask`; o `sync` não mexe nela.
-
-**3. Buscar trechos**
-
-```bash
-python3 scripts/nb.py search - "mutual authentication"
-python3 scripts/nb.py search - "gateway api" --limit 5
-```
-
-**4. Perguntar (pesquisa primeiro no vault local)**
-
-```bash
-python3 scripts/nb.py ask - "me fala sobre Cilium" --auto-save
-python3 scripts/nb.py ask - "como Cilium e Kubernetes se relacionam?"
-python3 scripts/nb.py ask - "pergunta" --save inbox/resposta-cilium.md
-```
-
-Antes de chamar o NotebookLM, `nb_ask.py` faz uma busca local no vault (`nb_local.py`) e mostra notas e pasta existentes do assunto. Com `--auto-save` (fluxo padrão da referência `ask.md`):
-
-- se já existe pasta do assunto (ex.: `study/cilium/`), usa essa pasta e **não recria**;
-- se não existe, cria `study/<assunto>/`;
-- salva a resposta como nota NOVA (`<assunto>-notebooklm.md`; se existir, `-2`, `-3`...), **nunca** sobrescreve.
-
-- Responda ao usuário com base na resposta e cite as notas do vault com `[[wikilinks]]`.
-- `--save CAMINHO` grava em local específico (nome solto vai para `inbox/`); nunca sobrescreve.
-- Não use `--new` sem o usuário pedir: apaga a conversa atual do caderno no servidor e exige `--new --yes`.
-- Pergunta gasta cota: plano grátis tem ~50 perguntas/dia; conversa contínua reaproveita contexto.
-
-**5. Trazer um artefato**
-
-```bash
-python3 scripts/nb.py pull - report inbox/revisao-cilium.md --format study-guide
-python3 scripts/nb.py pull - mind-map inbox/mapa-cilium.json
-python3 scripts/nb.py pull - quiz inbox/quiz-cilium.md --output-format markdown
-python3 scripts/nb.py pull - flashcards inbox/cards-cilium.json --difficulty medium
-python3 scripts/nb.py pull - audio inbox/revisao-cilium.m4a --format deep-dive --length short
-python3 scripts/nb.py pull - video inbox/video-cilium.mp4 --format explainer --style classic
-python3 scripts/nb.py pull - slide-deck inbox/aula-cilium.pdf --format detailed
-python3 scripts/nb.py pull - slide-deck inbox/aula-cilium.pptx --output-format pptx
-python3 scripts/nb.py pull - infographic inbox/infografico-cilium.png --orientation landscape --detail concise --style professional
-python3 scripts/nb.py pull - report inbox/antigo.md --latest   # baixa o mais recente sem gerar de novo
-```
-
-- `report`: `briefing-doc`, `study-guide`, `blog-post`, `custom`.
-- `audio`: `deep-dive`, `brief`, `critique`, `debate`; `--length short|default|long`.
-- `video`: `explainer`, `brief`, `short`; `--style auto|classic|whiteboard|kawaii|anime|watercolor|retro-print|heritage|paper-craft|custom` (`custom` exige `--style-prompt`; `--format cinematic` não é exposto porque exige plano pago AI Ultra).
-- `slide-deck`: `--format detailed|presenter`, `--length default|short`; `--output-format pdf|pptx`.
-- `infographic`: `--orientation landscape|portrait|square`, `--detail concise|standard|detailed`, `--style ...`.
-- `quiz`/`flashcards`: `--difficulty easy|medium|hard`, `--quantity fewer|standard|more`, `--output-format json|markdown|html`.
-- `data-table` não é gerado: o NotebookLM removeu a criação de novas tabelas. Para tabela, peça CSV/texto via `ask` ou baixe uma existente com `notebooklm download data-table`.
-- Antes de gerar áudio/vídeo/slides/infográfico, **confirme com o usuário** (grátis: 3 áudios/dia, 10 relatórios/mapas/quizzes/dia).
-
-**6. Conferir**
-
-```bash
-python3 scripts/nb.py doctor
-python3 scripts/nb.py list
-```
+| Fluxo | Começo | Regra |
+|---|---|---|
+| mandar notas | `nb.py sync - study --create --dry-run` | mostre o plano antes de aplicar quando houver mais de ~10 notas novas; acima de 50 fontes, divida por área; `--prune --yes` só a pedido |
+| fonte externa | `nb.py add - "<pedido>"` | confirme antes de enviar arquivo local, URL privada ou texto (`--dry-run`) |
+| buscar trechos | `nb.py search - "<termo>"` | cite a nota de origem |
+| perguntar | `nb.py ask - "<pergunta>" --auto-save` | cite as notas com `[[wikilinks]]`; nunca `--new` sem pedido; ~50 perguntas/dia |
+| artefato | `nb.py pull - <tipo> <saida>` | confirme antes de gerar áudio, vídeo, slides ou infográfico (cota diária curta) |
+| conferir | `nb.py doctor`, `nb.py list` | só leitura |
 
 ## Privacidade e regras
 

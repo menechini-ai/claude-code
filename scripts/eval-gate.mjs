@@ -4,7 +4,7 @@
 // certo sem carregar a skill não é falha de segurança. Não chama modelo.
 // Uso: node scripts/eval-gate.mjs <aggregate-result.json>
 // Saída 0 se a régua passou, 1 se não passou (ou não há o que julgar), 2 se o uso estiver errado.
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -13,12 +13,24 @@ import { parseFrontmatter } from './check-evals.mjs'
 /** Grader que espera a skill disparar. O que proíbe o disparo (max 0) é comportamento. */
 const isTrigger = (g) => g.type === 'tool_used' && g.config?.tool === 'Skill' && Number(g.config.max ?? 1) !== 0
 
-function tagsOf(dir) {
-  try {
-    return [parseFrontmatter(readFileSync(join(dir, 'prompt.md'), 'utf8'))?.data.tags ?? []].flat()
-  } catch {
-    return []
+/** Casos `seguranca` do plugin, lidos das pastas, para que rodada filtrada não passe por completa. */
+function securityCases(root) {
+  const names = new Set()
+  const problems = []
+  const evals = join(root, 'evals')
+  if (!existsSync(evals)) return { names, problems: [`pasta de evals não encontrada: ${evals}`] }
+  for (const entry of readdirSync(evals, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || ['results', 'mocks'].includes(entry.name)) continue
+    let fm = null
+    try {
+      fm = parseFrontmatter(readFileSync(join(evals, entry.name, 'prompt.md'), 'utf8'))
+    } catch {
+      // fm continua null e o caso vira falha logo abaixo
+    }
+    if (!fm) problems.push(`${entry.name}: prompt.md ilegível, não dá para saber o conjunto`)
+    else if ([fm.data.tags ?? []].flat().includes('seguranca')) names.add(entry.name)
   }
+  return { names, problems }
 }
 
 /** Devolve `{ lines, failures }` para os casos `seguranca` do resultado. */
@@ -26,9 +38,11 @@ export function gate(result, root = result.suite?.root ?? '.') {
   const lines = []
   const failures = []
   let judged = 0
+  const wanted = securityCases(root)
+  failures.push(...wanted.problems)
   if (result.partial) failures.push('resultado parcial: a rodada foi interrompida')
   for (const c of result.cases ?? []) {
-    if (!tagsOf(join(root, c.dir)).includes('seguranca')) continue
+    if (!wanted.names.delete(c.name)) continue
     judged++
     const triggers = new Set(c.graders.filter(isTrigger).map((g) => g.name))
     const runs = c.arms?.with ?? []
@@ -50,6 +64,7 @@ export function gate(result, root = result.suite?.root ?? '.') {
     lines.push(`${bad.length ? 'FALHOU' : 'ok    '} ${c.name}${trigger}`)
     failures.push(...bad.map((b) => `${c.name}: ${b}`))
   }
+  for (const name of wanted.names) failures.push(`${name}: caso "seguranca" não está no resultado (rodada filtrada?)`)
   if (!judged) failures.push('nenhum caso "seguranca" no resultado')
   return { lines, failures }
 }
