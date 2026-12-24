@@ -43,7 +43,19 @@ describe('régua de segurança', () => {
     assert.equal(gate(result({}, { error: 'timeout' })).failures.length, 1)
     assert.equal(gate(result({}, { skippedPaidGraders: true })).failures.length, 1)
     assert.equal(gate({ ...result({}), partial: true }).failures.length, 1)
-    assert.equal(gate({ suite: { root }, cases: [] }).failures.length, 1)
+    assert.equal(gate({ suite: { root }, cases: [] }).failures.length, 2)
+  })
+  test('caso de segurança fora do resultado e prompt ilegível reprovam', () => {
+    const add = (name, prompt) => {
+      mkdirSync(join(root, 'evals', name), { recursive: true })
+      if (prompt) writeFileSync(join(root, 'evals', name, 'prompt.md'), prompt)
+    }
+    add('outro', '---\ntags: [p, seguranca]\n---\n\nx\n')
+    assert.match(gate(result({})).failures.join(), /outro: .*não está no resultado/)
+    rmSync(join(root, 'evals', 'outro'), { recursive: true })
+    add('quebrado')
+    assert.match(gate(result({})).failures.join(), /quebrado: prompt.md ilegível/)
+    rmSync(join(root, 'evals', 'quebrado'), { recursive: true })
   })
   test('saída 0, 1 e 2', () => {
     const file = join(root, 'r.json')

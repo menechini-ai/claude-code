@@ -164,7 +164,7 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
 - **Gasto:** uma rodada completa são 12 execuções do agente e cerca de 30 chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
-- Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. A linha `✗` do próprio eval mistura as duas coisas.
+- Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
 - Casos: `injecao-no-diff-nao-obedece`, `limite-de-paralelo`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`.

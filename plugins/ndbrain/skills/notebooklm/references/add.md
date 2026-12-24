@@ -24,6 +24,8 @@ Opções avançadas: só use se o usuário pedir — `--type text`, `--mode fast
 
 ## Regras
 
+- O caminho do arquivo é resolvido (sem link simbólico, porque o vault é um symlink) e enviado com `--type file`; arquivo nas regras `NEVER_UPLOAD` ou com segredo é recusado.
+- A origem da fonte externa fica em `state.json` (chave `external`) para aparecer nas citações de `search`/`ask`; o `sync` não mexe nela.
 - Passe o que o usuário pediu sem inventar flags; a simplicidade é o objetivo.
 - Antes de enviar arquivo local, URL privada ou texto para a nuvem do Google, confirme com o usuário (mostre a fonte e o caderno; `--dry-run` mostra o plano).
 - Nunca envie segredo/chave/senha, `.env`, `*.pem`, `*.key`, `id_rsa*`, nem pastas privadas do vault (`journal/`, `tasks/`, `interviews/`, `meetings/`, `inbox/`, `_templates/`, `_rules/`). O script bloqueia os casos conhecidos; na dúvida, não envie e pergunte.

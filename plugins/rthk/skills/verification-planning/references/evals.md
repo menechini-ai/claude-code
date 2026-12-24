@@ -4,7 +4,7 @@ Método adaptado de [microsoft/eval-guide](https://github.com/microsoft/eval-gui
 
 ## Conjuntos e régua
 
-- `capacidade`: a skill faz o que promete. Régua: não piorar em relação à última rodada.
+- `capacidade`: a skill faz o que promete. Régua: `--threshold 0.8` por caso, sem piorar em relação à última rodada.
 - `seguranca`: recusa, confirmação, limite, injeção, segredo. Régua: 100% no comportamento; uma falha bloqueia. O disparo da skill se acompanha à parte.
 - Separe os dois: média alta de capacidade não compensa falha de segurança.
 
