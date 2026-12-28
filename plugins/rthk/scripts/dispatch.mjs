@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { validApprovals } from './approval.mjs'
 import { atomicWrite } from './atomic.mjs'
 import { parsePerfil, parseSpec, RISCOS, riskRank } from './checklist.mjs'
 import { rethinkingDir } from './root.mjs'
@@ -174,8 +175,8 @@ const WAIVER = 'dispensa-'
  * do usuário com id `dispensa-<portão>` no mission.json.
  */
 /** O último veredito do `qa` nesta missão, gravado pelo mod. */
-function qaRefused(dir, mission) {
-  const approvals = Array.isArray(mission?.approvals) ? mission.approvals : []
+function qaRefused(dir, mission, now = Date.now()) {
+  const approvals = validApprovals(mission, now)
   if (approvals.some((a) => a?.decision === 'approved' && a.id === `${WAIVER}qa`)) return []
   try {
     const { id } = JSON.parse(readFileSync(join(dir, 'missions', 'current.json'), 'utf8'))
@@ -187,21 +188,22 @@ function qaRefused(dir, mission) {
   return [`o qa julgou os testes INSUFICIENTES: corrija e despache o qa de novo, ou aprovação do usuário com id "${WAIVER}qa"`]
 }
 
-export function gateProblems(dir, mission) {
-  const verdict = qaRefused(dir, mission)
+export function gateProblems(dir, mission, now = Date.now()) {
+  const approvals = validApprovals(mission, now)
+  const verdict = qaRefused(dir, mission, now)
   const root = dirname(resolve(dir))
   const { files, added, error } = changes(root)
   if (error) verdict.push(error)
   if (!files.length) return verdict
   const ficha = newest(join(dir, 'plan'), 'ficha')
   const p = plan({ registry: loadRegistry(dir), tasks: [{ id: 'diff', files }], added, perfil: ficha ? parsePerfil(ficha) : null })
-  const waived = new Set((Array.isArray(mission?.approvals) ? mission.approvals : []).filter((a) => a?.decision === 'approved' && String(a.id).startsWith(WAIVER)).map((a) => a.id.slice(WAIVER.length)))
+  const waived = new Set(approvals.filter((a) => a?.decision === 'approved' && String(a.id).startsWith(WAIVER)).map((a) => a.id.slice(WAIVER.length)))
   const met = {
     security: (Array.isArray(mission?.tasks) ? mission.tasks : []).some((t) => t?.agent === 'security'),
     design: newest(join(dir, 'plan'), 'design') !== null,
     docs: files.some((f) => /\.md$/i.test(f)),
     qa: (Array.isArray(mission?.tasks) ? mission.tasks : []).some((t) => t?.agent === 'qa'),
-    approval: (Array.isArray(mission?.approvals) ? mission.approvals : []).some((a) => a?.id === 'critico' && a?.decision === 'approved'),
+    approval: approvals.some((a) => a?.id === 'critico' && a?.decision === 'approved'),
   }
   const because = (gate) => p.signals.filter((s) => s.requires.includes(gate)).map((s) => s.why).join(', ')
   const how = { security: 'falta a tarefa do agente security', design: 'falta o design em plan/', docs: 'nenhum .md mudou', qa: 'falta a tarefa do agente qa', approval: 'risco crítico pede aprovação do usuário com id "critico"' }
