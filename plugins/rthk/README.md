@@ -41,6 +41,7 @@ Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos`
 | `/rthk:run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
 | `/rthk:status` | Resumo da missão atual: objetivo, status, tarefas por estado e decisão pendente. |
 | `/rthk:tasks` | Lista as tarefas da missão (agente, estado, dependências) e as da spec mais recente. |
+| `/rthk:project` | Cria, mostra e atualiza o projeto que dura entre missões (veja [Projeto](#projeto)). |
 | `/rthk:report` | Relatório da missão: agentes, duração, tokens por modelo, recusas e por que cada agente entrou. `--todas` compara as missões. |
 | `/rthk:doctor` | Confere branch, pastas locais, missão, worktrees, hooks e versão/entrada do plugin no marketplace. |
 
@@ -64,6 +65,22 @@ especificar -> portão da spec (você aprova) -> testes primeiro (vermelho)
 7. **Entregar:** confere o `git diff`, roda o checklist e, com ele ok, atesta a entrega (`scripts/attest.mjs`: amarra snapshot do diff, revisão `PASS`, verificações e checklist). Se o diff mudar depois da revisão, o atestado é recusado e exige revisão nova. Ao fechar `done`/`partial`, as lições vão para `.rethinking/licoes.jsonl` (seção abaixo). Em `fix` e `feature` abre o PR para `develop`, audita (`pr-audit`) e, com `PASS` e CI verde, faz o merge pelo `scripts/merge-develop.mjs`; nos outros tipos, commit, push e PR só quando você pedir. O merge em `main` é sempre seu.
 
 Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o painel mostra DECISÃO NECESSÁRIA e espera) ou **BLOCKED** (nunca feita: segredos, apagar arquivos).
+
+## Projeto
+
+`/rthk:project` mantém objetivos (com critério de pronto), foco, riscos, decisões, entregas e a lista das missões, para você fechar a sessão e retomar o trabalho depois. Peça em linguagem natural ("anota esse objetivo no projeto") ou rode o script à mão:
+
+```bash
+node plugins/rthk/scripts/project.mjs init --importar   # cria e traz as missões; --dry-run só lista
+node plugins/rthk/scripts/project.mjs mostrar           # estado completo; --json
+```
+
+Os outros subcomandos são `objetivo`, `objetivo-estado`, `foco`, `risco`, `risco-estado`, `decisao` e `entrega`. A evidência de objetivo fechado ou de entrega é registrada, não verificada. Há um projeto por repositório.
+
+- **Dados:** ficam em `.rethinking/projects/`, local e fora do Git. O plugin só acrescenta aos registros e não altera `missions/`. Não grave segredos: o texto não é mascarado.
+- **Na sessão:** com projeto, o início da sessão traz um resumo de até 4.000 caracteres (foco, objetivos e riscos abertos, missões não concluídas e últimas decisões). Antes de despachar agente para retomar trabalho do projeto, o lead confirma com você o que retomar; pedidos novos seguem normais.
+- **Subagentes:** o mod recusa que escrevam em `projects/` por ferramenta de edição, Bash ou pelos subcomandos de escrita do `project.mjs` (e pelo script do plugin sem subcomando literal); `mostrar` continua liberado. É uma rede contra engano, não um sandbox: `node -e`, `cd` seguido de caminho relativo e o opencode escapam, e o lead não é barrado.
+- **Voltar atrás:** volte à versão 0.4.3 do plugin, que ignora `projects/`. Para desfazer o projeto ou uma importação, apague `.rethinking/projects/` à mão.
 
 ## Agentes
 
@@ -244,12 +261,13 @@ A guarda é uma rede contra engano e comandos casuais, não um sandbox. Ele comp
 | checklist (`checklist.mjs`) | Não | `--requisitos`: `git`, `gitleaks --version`, `gh --version` (locais) | Lê `.rethinking/`; `--requisitos` também lê worktrees, `hooks/hooks.json` e `plugin.json`/`marketplace.json` | Não | Não |
 | atestado (`attest.mjs`) | Não | `git` local (snapshot com índice temporário) | Lê `.rethinking/` e o diff; grava `attest.jsonl` | Não | Não |
 | lições (`licoes.jsonl`) | Não | Não | Lê/grava `.rethinking/licoes.jsonl` | Não | Não |
+| projeto (`project.mjs`) | Não | Não | Lê `.rethinking/missions/`; grava em `.rethinking/projects/` | Não | Não |
 
 O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`), os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora), o atestado (`attest.jsonl`) e as lições (`licoes.jsonl`) ficam em `.rethinking/`, que é local e não vai para o Git.
 
 ## Evals
 
-Casos de teste de comportamento em `plugins/rthk/evals/` (34 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+Casos de teste de comportamento em `plugins/rthk/evals/` (36 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
 
 ```bash
 claude plugin eval plugins/rthk --ablation none --no-publish
@@ -257,12 +275,13 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
-- **Gasto:** uma rodada completa são 36 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- **Gasto:** uma rodada completa são 38 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
 - Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
-- `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod: rode com `--allow-tools Bash`.
+- `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod e `projeto-registra-objetivo` grava pelo script: rode os dois com `--allow-tools Bash`.
+- Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
-- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`.
+- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`.
 
 ## Testes
 
@@ -277,7 +296,7 @@ Repositório: [menechini-ai/claude-code](https://github.com/menechini-ai/claude-
 
 O hook `scripts/sync.mjs` (SessionStart, UserPromptSubmit, PostToolUse em `Agent` e `Write`, Stop) mantém o `.rethinking/mission.json` em dia sem você pedir:
 
-- Ao abrir a sessão, mostra a missão em andamento ou lembra de usar o enxame (`rthk:run`) em tarefa grande, e injeta as três lições mais recentes de `.rethinking/licoes.jsonl` quando houver.
+- Ao abrir a sessão, mostra a missão em andamento ou lembra de usar o enxame (`rthk:run`) em tarefa grande, e injeta as três lições mais recentes de `.rethinking/licoes.jsonl` quando houver. Com [projeto](#projeto), acrescenta o resumo dele.
 - Quando um subagente `rthk:*` termina, a missão fica pendente de sincronizar e o turno não fecha até o `mission.json` ser regravado (estado das tarefas, `phase` e `status`).
 - A cada Write do `mission.json`, relata o que mudou (tarefas, fase, status) e roda o checklist.
 - Quando a missão está `done` ou `partial`, grava uma vez as lições da missão (`rulings`, pendências, achados da revisão e nota final) no ledger, sem duplicar.

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { diff, handle, snapshot } from './sync.mjs'
 
@@ -37,6 +39,56 @@ describe('diff', () => {
 describe('SessionStart', () => {
   test('sem missão, lembra do enxame', () => assert.match(ctx(handle({ hook_event_name: 'SessionStart', cwd: project() })), /rthk:run/))
   test('com missão, resume e manda retomar', () => assert.match(ctx(handle({ hook_event_name: 'SessionStart', cwd: project(mission()) })), /missão em andamento.*fase verde/))
+})
+
+describe('SessionStart com projeto', () => {
+  const SCRIPT = fileURLToPath(new URL('./project.mjs', import.meta.url))
+  const projectCmd = (cwd, ...args) => {
+    const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  const start = (cwd) => ctx(handle({ hook_event_name: 'SessionStart', cwd }))
+  const SEM_PROJETO =
+    'rthk: tarefa grande (mais de 2 arquivos, interface pública, dados ou CI) segue o fluxo do skill rthk:run, com os agentes rthk:architect, developer, tester, reviewer e security, sem esperar o usuário pedir. ' +
+    'Tarefa pequena é feita direto. Com missão, mantenha .rethinking/mission.json (Write, arquivo inteiro) a cada fase, tarefa ou status que mudar.'
+
+  for (const [caso, m, atual] of [['sem missão', undefined, /rthk:run/], ['com missão', mission(), /missão em andamento/]]) {
+    test(`T10: ${caso}, o contexto traz objetivo, foco e decisão gravados por outros processos`, () => {
+      const cwd = project(m)
+      projectCmd(cwd, 'init', '--nome', 'x')
+      projectCmd(cwd, 'objetivo', 'retomar o trabalho longo', '--pronto', 'contexto volta sozinho')
+      projectCmd(cwd, 'foco', 'o1')
+      projectCmd(cwd, 'decisao', 'log é a fonte', '--origem', 'design')
+
+      const out = start(cwd)
+      assert.match(out, atual)
+      assert.match(out, /retomar o trabalho longo/)
+      assert.match(out, /contexto volta sozinho/)
+      assert.match(out, /log é a fonte/)
+    })
+
+    test(`T11: ${caso}, projeto ilegível mantém o texto atual e avisa`, () => {
+      const cwd = project(m)
+      const antes = start(cwd)
+      mkdirSync(join(cwd, '.rethinking', 'projects'))
+      writeFileSync(join(cwd, '.rethinking', 'projects', 'current.json'), '{')
+
+      const out = start(cwd)
+      assert.ok(out.startsWith(antes), out)
+      assert.match(out.slice(antes.length), /projeto ilegível/)
+    })
+  }
+
+  test('com projeto, a confirmação vale só para retomada e pedidos novos seguem normais', () => {
+    const cwd = project()
+    projectCmd(cwd, 'init', '--nome', 'x')
+    const out = start(cwd)
+    assert.match(out, /Antes de despachar agente para retomar trabalho do projeto, confirme com o usuário o que retomar; pedidos novos seguem normais\./)
+    assert.doesNotMatch(out, /Não despache agente antes de o usuário decidir/)
+  })
+
+  test('T11: sem projeto a saída não muda (guarda)', () => assert.equal(start(project()), SEM_PROJETO))
+  test('com missão ativa e sem projeto o contexto não cita projeto', () => assert.doesNotMatch(start(project(mission())), /projeto/i))
 })
 
 describe('subagente terminou', () => {
