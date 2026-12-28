@@ -116,8 +116,11 @@ const lines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean)
 const NOT_CODE = /(\.md|\.test\.[\w]+|(^|\/)registry(\.local)?\.json)$/i
 
 /** Arquivos e linhas novas desde a base (`develop`, ou HEAD), incluindo o que ainda não foi commitado. */
+const BASES = ['develop', 'origin/develop', 'main', 'origin/main', 'master', 'origin/master']
+
 export function changes(cwd) {
-  const base = git(cwd, ['merge-base', 'HEAD', 'develop']).trim() || git(cwd, ['merge-base', 'HEAD', 'origin/develop']).trim() || 'HEAD'
+  // Sem base, o que já foi commitado some do diff e os portões passam em silêncio.
+  const base = BASES.reduce((found, ref) => found || git(cwd, ['merge-base', 'HEAD', ref]).trim(), '') || 'HEAD'
   const untracked = lines(git(cwd, ['ls-files', '--others', '--exclude-standard'])).filter((f) => !f.startsWith('.rethinking/'))
   const files = union(lines(git(cwd, ['diff', '--name-only', base])), untracked)
   let added = ''

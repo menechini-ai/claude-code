@@ -1,12 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Agent, Beat, Lead, Limit, Mission, Msg, Tokens } from '../types'
+import type { Agent, Approval, Beat, Lead, Limit, Mission, Msg, Tokens } from '../types'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
 import { docsDenial } from './docs-guard'
-import { BUDGET_FILE, budgetDenial, dependencyDenial, parseBudget, parseFlow, spawnCount } from './flow'
+import { BUDGET_FILE, budgetDenial, dependencyDenial, isOpen, parseBudget, parseFlow, spawnCount } from './flow'
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent } from './history'
 import type { Event } from './history'
@@ -62,8 +62,18 @@ const announcedAtom = atom({ plugin: 'rthk', key: 'announced' } as const, {} as 
 
 let lastStatus: string | undefined
 let wasLive = 0
-/** rthk spawns past the check but not yet listed by the engine: two calls in one message must not both slip in. */
-let starting = 0
+/** rthk spawns admitted and not yet seen in the engine's list: they hold a slot until they show up there. */
+const reserved = new Set<{ id?: string }>()
+/** Admitted spawns not yet written to the history, so the budget sees them too. */
+let unrecorded = 0
+/** Checking the rules and taking the slot is one step: two spawns never count at the same time. */
+let admitting: Promise<unknown> = Promise.resolve()
+
+const oneAtATime = <T,>(work: () => Promise<T>): Promise<T> => {
+  const run = admitting.then(work)
+  admitting = run.catch(() => undefined)
+  return run
+}
 /** History writes are read-then-write, so they take turns. */
 let writing: Promise<unknown> = Promise.resolve()
 
@@ -86,15 +96,37 @@ const record = ($: EngineInterface, event: Event) =>
     if (current && (current.status === 'running' || current.status === 'blocked')) await appendTo($, current.id, [event])
   })
 
-/** Why the mission's own order or budget refuses this spawn. No mission on disk: nothing to hold it to. */
-const flowDenial = async ($: EngineInterface, type: string, description: string) => {
-  const mission = parseFlow(await $.fs.read(MISSION_PATH).catch(() => null))
-  const waiting = dependencyDenial(type, description, mission)
-  if (waiting) return waiting
-  const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
-  const spawned = current && current.goal === mission?.goal ? spawnCount(await $.fs.read(`${MISSIONS_DIR}/${current.id}/events.jsonl`).catch(() => '')) : 0
-  return budgetDenial(type, spawned + starting, parseBudget(await $.fs.read(BUDGET_FILE).catch(() => null)), mission)
-}
+/**
+ * Every rule an rthk spawn is held to, read from disk at the moment of the spawn. Refused: the reason.
+ * Admitted: the slot it took. No mission on disk means no order and no budget to hold it to.
+ */
+const admit = ($: EngineInterface, e: { subagentType: string; description: string; model?: string; parentModel: string }) =>
+  oneAtATime(async (): Promise<{ refused: string } | { slot: { id?: string } }> => {
+    const text = await $.fs.read(MISSION_PATH).catch(() => null)
+    const mission = parseFlow(text)
+    if (typeof text === 'string' && text.trim() && !mission) return { refused: 'rthk: mission.json inválido, então não dá para conferir dependência nem orçamento. Reescreva o arquivo inteiro com Write.' }
+    const waiting = dependencyDenial(e.subagentType, e.description, mission)
+    if (waiting) return { refused: waiting }
+    // Bring the history up to date first: without it there is nowhere to count, or record, this dispatch.
+    const m = typeof text === 'string' ? parseMission(text) : null
+    if (m) await keep($, text as string, m)
+    const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+    const events = current && current.goal === mission?.goal ? await $.fs.read(`${MISSIONS_DIR}/${current.id}/events.jsonl`).catch(() => '') : ''
+    const spent = budgetDenial(e.subagentType, spawnCount(events) + unrecorded, parseBudget(await $.fs.read(BUDGET_FILE).catch(() => null)), mission)
+    if (spent) return { refused: spent }
+    const limits = await read($, limitsAtom)
+    const at = await $.clock.now()
+    const listed = await $.agent.list().catch(() => [])
+    for (const slot of reserved) if (slot.id && listed.some(a => a.id === slot.id)) reserved.delete(slot)
+    const live = listed.filter(a => isGoverned(a.type) && isLive(a.status)).length + reserved.size
+    const approvals = isOpen(mission) && Array.isArray(mission?.approvals) ? (mission.approvals as Approval[]) : []
+    const refused = spawnDenial({ type: e.subagentType, model: e.model, parentModel: e.parentModel, live, limits, approvals, nowMs: at })
+    if (refused) return { refused }
+    const slot = {}
+    reserved.add(slot)
+    unrecorded++
+    return { slot }
+  })
 
 /** Saves the agent's structured result for `scripts/result-check.mjs`; a missing block is saved as null. */
 const report = ($: EngineInterface, id: string, agent: string, answer: string) =>
@@ -244,29 +276,30 @@ export const register: Register = on => {
   // A spawn: who launched it, what it runs as, on which model.
   on('agent.spawn', async ($, e, next) => {
     const governed = !e.fork && isGoverned(e.subagentType)
+    let slot: { id?: string } | undefined
     if (governed) {
-      const listed = await $.agent.list().catch(() => [])
-      const limits = await read($, limitsAtom)
-      const mission = await read($, missionAtom)
-      const at = await $.clock.now()
-      const out = await flowDenial($, e.subagentType, e.description)
-      // No await between counting and reserving.
-      const live = listed.filter(a => isGoverned(a.type) && isLive(a.status)).length + starting
-      const refused = spawnDenial({ type: e.subagentType, model: e.model, parentModel: e.parentModel, live, limits, approvals: mission?.status === 'running' ? mission.approvals : [], nowMs: at }) ?? out
-      if (refused) {
-        await beat($, e.name || e.description, 'deny', refused)
-        await record($, { type: 'deny', agent: e.subagentType, reason: refused })
-        return { deny: refused }
+      const gate = await admit($, e)
+      if ('refused' in gate) {
+        await beat($, e.name || e.description, 'deny', gate.refused)
+        await record($, { type: 'deny', agent: e.subagentType, reason: gate.refused })
+        return { deny: gate.refused }
       }
-      starting++
+      slot = gate.slot
     }
-    let r: Awaited<ReturnType<typeof next>>
+    let r: Awaited<ReturnType<typeof next>> | undefined
     try {
       r = await next(e)
     } finally {
-      if (governed) starting--
+      if (slot) {
+        const started = r && r.deny === undefined ? r : undefined
+        if (started?.agentId) slot.id = started.agentId
+        else reserved.delete(slot)
+        await oneAtATime(async () => {
+          if (started) await record($, { type: 'spawn', agent: e.subagentType, id: started.agentId, model: started.model, task: e.description })
+          unrecorded--
+        })
+      }
     }
-    if (governed && r.deny === undefined) await record($, { type: 'spawn', agent: e.subagentType, id: r.agentId, model: r.model, task: e.description })
     const now = await $.clock.now()
     if (r.deny !== undefined) {
       await beat($, e.name || e.description, 'deny', `spawn refused: ${r.deny}`)
@@ -293,7 +326,8 @@ export const register: Register = on => {
       await pushStatus($)
     }
     return r
-  }).catch(($, e, next) => next(e))
+    // A gate that fails must not open: an rthk agent is refused out loud, anything else goes on.
+  }).catch(($, e, next) => (!e.fork && isGoverned(e.subagentType) ? { deny: 'rthk: não foi possível conferir as regras deste despacho. Tente de novo; se repetir, rode /rthk:doctor.' } : next(e)))
 
   // Every tool call, in whichever loop: what each agent is doing right now.
   on('tool.call', async ($, e, next) => {
@@ -413,6 +447,8 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const id = e.agentId
+    // An agent that ends before the list ever showed it gives its slot back here.
+    for (const slot of reserved) if (id && slot.id === id) reserved.delete(slot)
     const out = e.usage?.output_tokens ?? 0
     const type = id ? (await read($, agentsAtom)).find(a => a.id === id)?.type : undefined
     if (id && type && REPORTING.has(type)) await report($, id, type, String((e as { answer?: unknown }).answer ?? ''))

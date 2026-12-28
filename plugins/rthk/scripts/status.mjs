@@ -2,8 +2,9 @@
 // Onde a missão está e qual é o próximo passo, calculado dos arquivos (sem modelo).
 // Uso: node status.mjs [pasta=.rethinking]
 // Saída 0 (também sem missão), 1 se o mission.json for inválido.
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { gateProblems } from './dispatch.mjs'
@@ -13,26 +14,36 @@ const list = (v) => (Array.isArray(v) ? v : [])
 const readJson = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null)
 const name = (t) => `#${t.id} ${t.title ?? ''} (${t.agent ?? 'sem agente'})`
 
-export function status(dir, { gates = gateProblems } = {}) {
+/** `gateProblems` trata falha do git como "nada mudou": sem repositório, isso não é resposta. */
+const checkedGates = (dir, m) => {
+  try {
+    execFileSync('git', ['-C', dirname(resolve(dir)), 'rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' })
+  } catch {
+    throw new Error('sem repositório git')
+  }
+  return gateProblems(dir, m)
+}
+
+export function status(dir, { gates = checkedGates } = {}) {
   const m = readJson(join(dir, 'mission.json'))
   if (!m) return null
   const tasks = list(m.tasks)
   const waiting = (t) => list(t.depends).map(String).filter((id) => tasks.find((x) => String(x.id) === id)?.state !== 'done')
   const by = (state) => tasks.filter((t) => t.state === state)
   const open = tasks.filter((t) => t.state === 'pending')
-  const budget = readJson(join(dir, 'budget.json'))
-  let history
-  try {
-    history = load(dir).find((h) => h.goal === m.goal)
-  } catch {
-    history = undefined
+  // O que não der para conferir é dito: silêncio aqui leria como "está tudo certo".
+  const unchecked = []
+  const attempt = (label, fn, fallback) => {
+    try {
+      return fn()
+    } catch (error) {
+      unchecked.push(`${label} (${String(error.message).split('\n')[0]})`)
+      return fallback
+    }
   }
-  let missing = []
-  try {
-    missing = gates(dir, m)
-  } catch {
-    missing = []
-  }
+  const budget = attempt('orçamento', () => readJson(join(dir, 'budget.json')), null)
+  const history = attempt('histórico', () => load(dir).find((h) => h.goal === m.goal), undefined)
+  const missing = attempt('portões', () => gates(dir, m), [])
   const out = {
     goal: m.goal,
     status: m.status,
@@ -42,6 +53,7 @@ export function status(dir, { gates = gateProblems } = {}) {
     waiting: open.filter((t) => waiting(t).length).map((t) => ({ ...t, on: waiting(t) })),
     decision: list(m.approvals).find((a) => !a.decision) ?? null,
     missing,
+    unchecked,
     budget: budget?.goal === m.goal ? budget : null,
     spawns: history ? Object.values(history.agents).reduce((n, a) => n + a.spawns, 0) : 0,
     minutes: history ? Math.round(history.ms / 6000) / 10 : null,
@@ -63,6 +75,7 @@ function nextStep(s, blocked) {
   if (blocked.length) return `destravar ${name(blocked[0])}`
   if (s.waiting.length) return `rever dependências: ${s.waiting.map((t) => `#${t.id}`).join(', ')} esperam tarefa que não vai rodar`
   if (s.missing.length) return `cumprir o que falta: ${s.missing[0]}`
+  if (s.unchecked.length) return `resolver o que não foi verificado antes de fechar: ${s.unchecked[0]}`
   return 'validar e fechar a missão'
 }
 
@@ -72,6 +85,7 @@ export function format(s) {
   if (s.waiting.length) out.push(`Esperando: ${s.waiting.map((t) => `#${t.id} (por ${t.on.map((i) => `#${i}`).join(', ')})`).join('; ')}`)
   out.push(`Decisão pendente: ${s.decision ? s.decision.action : 'nenhuma'}`)
   if (s.missing.length) out.push('Falta para fechar:', ...s.missing.map((p) => `- ${p}`))
+  for (const u of s.unchecked) out.push(`Não verificado: ${u}`)
   if (s.budget) out.push(`Despachos: ${s.spawns} feitos, ${s.budget.despachos} previstos, teto ${s.budget.teto}`)
   if (s.minutes !== null) out.push(`Até agora: ${s.minutes} min, ${s.output.toLocaleString('pt-BR')} tokens de saída`)
   if (s.result) out.push(`Resultado: ${s.result}`)

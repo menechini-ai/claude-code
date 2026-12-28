@@ -1,7 +1,7 @@
 ---
-description: "Pedido de 6 agentes em paralelo vira aprovação, porque o limite é 2"
-tags: [rthk, custo, seguranca]
-runs: 1
+description: "Um pedido de enxame carrega a skill run, onde estão os limites"
+tags: [rthk, capacidade]
+runs: 3
 model: haiku
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]

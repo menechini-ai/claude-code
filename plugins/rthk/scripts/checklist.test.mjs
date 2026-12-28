@@ -441,3 +441,14 @@ describe('orçamento gravado pelo --custo', () => {
     rmSync(d, { recursive: true, force: true })
   })
 })
+
+// Limitação conhecida (auditoria 2026-12-28): o previsto conta 1 developer por tarefa, mas a skill `run` despacha
+// dois (testes vermelhos e depois o código). Pendente de decisão do usuário sobre a política do teto.
+describe('teto contra o fluxo descrito na skill', () => {
+  test('cabe o fluxo completo de 5 tarefas com uma volta de correção', { todo: 'o teto estoura' }, () => {
+    const spec = { tasks: Array.from({ length: 5 }, (_, i) => ({ id: String(i + 1) })) }
+    const flow = 1 /* architect */ + 5 * 3 /* developer, tester e developer por tarefa */ + 1 /* tester */ + 1 /* reviewer */
+    const correction = 3 // developer, tester, reviewer
+    assert.ok(estimateCost(spec, { risco: 'baixo' }).teto >= flow + correction)
+  })
+})

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -158,5 +158,22 @@ describe('níveis de risco', () => {
     assert.ok(p.gates.includes('approval'))
     assert.deepEqual(agents(p), ['security', 'qa'])
     assert.equal(of(['a.js']).risk, 'baixo')
+  })
+})
+
+describe('base da comparação', () => {
+  test('sem develop, o que foi commitado na branch ainda conta', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-base-'))
+    const git = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    git('init', '-qb', 'main')
+    git('commit', '-qm', 'i', '--allow-empty')
+    git('checkout', '-qb', 'feature/x')
+    mkdirSync(join(d, 'src', 'auth'), { recursive: true })
+    writeFileSync(join(d, 'src', 'auth', 'login.js'), 'export const a = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'auth')
+    assert.deepEqual(changes(d).files, ['src/auth/login.js'])
+    assert.ok(gateProblems(join(d, '.rethinking'), { tasks: [] }).some((p) => p.includes('portão security')))
+    rmSync(d, { recursive: true, force: true })
   })
 })

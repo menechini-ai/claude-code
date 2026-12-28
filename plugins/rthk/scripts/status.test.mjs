@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { format, status } from './status.mjs'
 
@@ -44,5 +46,29 @@ describe('estado da missão', () => {
   test('orçamento de outra missão é ignorado', () => {
     const d = at({ goal: 'g', status: 'running', tasks: [] }, { 'budget.json': { goal: 'outra', despachos: 1, teto: 1 } })
     assert.equal(status(d, none).budget, null)
+  })
+})
+
+describe('o que não foi conferido não vira "pode fechar"', () => {
+  const done = { goal: 'g', status: 'running', tasks: [task('1', 'done')] }
+  test('erro nos portões aparece e muda o próximo passo', () => {
+    const s = status(at(done), { gates: () => { throw new Error('registry quebrado') } })
+    assert.match(format(s), /Não verificado: portões \(registry quebrado\)/)
+    assert.doesNotMatch(s.next, /fechar a missão$/)
+  })
+  test('budget.json ilegível é dito pelo nome, não como mission.json', () => {
+    const d = at(done)
+    writeFileSync(join(d, 'budget.json'), '{')
+    assert.match(format(status(d, none)), /Não verificado: orçamento/)
+  })
+  test('fora de um repositório git os portões não passam em silêncio', () => {
+    assert.match(format(status(at(done))), /Não verificado: portões/)
+  })
+  test('mission.json inválido sai com código 1', () => {
+    const d = at(done)
+    writeFileSync(join(d, 'mission.json'), '{')
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./status.mjs', import.meta.url)), d], { encoding: 'utf8' })
+    assert.equal(r.status, 1)
+    assert.match(r.stdout, /mission\.json inválido/)
   })
 })
