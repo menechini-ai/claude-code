@@ -36,7 +36,7 @@ Tarefa pequena (até 2 arquivos, sem mudar interface pública, dados nem CI): fa
 4. Só você escreve o `mission.json`, sempre inteiro com Write; subagente nunca (conferir o diff).
 5. Nunca entregar `done` com item do checklist falhando, nem ajustar a nota. Faltou recurso? A pendência vai com o comando pronto (`pendencias`).
 6. No máximo 2 subagentes ao mesmo tempo e 2 voltas de correção (`notas` tem até 3 entradas).
-7. Merge e `gh pr merge` são só do usuário (o guarda de gitflow bloqueia).
+7. Merge em `main` é só do usuário. O único merge que você faz é o PR para `develop` pelo `scripts/merge-develop.mjs` (passo 8); `gh pr merge` solto o guarda bloqueia.
 Segurança, custo e segredo seguem nas seções abaixo; "o plano não deixou" nunca é motivo para pular uma regra: muda o jeito, não o se.
 
 ## Estado da missão (alimenta o painel)
@@ -84,7 +84,7 @@ Atualize ao criar o plano, a cada mudança de estado de tarefa, de `phase` ou de
 5. **Validar:** o `tester` roda os comandos da seção "Verificação" do projeto (`checklist.mjs --verificacoes`) que cobrem os arquivos tocados, e você registra cada um em `verificacoes` com o resultado real (`ok` ou `falhou`); missão `done` de tipo diferente de `docs` e `prompt` exige a lista, toda em `ok`. Depois: `tester`, `reviewer` e, se houver segredos, rede, comandos ou permissões, `security`. Ordem: `tester` primeiro, depois `reviewer` (que aplica `change-sweep` e `simplify`) e `security` quando couber. Ao `reviewer` e ao `security`, diga o escopo e os `CA`, nunca o que achar. O `reviewer` responde também o teste do nível (`references/nivel.md`) e, com `change-sweep`, os sinais de `anti-slop`. Revisor não cria subagentes. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
 6. **Corrigir:** o reviewer devolve o relatório no formato de `references/review.md` (você grava `review-<carimbo>.md` em `.rethinking/plan/`) e fecha com um veredito. `FAIL-IMPL` volta ao `developer`; `FAIL-DESIGN` volta ao architect para ajustar o passo; `FAIL-SPEC` volta ao portão da spec, com nova aprovação. Achados `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` (e critério `CA` não atendido) contam como falha; confiança `baixa` e `INFO` vão para Pendências (um `CRITICO` de confiança baixa vira decisão). Máximo 2 voltas; depois vira decisão para o usuário. Rode o checklist a cada rodada e anote a nota em `notas`; se a volta não subiu a nota, pare e peça decisão com as notas à vista (`references/resume.md`).
 7. **Conferir o diff** (`git diff`) antes de concluir: só deve haver o esperado. Preencha `requests` (cada pedido explícito do usuário e onde foi atendido; o que ficou de fora entra com o motivo) e rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs"`: ele confere, sem modelo, as ligações da spec, o `mission.json`, a evidência da revisão e o mapa de pedidos. Item que falhou volta a ser corrigido, na ordem de "Corrija primeiro" (o que mais pesa); não entregue com falha e não maquie a nota. Com o checklist ok, rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/attest.mjs"`: ele amarra diff, revisão `PASS`, verificações e checklist; se o diff mudou com a mesma revisão, peça revisão nova ao `reviewer`. O fim da missão (`done`/`partial`) grava as lições em `.rethinking/licoes.jsonl` pelo hook. Subagentes nunca aprovam as próprias ações; quem decide é você (AUTO) ou o usuário (APPROVAL).
-8. **PR (fix, feature, bug):** abra o PR para `develop`, audite com `rthk:pr-audit` e, com `PASS` e CI verde, faça o merge só por `scripts/merge-develop.mjs`: `references/pr.md`. `develop` → `main` o usuário faz.
+8. **PR (fix, feature):** abra o PR para `develop`, audite com `rthk:pr-audit` e, com `PASS` e CI verde, faça o merge só por `scripts/merge-develop.mjs`: `references/pr.md`. `develop` → `main` o usuário faz.
 9. **Entregar** no formato abaixo.
 
 ## Troca de fase (contexto limpo)
@@ -116,4 +116,4 @@ Registre a resposta em `decision`. Sem decisão pendente, não interrompa o usu�
 Tudo concluído: não peça aprovação adicional.
 
 ## Git
-Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o usuário pedir. Nunca faça merge. O plugin traz um guarda que bloqueia commit, merge e push direto em `main` e `develop` e `gh pr merge`.
+Gitflow: trabalhe numa `feature/*` saída de `develop`. Commit, push e PR só quando o usuário pedir, salvo o passo 8 (`fix` e `feature`, autorização permanente em `references/pr.md`). Nunca faça merge por outro caminho. O plugin traz um guarda que bloqueia commit, merge e push direto em `main` e `develop` e `gh pr merge`.

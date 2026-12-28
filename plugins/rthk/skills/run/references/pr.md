@@ -1,6 +1,6 @@
 # PR automático para develop
 
-Vale para missão de tipo `fix`, `feature` ou `bug` (perfil da ficha), depois de o passo 7 (diff conferido) fechar sem pendência. `docs`, `refactor` e `prompt` não abrem PR sozinhos: pergunte antes. O usuário autorizou isto de forma permanente; o limite é fixo:
+Vale para missão de tipo `fix` ou `feature` (perfil da ficha), depois de o passo 7 (diff conferido) fechar sem pendência. `docs`, `refactor` e `prompt` não abrem PR sozinhos: pergunte antes. O usuário autorizou isto de forma permanente; o limite é fixo:
 
 - **`develop`:** o PR é aberto e, se passar, o merge é feito por você, só pelo script abaixo.
 - **`main`:** o PR `develop` → `main` pode ser criado, mas o merge é sempre do usuário. Nunca rode merge com base `main`.
