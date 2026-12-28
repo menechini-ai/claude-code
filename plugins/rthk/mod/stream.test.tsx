@@ -114,6 +114,32 @@ test('a third rthk agent is refused and the mission history records it', async (
   expect(saved.result.status).toBe('done')
 })
 
+test('a task waits for its dependency and the mission stops at its budget', async ($, on) => {
+  const disk = new Map<string, string>([
+    ['.rethinking/mission.json', JSON.stringify({ goal: 'g', status: 'running', tasks: [{ id: '1', state: 'running' }, { id: '2', state: 'pending', depends: ['1'] }] })],
+    ['.rethinking/budget.json', JSON.stringify({ goal: 'g', despachos: 1, teto: 1 })],
+    ['.rethinking/missions/current.json', JSON.stringify({ id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] })],
+  ])
+  const key = (path: string) => path.slice(path.indexOf('.rethinking'))
+  let started = 0
+  baseline(on as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('fs.read', (($: unknown, e: { path: string }) => ({ value: disk.get(key(e.path)) ?? '' })) as never)
+  on('fs.write', (($: unknown, e: { path: string; text: string }) => {
+    disk.set(key(e.path), e.text)
+    return { value: undefined }
+  }) as never)
+  on('agent.spawn', (() => ({ model: 'claude-haiku-5-5', agentId: `x${++started}` })) as never)
+
+  const spawn = (description: string) => $.agent.spawn({ prompt: 'go', description, subagentType: 'rthk:developer', tool_use_id: description } as never)
+  expect(JSON.stringify(await spawn('#2 depois'))).toContain('depende de #1')
+  await spawn('#1 primeiro')
+  expect(JSON.stringify(await spawn('#1 de novo'))).toContain('orçamento da missão estourado')
+  expect(started).toBe(1)
+})
+
 test('a read-only agent cannot write through Bash', async ($, on) => {
   let reached = 0
   baseline(on as never)

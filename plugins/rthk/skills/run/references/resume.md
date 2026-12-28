@@ -41,7 +41,7 @@ No portão da spec, antes de pedir "Aprovar", inclua a linha de custo que o scri
 
 `Despachos previstos: <N> (<a> Sonnet, <b> Haiku); em paralelo: até 2; voltas de correção: até 2.`
 
-A conta do script: Sonnet = 1 `architect` + 1 `developer` por tarefa + 1 `reviewer` (+ 1 `security` se o risco é `alto`); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. `search` não entra (só se faltar contexto). Acima de 8 despachos o script já acrescenta "recomende dividir a missão". Não é orçamento exato: serve para o usuário aprovar sabendo o tamanho.
+A conta do script: Sonnet = 1 `architect` + 1 `developer` por tarefa + 1 `reviewer` (+ 1 `qa` com risco `medio` ou mais, + 1 `security` com `alto` ou mais); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. `search` não entra (só se faltar contexto). Acima de 8 despachos o script já acrescenta "recomende dividir a missão". O `teto` são os previstos + 4 (as duas voltas de correção). O `--custo` grava `.rethinking/budget.json` e o mod recusa o despacho que passar do teto, até o usuário aprovar `orcamento` em `approvals`.
 
 ## Lições entre missões (`licoes.jsonl`)
 

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { checkFicha, checkRequirements, estimateCost, listVerifications, parsePerfil, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run } from './checklist.mjs'
+import { checkFicha, checkRequirements, estimateCost, listVerifications, parsePerfil, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run, saveBudget } from './checklist.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./checklist.mjs', import.meta.url))
 const made = []
@@ -291,7 +291,7 @@ describe('perfil da missão, custo calculado e verificações', () => {
     const spec = parseSpec(SPEC) // 2 tarefas
     const baixo = estimateCost(spec, { tipo: 'feature', risco: 'baixo' })
     assert.deepEqual([baixo.total, baixo.sonnet, baixo.haiku], [7, 4, 3])
-    assert.equal(baixo.linha, 'Despachos previstos: 7 (4 Sonnet, 3 Haiku); em paralelo: até 2; voltas de correção: até 2.')
+    assert.equal(baixo.linha, 'Despachos previstos: 7 (4 Sonnet, 3 Haiku); teto: 11; em paralelo: até 2; voltas de correção: até 2.')
     assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'medio' }).sonnet, 5, 'risco médio soma o qa')
     assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'alto' }).sonnet, 6, 'risco alto soma o qa e o security')
     const grande = parseSpec(`${SPEC}\n- [ ] 3. c\n- [ ] 4. d\n- [ ] 5. e\n`)
@@ -428,5 +428,16 @@ describe('run e linha de comando', () => {
     assert.equal(spawnSync('node', [SCRIPT, d]).status, 1)
     assert.equal(spawnSync('node', [SCRIPT, join(d, 'nao-existe')]).status, 2)
     assert.equal(spawnSync('node', [SCRIPT, '--x']).status, 2)
+  })
+})
+
+describe('orçamento gravado pelo --custo', () => {
+  test('grava o teto com o objetivo da missão; sem mission.json não grava', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-bg-'))
+    assert.equal(saveBudget(d, { total: 7, teto: 11 }), false)
+    writeFileSync(join(d, 'mission.json'), JSON.stringify({ goal: 'g' }))
+    assert.equal(saveBudget(d, { total: 7, teto: 11 }), true)
+    assert.deepEqual(JSON.parse(readFileSync(join(d, 'budget.json'), 'utf8')), { goal: 'g', despachos: 7, teto: 11 })
+    rmSync(d, { recursive: true, force: true })
   })
 })

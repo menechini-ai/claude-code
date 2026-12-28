@@ -199,6 +199,12 @@ Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última có
 
 `tester`, `security` e `pr-audit` têm `Bash`, mas o mod recusa as formas comuns de escrever por ele (redirecionamento, `rm`, `mv`, `sed -i`, `git commit`, instalar pacote). `/tmp` e `/dev/null` passam. É uma rede contra engano, não um sandbox: um script ou `bash -c` escapa.
 
+## Acompanhar e controlar a missão
+
+- `/rthk:status` mostra tarefas liberadas e em espera, decisão pendente, o que falta para fechar, despachos contra o previsto, tempo, tokens e o próximo passo (`scripts/status.mjs`, sem interpretação do modelo).
+- **Dependência:** o mod recusa despachar uma tarefa (descrição `#<id> ...`) enquanto algo em `depends` não está `done`.
+- **Orçamento:** o teto é o número de despachos previstos + 4. Acima dele o mod recusa, até você aprovar `orcamento`.
+
 ## Resultado conferido
 
 `developer`, `tester`, `reviewer`, `security` e `docs` terminam com um bloco JSON (`status`, `files`, `tests`, `unverified`...). O mod o grava em `.rethinking/missions/<id>/resultados/` e registra os comandos Bash desses agentes (uma linha, cortada em 500 caracteres, com o que parece credencial mascarado). `scripts/result-check.mjs` compara: arquivo declarado que não está no diff, comando que não rodou ou `ok` sobre execução que falhou reprovam.

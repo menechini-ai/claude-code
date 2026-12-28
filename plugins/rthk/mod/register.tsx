@@ -6,6 +6,7 @@ import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
 import { docsDenial } from './docs-guard'
+import { BUDGET_FILE, budgetDenial, dependencyDenial, parseBudget, parseFlow, spawnCount } from './flow'
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent } from './history'
 import type { Event } from './history'
@@ -84,6 +85,16 @@ const record = ($: EngineInterface, event: Event) =>
     const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
     if (current && (current.status === 'running' || current.status === 'blocked')) await appendTo($, current.id, [event])
   })
+
+/** Why the mission's own order or budget refuses this spawn. No mission on disk: nothing to hold it to. */
+const flowDenial = async ($: EngineInterface, type: string, description: string) => {
+  const mission = parseFlow(await $.fs.read(MISSION_PATH).catch(() => null))
+  const waiting = dependencyDenial(type, description, mission)
+  if (waiting) return waiting
+  const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+  const spawned = current && current.goal === mission?.goal ? spawnCount(await $.fs.read(`${MISSIONS_DIR}/${current.id}/events.jsonl`).catch(() => '')) : 0
+  return budgetDenial(type, spawned + starting, parseBudget(await $.fs.read(BUDGET_FILE).catch(() => null)), mission)
+}
 
 /** Saves the agent's structured result for `scripts/result-check.mjs`; a missing block is saved as null. */
 const report = ($: EngineInterface, id: string, agent: string, answer: string) =>
@@ -238,9 +249,10 @@ export const register: Register = on => {
       const limits = await read($, limitsAtom)
       const mission = await read($, missionAtom)
       const at = await $.clock.now()
+      const out = await flowDenial($, e.subagentType, e.description)
       // No await between counting and reserving.
       const live = listed.filter(a => isGoverned(a.type) && isLive(a.status)).length + starting
-      const refused = spawnDenial({ type: e.subagentType, model: e.model, parentModel: e.parentModel, live, limits, approvals: mission?.status === 'running' ? mission.approvals : [], nowMs: at })
+      const refused = spawnDenial({ type: e.subagentType, model: e.model, parentModel: e.parentModel, live, limits, approvals: mission?.status === 'running' ? mission.approvals : [], nowMs: at }) ?? out
       if (refused) {
         await beat($, e.name || e.description, 'deny', refused)
         await record($, { type: 'deny', agent: e.subagentType, reason: refused })

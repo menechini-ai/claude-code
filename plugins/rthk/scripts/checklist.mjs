@@ -8,7 +8,7 @@
 //      node checklist.mjs --licoes [termo...] [--json]   (lições das missões anteriores)
 // Saída 0 se todo item aplicável passou, 1 se algum falhou, 2 se o uso estiver errado.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -326,6 +326,9 @@ export function run(dir, { evidence = true } = {}) {
   return { items, nota: max ? Math.round((earned / max) * 100) : null, aplicaveis: applicable.length, ok: applicable.every((i) => !i.problems.length), ordem }
 }
 
+/** Folga do teto para as 2 voltas de correção (developer e revisão de novo em cada uma). */
+const CORRECTION_SLACK = 4
+
 /**
  * Custo previsto de uma missão, calculado das tarefas da spec (não digitado):
  * Sonnet = architect + 1 developer por tarefa + reviewer (+ qa com risco medio ou mais, + security com alto ou mais);
@@ -338,7 +341,21 @@ export function estimateCost(spec, perfil = null) {
   const haiku = tasks + 1
   const total = sonnet + haiku
   const aviso = total > 8 ? ' Passa de 8 despachos: recomende dividir a missão.' : ''
-  return { total, sonnet, haiku, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); em paralelo: até 2; voltas de correção: até 2.${aviso}` }
+  const teto = total + CORRECTION_SLACK
+  return { total, sonnet, haiku, teto, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); teto: ${teto}; em paralelo: até 2; voltas de correção: até 2.${aviso}` }
+}
+
+/** O teto que o mod cobra: fica fora do mission.json para não depender de o lead copiar o número. */
+export function saveBudget(dir, cost) {
+  let goal
+  try {
+    goal = JSON.parse(readFileSync(join(dir, 'mission.json'), 'utf8')).goal
+  } catch {
+    return false
+  }
+  if (typeof goal !== 'string') return false
+  writeFileSync(join(dir, 'budget.json'), JSON.stringify({ goal, despachos: cost.total, teto: cost.teto }))
+  return true
 }
 
 /** Comandos entre crases da seção "Verificação" de um CLAUDE.md ou README. */
@@ -455,6 +472,7 @@ function main(argv) {
     const fichaStamp = stamps(join(dir, 'plan'), 'ficha')[0]
     const perfil = fichaStamp ? parsePerfil(readFileSync(join(dir, 'plan', `ficha-${fichaStamp}.md`), 'utf8')) : null
     const cost = estimateCost(parseSpec(readFileSync(join(dir, 'plan', `spec-${specStamp}.md`), 'utf8')), perfil)
+    saveBudget(dir, cost)
     process.stdout.write(`${json ? JSON.stringify(cost, null, 2) : cost.linha}\n`)
     return 0
   }
