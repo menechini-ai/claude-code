@@ -21,6 +21,7 @@ Pedido para criar ou registrar:
 3. Mostre o resultado; o estado completo sai de `mostrar` (`--json` para JSON).
 
 Se o script disser `projeto ilegível`, mostre a mensagem e pare: não conserte o arquivo.
+Se o script escrever no stderr um aviso sobre a política (`.claude/rthk.json` inválido ou ignorado), mostre o aviso ao usuário.
 
 ## Delegar um objetivo
 

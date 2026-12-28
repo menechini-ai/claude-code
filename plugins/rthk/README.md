@@ -93,7 +93,7 @@ node plugins/rthk/scripts/project.mjs delegacao-missao d1 --spec .rethinking/pla
 node plugins/rthk/scripts/project.mjs delegacao-estado d1 verifying   # ou blocked, done (--evidencia), dropped
 ```
 
-`delegar` aceita ainda `--escopo`, `--restricao`, `--depende` e `--entrega`. Teto de despachos estourado gera aviso e pede a sua aprovação.
+`delegar` aceita ainda `--escopo`, `--restricao`, `--depende` e `--entrega`. Teto de despachos estourado gera aviso e pede a sua aprovação. `verification`, `tools` e `deliverables` (`--entrega`) ficam registrados na delegação, mas nenhum código os lê.
 
 | Owner | O que cobre | Escreve código |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ node plugins/rthk/scripts/project.mjs delegacao-estado d1 verifying   # ou block
 | `research` | pesquisa e produto | não |
 | `infrastructure` | CI, deploy, nuvem, confiabilidade | sim |
 
-Quem escreve código só mexe nos arquivos do escopo do owner (os caminhos das lentes, em `registry.json`).
+Para o owner que escreve código, o escopo (os caminhos das lentes em `registry.json` mais o `--escopo` da delegação) é conferido só nos `arquivos:` declarados na spec, ao gerar a missão; a escrita em si não é conferida. `arquivos:` separa por vírgula. O `missionId` da delegação só é preenchido por `init --importar` (vale a missão mais nova). Uma nova tentativa da mesma delegação gera o mesmo `goal`, então o painel pode mostrar resultados do opencode da tentativa anterior (limitação conhecida).
 
 ### Política (`.claude/rthk.json`)
 
@@ -123,6 +123,9 @@ Opcional. Sem o arquivo valem os padrões: `autonomy` 1, 12 despachos por delega
 - Apertar é livre. Afrouxar (subir `autonomy` ou o teto, `add` de caminho) só vale com uma entrada em `approvals` com o mesmo valor; os ids são `autonomy`, `dispatchesPerDelegation` e `owners.<nome>`.
 - `retries` aceita 1 ou 2. Valor inválido cai no padrão, com aviso: confira com `politica`.
 - `autonomy` 0 pede aprovação também antes da missão e do merge.
+- `autonomy` 2 só vale com aprovação, mas se comporta como 1: só o 0 tem efeito, pelo texto da skill.
+- `rthk.json` ilegível ou inválido cai no padrão, que pode ser mais frouxo do que o pretendido; o aviso sai no stderr e a skill o mostra ao usuário.
+- `approvals` é declarado no próprio `rthk.json`, sem outra verificação: em repositório clonado, confira o arquivo antes de confiar na política.
 
 ## Agentes
 
@@ -309,7 +312,7 @@ O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spaw
 
 ## Evals
 
-Casos de teste de comportamento em `plugins/rthk/evals/` (39 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+Casos de teste de comportamento em `plugins/rthk/evals/` (41 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
 
 ```bash
 claude plugin eval plugins/rthk --ablation none --no-publish
@@ -317,13 +320,13 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
-- **Gasto:** uma rodada completa são 41 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- **Gasto:** uma rodada completa são 43 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
 - Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
-- `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod e `projeto-registra-objetivo`, `projeto-delega-objetivo` e `projeto-delega-retomada` rodam o script (e `projeto-delega-missao-viva` confere que não roda): rode os cinco com `--allow-tools Bash`.
-- Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece.
+- `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod e `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-retomada`, `projeto-delega-fechar` e `projeto-politica-invalida` rodam o script (e `projeto-delega-missao-viva` confere que não roda): rode os sete com `--allow-tools Bash`.
+- Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
-- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`.
+- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`.
 
 ## Testes
 

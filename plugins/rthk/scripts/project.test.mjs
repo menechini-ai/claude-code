@@ -597,6 +597,18 @@ describe('project.mjs: delegação', () => {
     assert.equal(gerarMissao(d).tasks.length, 8)
   })
 
+  test('T5: arquivo com espaço ou ; na lista de arquivos sai 1 e manda separar por vírgula', () => {
+    const d = comDelegacao({ extra: ['--escopo', 'src/api/**'] })
+    for (const files of ['src/api/a.js docs/nota.md', 'src/api/a.js;docs/nota.md']) {
+      spec(d, { tasks: [{ files }] })
+      const antes = retrato(d)
+      const r = pedirMissao(d)
+      assert.equal(r.status, 1, `${files}: ${r.stdout}${r.stderr}`)
+      assert.match(r.stderr, /vírgula/)
+      assert.deepEqual(retrato(d), antes, files)
+    }
+  })
+
   test('T5: dependência não done e outra missão viva saem 1 sem gravar', () => {
     const d = comDelegacao()
     ok(d, ...argsDelegar({ extra: ['--depende', 'd1'] }))
@@ -685,6 +697,18 @@ describe('project.mjs: delegação', () => {
     const saida = ok(d, 'mostrar')
     assert.match(saida, /\bd1\b[^\n]*\bactive\b/)
     assert.ok(saida.includes(MISSAO_ID))
+  })
+
+  test('T8: reimportar missão antiga não volta o missionId da delegação', () => {
+    const d = delegacaoImportada()
+    const ANTIGA = '20260102090000'
+    mkdirSync(join(dot(d), 'missions', ANTIGA), { recursive: true })
+    writeFileSync(join(dot(d), 'missions', ANTIGA, 'mission.json'), JSON.stringify({ goal: 'missão antiga', status: 'done', tasks: [], delegationId: 'd1' }))
+
+    ok(d, 'init', '--importar')
+
+    assert.equal(delegacao(d).missionId, MISSAO_ID)
+    assert.deepEqual(mostrar(d).missions.map((m) => m.id).sort(), [ANTIGA, MISSAO_ID])
   })
 
   test('T9: reimportar mission.json ilegível mantém o delegationId', () => {
