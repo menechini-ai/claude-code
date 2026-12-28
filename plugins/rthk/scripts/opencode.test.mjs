@@ -510,6 +510,28 @@ describe('T18: máscara cobre flags longas, aspas, variáveis, mysql, cookie e U
   })
 })
 
+describe('T18: máscara cobre Authorization com qualquer esquema e limita quantificadores', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  const shell = (command) => toolEv('shell', { command })
+  test('mascara o valor inteiro até a aspa e corta a linha antes das regex', { timeout: 5000 }, () => {
+    const stdout = [
+      shell('curl -H "Authorization: Token 9944b09199c62bcf" https://x'),
+      shell('curl -H "Proxy-Authorization: ApiKey abc123" https://x'),
+    ].join('') + textEv('ok')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    assert.deepEqual(r.log, [
+      'shell curl -H "Authorization: ***" https://x',
+      'shell curl -H "Proxy-Authorization: ***" https://x',
+    ])
+
+    const inicio = Date.now()
+    const long = classify({ code: 0, stdout: `${shell('key'.repeat(700))}${textEv('ok')}`, stderr: '' })
+    assert.equal(long.log[0].length, 120)
+    assert.ok(Date.now() - inicio < 1000, `demorou ${Date.now() - inicio}ms`)
+  })
+})
+
 describe('--discard arquiva o patch em plan/arquivo', () => {
   const root = mkdtempSync(join(tmpdir(), 'rthk-arq-'))
   after(() => rmSync(root, { recursive: true, force: true }))

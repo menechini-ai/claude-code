@@ -958,6 +958,16 @@ describe('project.mjs: delegação', () => {
     assert.deepEqual(nova.approvals, m.approvals)
   })
 
+  test('tarefa removida do plano descarta approvals anteriores', () => {
+    const d = comDelegacao()
+    spec(d, { tasks: tarefas(3) })
+    const m = missaoAndada(d)
+    writeFileSync(missionFile(d), JSON.stringify(m))
+    spec(d, { tasks: tarefas(2) })
+
+    assert.deepEqual(gerarMissao(d).approvals, [])
+  })
+
   test('título trocado ou tarefa nova descarta approvals anteriores', () => {
     for (const caso of ['nova', 'título']) {
       const [d, m] = comTarefaDone()

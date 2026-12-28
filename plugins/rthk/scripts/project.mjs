@@ -531,6 +531,10 @@ function delegacaoMissao(dir, id, arquivo) {
       }
       return { id: t.id, title: t.title, agent, state, depends: t.depends }
     })
+    const idsNovos = new Set(tasks.map((t) => t.id))
+    for (const idAnterior of tarefasAnteriores.keys()) {
+      if (!idsNovos.has(idAnterior)) mudou = true
+    }
     missao = {
       goal: umaLinha(`${id}: ${d.outcome}`).slice(0, 160),
       status: 'running',
