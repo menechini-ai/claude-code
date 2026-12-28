@@ -447,6 +447,9 @@ function conferirEscopo(tasks, escopos) {
   for (const t of tasks) {
     if (!t.files.length) throw new Falha(`tarefa ${t.id} sem arquivo`)
     for (const f of t.files) {
+      if (/[\s;]/.test(f)) {
+        throw new Falha(`tarefa ${t.id}: arquivo "${umaLinha(f)}" tem espaço ou ";": em arquivos: vão só caminhos, separados por vírgula (sem anotação como "(novo)")`)
+      }
       const relativo = !isAbsolute(f) && !f.split(/[\\/]/).includes('..')
       if (!relativo || !globs.every((escopo) => escopo.some((g) => g.test(f)))) {
         throw new Falha(`tarefa ${t.id}: arquivo fora do escopo: ${umaLinha(f)}`)
