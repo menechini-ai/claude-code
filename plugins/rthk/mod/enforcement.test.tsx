@@ -331,3 +331,40 @@ test('a task with a pending worktree cannot be written as done', async ($, on) =
   expect(await write('running', 'done')).toBe(undefined)
   expect(w.toolCalls()).toBe(1)
 })
+
+const PANE_PROPS = { title: 'Rethinking', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+const stampOf = (ms: number) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 14)
+const closedMission = (taskState: string) => mission({ goal: 'Pesquisa', tasks: [{ id: '7', title: 'Spec pesquisa web', state: taskState }] })
+const panelFiles = (taskState: string) => ({
+  [M]: closedMission(taskState),
+  '.rethinking/missions/current.json': { id: stampOf(NOW - 10_000), goal: 'Pesquisa', status: 'running', tasks: { '7': taskState }, decided: [] },
+  '.rethinking/plan/tarefa-7.resultado.json': { id: '7', agent: 'developer', tools: 27, at: NOW - 4000, endedAt: NOW, status: 'done', ok: false, fallback: true, files: ['src/a.ts'], text: 'falhou' },
+})
+const mountPanel = ($: any) =>
+  $.ui.mount({ plugin: 'rthk', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PANE_PROPS, viewport: { columns: 72, rows: 60 } })
+
+test('the panel hides an opencode failure whose task is already done', async ($, on) => {
+  world(on, panelFiles('done'))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).not.toContain('[opencode]')
+  expect(drawn).not.toContain('falhou: fallback para o developer')
+  expect(drawn).not.toContain('27×')
+  await ui.unmount()
+})
+
+test('the panel shows a failed opencode task in another state and drops the row when the task becomes done', async ($, on) => {
+  const w = world(on, panelFiles('running'))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  const shown = JSON.stringify(await ui.drawn())
+  expect(shown).toContain('[opencode]')
+  expect(shown).toContain('27×')
+  w.disk.set(M, JSON.stringify(closedMission('done')))
+  await ui.press({ key: 'refresh' })
+  const after = JSON.stringify(await ui.drawn())
+  expect(after).not.toContain('[opencode]')
+  expect(after).not.toContain('27×')
+  await ui.unmount()
+})

@@ -6,10 +6,22 @@ import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
 import { docsDenial } from './docs-guard'
-import { BUDGET_FILE, budgetDenial, dependencyDenial, isOpen, parseBudget, parseFlow, spawnCount } from './flow'
+import { BUDGET_FILE, budgetDenial, dependencyDenial, isOpen, parseBudget, parseFlow, spawnCount, taskIdOf } from './flow'
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent, startOf } from './history'
 import type { Event } from './history'
+import {
+  doneRecordDenial,
+  doneTaskIds,
+  fenceDenial,
+  isolationDenial,
+  isWorktreeCwd,
+  isWriter,
+  parseTaskRecord,
+  taskRecordPath,
+  worktreePath,
+  writerDenial,
+} from './isolation'
 import { projectDenial } from './project-guard'
 import { readOnlyDenial } from './readonly'
 import { REPORTING, resultBlock, safeCommand } from './result'
@@ -106,12 +118,25 @@ const record = ($: EngineInterface, event: Event) =>
     if (current && (current.status === 'running' || current.status === 'blocked')) await appendTo($, current.id, [event])
   })
 
+const readTaskRecord = async ($: EngineInterface, id: string) =>
+  parseTaskRecord(await $.fs.read(await inProject($, taskRecordPath(id))).catch(() => null))
+
+/** A mission.json mark done on a task that still has a pending worktree record is refused. */
+const worktreeDoneDenial = async ($: EngineInterface, content: unknown): Promise<string | undefined> => {
+  const ids = doneTaskIds(content)
+  if (ids.length === 0) return undefined
+  const records = new Map<string, unknown>()
+  for (const id of ids) records.set(id, await $.fs.read(await inProject($, taskRecordPath(id))).catch(() => null))
+  return doneRecordDenial(content, records)
+}
+
 /**
  * Every rule an rthk spawn is held to, read from disk at the moment of the spawn. Refused: the reason.
- * Admitted: the slot it took. No mission on disk means no order and no budget to hold it to.
+ * Admitted: the slot it took, and the worktree cwd when the task has a record of this mission.
+ * No mission on disk means no order and no budget to hold it to.
  */
 const admit = ($: EngineInterface, e: { subagentType: string; description: string; model?: string; parentModel: string }) =>
-  oneAtATime(async (): Promise<{ refused: string } | { slot: { id?: string } }> => {
+  oneAtATime(async (): Promise<{ refused: string } | { slot: { id?: string }; cwd?: string }> => {
     const text = await $.fs.read(await inProject($, MISSION_PATH)).catch(() => null)
     const mission = parseFlow(text)
     if (typeof text === 'string' && text.trim() && !mission) return { refused: 'rthk: mission.json inválido, então não dá para conferir dependência nem orçamento. Reescreva o arquivo inteiro com Write.' }
@@ -132,10 +157,26 @@ const admit = ($: EngineInterface, e: { subagentType: string; description: strin
     const approvals = isOpen(mission) && Array.isArray(mission?.approvals) ? (mission.approvals as Approval[]) : []
     const refused = spawnDenial({ type: e.subagentType, model: e.model, parentModel: e.parentModel, live, limits, approvals, nowMs: at })
     if (refused) return { refused }
+    const id = taskIdOf(e.description)
+    const goal = typeof mission?.goal === 'string' ? mission.goal : undefined
+    const record = id !== undefined && goal !== undefined ? await readTaskRecord($, id) : null
+    const matched = record && record.id === id && record.goal === goal ? record : null
+    if (isWriter(e.subagentType)) {
+      const liveWriters = (listed as { type?: string; status?: string; cwd?: string }[])
+        .filter(a => isLive(String(a.status)) && isWriter(a.type))
+        .map(a => ({ hasRecord: isWorktreeCwd(a.cwd) }))
+      const blocked = writerDenial(e.subagentType, matched !== null, liveWriters)
+      if (blocked) return { refused: blocked }
+    }
+    let cwd: string | undefined
+    if (matched && id !== undefined) {
+      const root = await $.session.root().catch(() => '')
+      if (root) cwd = worktreePath(root, id)
+    }
     const slot = {}
     reserved.add(slot)
     unrecorded++
-    return { slot }
+    return { slot, ...(cwd ? { cwd } : {}) }
   })
 
 /** Saves the agent's structured result for `scripts/result-check.mjs`; a missing block is saved as null. */
@@ -211,14 +252,21 @@ const syncOpencode = async ($: EngineInterface) => {
   const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
   if (!current) return
   const start = startOf(current.id)
+  const tasks = (await read($, missionAtom))?.tasks ?? []
+  const doneIds = new Set(tasks.filter(t => t.state === 'done').map(t => t.id))
   // Before drawing: task ids repeat across missions, so a new row would inherit the old one's files and result.
+  // A failed opencode attempt whose task is already done also leaves the pane.
   await update($, agentsAtom, list => {
-    const next = list.filter(a => !a.id.startsWith('opencode-') || a.startedAt >= start)
-    return next.length === list.length ? list : next
+    const next = list.filter(a => {
+      if (!a.id.startsWith('opencode-')) return true
+      if (a.startedAt < start) return false
+      const id = a.id.slice('opencode-'.length)
+      return !(doneIds.has(id) && isFailed(a.status))
+    })
+    return JSON.stringify(next) === JSON.stringify(list) ? list : next
   })
   const entries = await $.fs.list(await inProject($, PLAN_DIR)).catch(() => [])
   const now = await $.clock.now()
-  const tasks = (await read($, missionAtom))?.tasks ?? []
   for (const e of entries) {
     if (!/^tarefa-[\w.-]+\.resultado\.json$/.test(e.name)) continue
     const text = await $.fs.read(await inProject($, `${PLAN_DIR}/${e.name}`)).catch(() => null)
@@ -226,8 +274,10 @@ const syncOpencode = async ($: EngineInterface) => {
     try {
       raw = typeof text === 'string' ? (JSON.parse(text) as OpencodeRun) : null
     } catch {}
-    const row = raw && raw.at >= start && opencodeAgent(raw, now, tasks.find(t => t.id === raw?.id)?.title)
+    const task = raw ? tasks.find(t => t.id === raw?.id) : undefined
+    const row = raw && raw.at >= start && opencodeAgent(raw, now, task?.title)
     if (!row) continue
+    if (task?.state === 'done' && row.patch.status === 'failed') continue
     const seen: { before?: Agent } = {}
     const agents = await update($, agentsAtom, cur => {
       seen.before = cur.find(a => a.id === row.id)
@@ -298,6 +348,7 @@ export const register: Register = on => {
   on('agent.spawn', async ($, e, next) => {
     const governed = !e.fork && isGoverned(e.subagentType)
     let slot: { id?: string } | undefined
+    let cwd: string | undefined
     if (governed) {
       const gate = await admit($, e)
       if ('refused' in gate) {
@@ -306,10 +357,11 @@ export const register: Register = on => {
         return { deny: gate.refused }
       }
       slot = gate.slot
+      cwd = gate.cwd
     }
     let r: Awaited<ReturnType<typeof next>> | undefined
     try {
-      r = await next(e)
+      r = await next(cwd ? ({ ...e, cwd } as typeof e) : e)
     } finally {
       if (slot) {
         const started = r && r.deny === undefined ? r : undefined
@@ -357,12 +409,24 @@ export const register: Register = on => {
     const who = e.agentId
     const now = await $.clock.now()
     // The docs agent is held to Markdown and .env.example, read-only agents cannot write through Bash,
-    // and no subagent writes the project files.
+    // no subagent writes the project files, and an rthk worktree agent only edits inside it or in /tmp.
     const type = who ? (await read($, agentsAtom)).find(a => a.id === who)?.type : undefined
-    let refused = docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ?? readOnlyDenial(type, e.tool, input.command) ?? projectDenial(who, e.tool, input)
-    if (!refused && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
-      const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
-      if (current) refused = doneDenial(input.content, await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/qa.json`)).catch(() => null))
+    const listedAgent =
+      who && (e.tool === 'Edit' || e.tool === 'Write')
+        ? ((await $.agent.list().catch(() => [])) as { id: string; cwd?: string }[]).find(a => a.id === who)
+        : undefined
+    let refused =
+      docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ??
+      readOnlyDenial(type, e.tool, input.command) ??
+      fenceDenial(listedAgent?.cwd, e.tool, input) ??
+      isolationDenial(e.tool, input) ??
+      projectDenial(who, e.tool, input)
+    if (!refused && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
+      refused = await worktreeDoneDenial($, input.content)
+      if (!refused && !who) {
+        const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
+        if (current) refused = doneDenial(input.content, await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/qa.json`)).catch(() => null))
+      }
     }
     if (refused) {
       await beat($, nameOf(await read($, agentsAtom), who ?? ''), 'deny', refused)
