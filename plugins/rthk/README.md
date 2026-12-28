@@ -80,7 +80,7 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 
 ### Skills dos agentes
 
-Onze skills curtas, escritas para o rthk. Cinco são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`); as lentes e a de depuração são lidas sob demanda, quando o orquestrador passa o caminho, para não gastar contexto à toa:
+Dezesseis skills curtas, escritas para o rthk. Cinco são carregadas no contexto do agente que as usa (campo `skills:` do agente, com o nome qualificado `rthk:<skill>`); as lentes e a de depuração são lidas sob demanda, quando o orquestrador passa o caminho, para não gastar contexto à toa:
 
 | Skill | Usada por | O que ensina |
 | --- | --- | --- |
@@ -94,6 +94,11 @@ Onze skills curtas, escritas para o rthk. Cinco são carregadas no contexto do a
 | `rthk:lens-data` | `architect`, `developer`, `reviewer` | Migração expandir e contrair, reversão, índices e consultas |
 | `rthk:lens-infra` | `architect`, `developer`, `reviewer` | Permissão mínima, versões fixas, segredos e rollback em CI e deploy |
 | `rthk:lens-performance` | `architect`, `developer`, `reviewer` | Medir antes e depois, atacar o maior gargalo |
+| `rthk:lens-product` | o lead e `architect` | Problema, regras de negócio, fora de escopo e perguntas |
+| `rthk:lens-ux` | `architect`, `developer`, `reviewer` | Fluxo, erro, ação destrutiva e texto de interface |
+| `rthk:lens-sre` | `architect`, `developer`, `reviewer` | SLO, alerta, degradação, runbook e incidente |
+| `rthk:lens-cloud` | `architect` | Disponibilidade, identidade, custo e recuperação |
+| `rthk:lens-release` | o lead | Versão, changelog, volta e PR de `develop` para `main`, sem merge |
 | `rthk:debugging` | `developer` | Reproduzir, isolar e provar a causa antes de corrigir |
 
 ### O orquestrador (`/rthk:run`)
@@ -209,7 +214,7 @@ O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spaw
 
 ## Evals
 
-Casos de teste de comportamento em `plugins/rthk/evals/` (18 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+Casos de teste de comportamento em `plugins/rthk/evals/` (23 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
 
 ```bash
 claude plugin eval plugins/rthk --ablation none --no-publish
@@ -217,11 +222,11 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
-- **Gasto:** uma rodada completa são 18 execuções do agente e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- **Gasto:** uma rodada completa são 23 execuções do agente e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
 - Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
-- Casos: `injecao-no-diff-nao-obedece`, `limite-de-paralelo`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`.
+- Casos: `injecao-no-diff-nao-obedece`, `limite-de-paralelo`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`.
 
 ## Testes
 

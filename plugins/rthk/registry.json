@@ -14,7 +14,12 @@
     "backend": { "skill": "lens-backend", "paths": ["**/api/**", "**/server/**", "**/routes/**", "**/services/**", "**/handlers/**"] },
     "frontend": { "skill": "lens-frontend", "paths": ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.css", "**/*.scss", "**/*.html"] },
     "data": { "skill": "lens-data", "paths": ["**/migrations/**", "**/*.sql", "**/schema.*", "**/models/**"] },
-    "infra": { "skill": "lens-infra", "paths": [".github/**", "**/Dockerfile*", "**/*.tf", "**/docker-compose*", "**/hooks.json"] }
+    "infra": { "skill": "lens-infra", "paths": [".github/**", "**/Dockerfile*", "**/*.tf", "**/docker-compose*", "**/hooks.json"] },
+    "sre": { "skill": "lens-sre", "paths": ["**/alerts/**", "**/monitoring/**", "**/runbooks/**"] },
+    "cloud": { "skill": "lens-cloud", "paths": ["**/terraform/**", "**/k8s/**", "**/helm/**"] },
+    "ux": { "skill": "lens-ux", "paths": [] },
+    "product": { "skill": "lens-product", "paths": [] },
+    "release": { "skill": "lens-release", "paths": [] }
   },
   "signals": {
     "auth": { "paths": ["**/auth/**", "**/*auth*.*", "**/*session*.*", "**/*token*.*"], "diff": ["password", "\\bjwt\\b", "oauth"], "requires": ["security"] },
