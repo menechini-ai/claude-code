@@ -13,3 +13,4 @@ Um mod é o módulo de hooks de um plugin: TypeScript que o Claude Code carrega 
 - Os tipos de `claude-code` ficam em `plugins/<nome>/.claude-plugin/types/`. O Claude Code os gera ao carregar o plugin de uma pasta (`--plugin-dir`); não são versionados.
 - Um mod importa só arquivos do próprio plugin e `claude-code`.
 - Depois de mudar um mod, rode `claude plugin validate plugins/<nome>` e `claude plugin test plugins/<nome>`.
+- Todo estado que o painel lê do disco é filtrado pela missão atual e tem teste com sobra de missão anterior.

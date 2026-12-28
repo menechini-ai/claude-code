@@ -8,7 +8,7 @@ import { demoData } from './demo'
 import { docsDenial } from './docs-guard'
 import { BUDGET_FILE, budgetDenial, dependencyDenial, isOpen, parseBudget, parseFlow, spawnCount } from './flow'
 import { isGoverned, spawnDenial } from './governance'
-import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent } from './history'
+import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent, startOf } from './history'
 import type { Event } from './history'
 import { projectDenial } from './project-guard'
 import { readOnlyDenial } from './readonly'
@@ -205,8 +205,17 @@ const PLAN_DIR = '.rethinking/plan'
 /**
  * Shows each opencode task as an agent row (`opencode:developer`, like `rthk:architect`). opencode runs as a
  * process behind `scripts/opencode.mjs`, so the engine does not list it: the script's result file is the source.
+ * Only the current mission's runs are drawn; result files of earlier missions stay on disk, unread by the pane.
  */
 const syncOpencode = async ($: EngineInterface) => {
+  const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
+  if (!current) return
+  const start = startOf(current.id)
+  // Before drawing: task ids repeat across missions, so a new row would inherit the old one's files and result.
+  await update($, agentsAtom, list => {
+    const next = list.filter(a => !a.id.startsWith('opencode-') || a.startedAt >= start)
+    return next.length === list.length ? list : next
+  })
   const entries = await $.fs.list(await inProject($, PLAN_DIR)).catch(() => [])
   const now = await $.clock.now()
   const tasks = (await read($, missionAtom))?.tasks ?? []
@@ -217,7 +226,7 @@ const syncOpencode = async ($: EngineInterface) => {
     try {
       raw = typeof text === 'string' ? (JSON.parse(text) as OpencodeRun) : null
     } catch {}
-    const row = raw && opencodeAgent(raw, now, tasks.find(t => t.id === raw?.id)?.title)
+    const row = raw && raw.at >= start && opencodeAgent(raw, now, tasks.find(t => t.id === raw?.id)?.title)
     if (!row) continue
     const seen: { before?: Agent } = {}
     const agents = await update($, agentsAtom, cur => {

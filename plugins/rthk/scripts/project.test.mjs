@@ -7,7 +7,7 @@ import { join, relative } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { run as checklist } from './checklist.mjs'
+import { checkMission, run as checklist } from './checklist.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./project.mjs', import.meta.url))
 const dirs = []
@@ -435,5 +435,417 @@ describe('project.mjs', () => {
 
     assert.deepEqual(codigos.sort(), [0, 1])
     assert.deepEqual(readdirSync(projects(d)).sort(), ['current.json', projectId(d)])
+  })
+})
+
+describe('project.mjs: delegação', () => {
+  const dot = (d) => join(d, '.rethinking')
+  const missionFile = (d) => join(dot(d), 'mission.json')
+  const delegacaoFile = (d, id = 'd1') => join(projects(d), projectId(d), 'delegations', `${id}.json`)
+  const delegacao = (d, id) => readJson(delegacaoFile(d, id))
+
+  const comObjetivo = () => {
+    const d = novoProjeto()
+    ok(d, 'objetivo', 'pedidos pela API', '--pronto', 'rota responde')
+    return d
+  }
+  const argsDelegar = ({ objetivo = 'o1', owner = 'backend', resultado = 'rota de pedidos', extra = [] } = {}) => [
+    'delegar', objetivo, '--owner', owner, '--resultado', resultado,
+    '--criterio', 'lista os pedidos', '--prova', 'node --test', ...extra,
+  ]
+  const comDelegacao = (opcoes) => {
+    const d = comObjetivo()
+    ok(d, ...argsDelegar(opcoes))
+    return d
+  }
+
+  const tarefas = (n) => Array.from({ length: n }, (_, i) => ({ files: `src/api/pedidos${i + 1}.js`, depends: i ? String(i) : 'nada' }))
+  const SPEC = '.rethinking/plan/spec-202601010900.md'
+  /** Grava a spec em `file` (relativo à raiz) e devolve o caminho. */
+  const spec = (d, { file = SPEC, status = 'confirmada pelo usuário', id = 'd1', tasks = tarefas(2) } = {}) => {
+    const linhas = tasks.map((t, i) => `- [ ] ${i + 1}. Passo ${i + 1}.${t.files ? ` — arquivos: ${t.files}` : ''} — depende de: ${t.depends ?? 'nada'} — entrega: passo`)
+    mkdirSync(join(d, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(join(d, file), ['# Spec', '', `- Status: ${status}`, ...(id ? [`- Delegação: ${id}`] : []), '', '## Tarefas', ...linhas, ''].join('\n'))
+    return file
+  }
+  const pedirMissao = (d, id = 'd1', file = SPEC) => run(d, 'delegacao-missao', id, '--spec', file)
+  const gerarMissao = (d, id = 'd1', file = SPEC) => JSON.parse(ok(d, 'delegacao-missao', id, '--spec', file))
+
+  const recusa = (d, caso, args, status) => {
+    const antes = retrato(d)
+    const r = run(d, ...args)
+    if (status === undefined) assert.notEqual(r.status, 0, `${caso}: ${r.stdout}`)
+    else assert.equal(r.status, status, `${caso}: ${r.stdout}${r.stderr}`)
+    assert.deepEqual(retrato(d), antes, caso)
+  }
+  const recusaMissao = (d, caso, id = 'd1', file = SPEC) => recusa(d, caso, ['delegacao-missao', id, '--spec', file], 1)
+
+  const politica = (d, autonomy) => {
+    mkdirSync(join(d, '.claude'), { recursive: true })
+    const approvals = [{ id: 'autonomy', value: autonomy, decision: 'approved', at: '2026-01-01' }]
+    writeFileSync(join(d, '.claude', 'rthk.json'), JSON.stringify({ autonomy, approvals }))
+  }
+
+  test('T3: delegar cria delegations/d1.json com os campos da seção 3', () => {
+    const d = comObjetivo()
+    ok(d, ...argsDelegar({ extra: ['--criterio', 'responde 404', '--prova', 'curl', '--escopo', 'src/api/**', '--restricao', 'sem dependência nova', '--entrega', 'rota'] }))
+
+    const { attempts, evidence, ...campos } = delegacao(d)
+    assert.deepEqual(campos, {
+      schema: 1,
+      id: 'd1',
+      objective: 'o1',
+      outcome: 'rota de pedidos',
+      owner: 'backend',
+      scope: ['src/api/**'],
+      constraints: ['sem dependência nova'],
+      criteria: [{ id: 'CA1', text: 'lista os pedidos', proof: 'node --test' }, { id: 'CA2', text: 'responde 404', proof: 'curl' }],
+      depends: [],
+      tools: ['architect', 'developer'],
+      deliverables: ['rota'],
+      verification: ['test', 'review'],
+      autonomy: 1,
+      limits: { subtasks: 8, attempts: 2, dispatches: 12 },
+      state: 'proposed',
+      missionId: null,
+    })
+
+    ok(d, ...argsDelegar({ extra: ['--depende', 'd1'] }))
+    assert.deepEqual(delegacao(d, 'd2').depends, ['d1'])
+  })
+
+  test('T3: delegar recusa referência inexistente, objetivo fechado e critério sem prova sem gravar', () => {
+    const d = comDelegacao()
+    ok(d, 'objetivo', 'fechado', '--pronto', 'c')
+    ok(d, 'objetivo-estado', 'o2', 'done', '--evidencia', 'e')
+
+    for (const [caso, args] of [
+      ['owner inexistente', argsDelegar({ owner: 'vendas' })],
+      ['objetivo inexistente', argsDelegar({ objetivo: 'o9' })],
+      ['dependência inexistente', argsDelegar({ extra: ['--depende', 'd9'] })],
+      ['objetivo fechado', argsDelegar({ objetivo: 'o2' })],
+      ['nenhuma prova', ['delegar', 'o1', '--owner', 'backend', '--resultado', 'r', '--criterio', 'c']],
+      ['critério a mais', argsDelegar({ extra: ['--criterio', 'sem prova'] })],
+    ]) recusa(d, caso, args)
+  })
+
+  test('T4: delegacao-missao imprime um mission.json que passa em checkMission e não o grava', () => {
+    const d = comDelegacao({ resultado: 'resultado longo '.repeat(20) })
+    spec(d)
+
+    const m = gerarMissao(d)
+
+    assert.ok(m.goal.startsWith('d1: resultado longo'), m.goal)
+    assert.ok(m.goal.length <= 160, `goal com ${m.goal.length} caracteres`)
+    assert.equal(m.status, 'running')
+    assert.equal(m.phase, 'vermelho')
+    assert.equal(m.projectId, projectId(d))
+    assert.equal(m.delegationId, 'd1')
+    assert.deepEqual(m.approvals, [])
+    assert.deepEqual(m.tasks.map((t) => t.agent), ['developer', 'developer'])
+    assert.equal(existsSync(missionFile(d)), false)
+    assert.deepEqual(checkMission(m).problems, [])
+    assert.equal(delegacao(d).state, 'active')
+  })
+
+  test('T4: owner que não escreve usa o primeiro agente e não confere escopo; mission.json fechado fica intocado', () => {
+    const d = comDelegacao({ owner: 'quality' })
+    spec(d, { tasks: [{ files: 'qualquer/lugar.js' }] })
+    const fechada = JSON.stringify({ goal: 'antiga', status: 'done', tasks: [] })
+    writeFileSync(missionFile(d), fechada)
+
+    assert.deepEqual(gerarMissao(d).tasks.map((t) => t.agent), ['tester'])
+    assert.equal(readFileSync(missionFile(d), 'utf8'), fechada)
+  })
+
+  for (const autonomy of [0, 1, 2]) {
+    test(`T5: com autonomy ${autonomy}, spec sem confirmação, sem a delegação ou fora de plan/ sai 1 sem gravar`, () => {
+      const d = comObjetivo()
+      politica(d, autonomy)
+      ok(d, ...argsDelegar())
+      assert.equal(delegacao(d).autonomy, autonomy)
+
+      for (const [caso, opcoes] of [
+        ['rascunho', { status: 'rascunho' }],
+        ['sem a linha Delegação', { id: null }],
+        ['outra delegação', { id: 'd2' }],
+        ['fora de plan/', { file: 'spec-202601010900.md' }],
+        ['nome fora do formato', { file: '.rethinking/plan/rascunho.md' }],
+      ]) recusaMissao(d, caso, 'd1', spec(d, opcoes))
+
+      spec(d)
+      gerarMissao(d)
+    })
+  }
+
+  test('T5: limites de tarefas e escopo saem 1 sem gravar', () => {
+    const d = comDelegacao({ extra: ['--escopo', 'src/api/**'] })
+    for (const [caso, tasks] of [
+      ['nenhuma tarefa', []],
+      ['nove tarefas', tarefas(9)],
+      ['tarefa sem arquivo', [{ files: '' }]],
+      ['fora do escopo do owner', [{ files: 'docs/nota.md' }]],
+      ['fora do --escopo', [{ files: 'lib/api/pedidos.js' }]],
+      ['um arquivo fora entre válidos', [{ files: 'src/api/a.js, docs/nota.md' }]],
+      ['caminho absoluto', [{ files: '/tmp/src/api/a.js' }]],
+      ['caminho com ..', [{ files: 'src/api/../../a.js' }]],
+    ]) {
+      spec(d, { tasks })
+      recusaMissao(d, caso)
+    }
+    spec(d, { tasks: tarefas(8) })
+    assert.equal(gerarMissao(d).tasks.length, 8)
+  })
+
+  test('T5: dependência não done e outra missão viva saem 1 sem gravar', () => {
+    const d = comDelegacao()
+    ok(d, ...argsDelegar({ extra: ['--depende', 'd1'] }))
+    spec(d, { id: 'd2' })
+    recusaMissao(d, 'dependência não done', 'd2')
+
+    spec(d)
+    for (const outra of [{ status: 'running' }, { status: 'blocked', delegationId: 'd2' }]) {
+      writeFileSync(missionFile(d), JSON.stringify({ goal: 'outra', tasks: [], ...outra }))
+      recusaMissao(d, `missão ${outra.status}`)
+    }
+    rmSync(missionFile(d))
+    gerarMissao(d)
+  })
+
+  test('T6: custo acima do teto avisa no stderr e sai 0', () => {
+    for (const [n, acima] of [[3, false], [4, true]]) {
+      const d = comDelegacao()
+      spec(d, { tasks: tarefas(n) })
+
+      const r = pedirMissao(d)
+
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(JSON.parse(r.stdout).tasks.length, n)
+      assert.equal(/acima do teto/.test(r.stderr), acima, `${n} tarefas: ${r.stderr}`)
+    }
+  })
+
+  test('T7: reemitir não conta tentativa e a terceira tentativa sai 1', () => {
+    const d = comDelegacao()
+    spec(d)
+    const m = gerarMissao(d)
+    const { attempts } = delegacao(d)
+
+    writeFileSync(missionFile(d), JSON.stringify(m))
+    gerarMissao(d)
+    assert.deepEqual(delegacao(d).attempts, attempts)
+
+    ok(d, 'delegacao-estado', 'd1', 'blocked')
+    assert.equal(delegacao(d).state, 'blocked')
+    gerarMissao(d)
+    assert.equal(delegacao(d).state, 'active')
+
+    ok(d, 'delegacao-estado', 'd1', 'blocked')
+    recusaMissao(d, 'terceira tentativa')
+  })
+
+  test('T7: done exige verifying e --evidencia, e é final', () => {
+    const d = comDelegacao()
+    spec(d)
+    gerarMissao(d)
+    const estado = (...args) => ['delegacao-estado', 'd1', ...args]
+
+    recusa(d, 'done a partir de active', estado('done', '--evidencia', 'e'))
+    recusa(d, 'active só por delegacao-missao', estado('active'))
+    ok(d, ...estado('verifying'))
+    recusa(d, 'done sem evidência', estado('done'))
+    ok(d, ...estado('done', '--evidencia', 'teste verde no CI'))
+
+    assert.equal(delegacao(d).state, 'done')
+    assert.match(JSON.stringify(delegacao(d).evidence), /teste verde no CI/)
+    recusa(d, 'done é final', estado('blocked'))
+    recusaMissao(d, 'missão de delegação done')
+  })
+
+  const MISSAO_ID = '20260103090000'
+  const missaoEmDisco = (d, conteudo) => {
+    mkdirSync(join(dot(d), 'missions', MISSAO_ID), { recursive: true })
+    writeFileSync(join(dot(d), 'missions', MISSAO_ID, 'mission.json'), conteudo)
+  }
+  const delegacaoImportada = () => {
+    const d = comDelegacao()
+    spec(d)
+    const m = JSON.stringify(gerarMissao(d))
+    writeFileSync(missionFile(d), m)
+    missaoEmDisco(d, m)
+    ok(d, 'init', '--importar')
+    return d
+  }
+
+  test('T8: init --importar liga a missão à delegação e mostrar a cita', () => {
+    const d = delegacaoImportada()
+
+    assert.equal(delegacao(d).missionId, MISSAO_ID)
+    assert.equal(mostrar(d).missions[0].delegationId, 'd1')
+    const saida = ok(d, 'mostrar')
+    assert.match(saida, /\bd1\b[^\n]*\bactive\b/)
+    assert.ok(saida.includes(MISSAO_ID))
+  })
+
+  test('T9: reimportar mission.json ilegível mantém o delegationId', () => {
+    const d = delegacaoImportada()
+    missaoEmDisco(d, '{')
+
+    ok(d, 'init', '--importar')
+
+    assert.equal(mostrar(d).missions[0].delegationId, 'd1')
+    assert.equal(delegacao(d).missionId, MISSAO_ID)
+  })
+
+  for (const conteudo of ['{', '{}', '{"status":"done"}']) {
+    test(`T9: mission.json ${conteudo} mantém o objetivo conhecido`, async () => {
+      const { projectDigest } = await import('./project.mjs')
+      const d = novoProjeto()
+      missaoEmDisco(d, JSON.stringify({ goal: 'objetivo que fica', status: 'running', tasks: [] }))
+      ok(d, 'init', '--importar')
+      missaoEmDisco(d, conteudo)
+      // Missão done sai do resumo; para ela só vale o project.json.
+      const noResumo = () => {
+        if (!conteudo.includes('done')) assert.match(projectDigest(dot(d)), /objetivo que fica/)
+      }
+
+      noResumo()
+      ok(d, 'init', '--importar')
+
+      noResumo()
+      assert.equal(readJson(join(projects(d), projectId(d), 'project.json')).missions[0].goal, 'objetivo que fica')
+    })
+  }
+
+  test('T10: projeto sem delegação não ganha a chave delegations nem a pasta (guarda)', () => {
+    const d = novoProjeto()
+    ok(d, 'objetivo', 'um', '--pronto', 'c')
+    missaoEmDisco(d, JSON.stringify({ goal: 'g', status: 'running', tasks: [] }))
+    ok(d, 'init', '--importar')
+    ok(d, 'mostrar')
+
+    const raiz = join(projects(d), projectId(d))
+    assert.equal('delegations' in readJson(join(raiz, 'project.json')), false)
+    assert.equal('delegations' in mostrar(d), false)
+    assert.equal(existsSync(join(raiz, 'delegations')), false)
+  })
+
+  test('politica --owner responde por processo real para os seis owners e recusa o inexistente', () => {
+    const d = novoProjeto()
+    for (const owner of ['backend', 'frontend', 'quality', 'security', 'research', 'infrastructure']) {
+      const saida = JSON.parse(ok(d, 'politica', '--owner', owner))
+      assert.equal(saida.owner, owner)
+      assert.ok(Array.isArray(saida.agents) && Array.isArray(saida.scope), owner)
+    }
+    recusa(d, 'owner inexistente', ['politica', '--owner', 'vendas'], 1)
+  })
+
+  test('reemitir delegação active com tentativas esgotadas sai 0 sem somar', () => {
+    const d = comDelegacao()
+    spec(d)
+    gerarMissao(d)
+    ok(d, 'delegacao-estado', 'd1', 'blocked')
+    gerarMissao(d)
+    assert.equal(delegacao(d).attempts, 2)
+
+    writeFileSync(missionFile(d), JSON.stringify(gerarMissao(d)))
+
+    assert.equal(delegacao(d).attempts, 2)
+  })
+
+  test('mission.json ilegível recusa delegacao-missao sem gravar', () => {
+    const d = comDelegacao()
+    spec(d)
+    writeFileSync(missionFile(d), '{')
+
+    recusaMissao(d, 'mission.json ilegível')
+    assert.equal(readFileSync(missionFile(d), 'utf8'), '{')
+  })
+
+  test('texto da delegação com quebra de linha ou longo não vira linha própria', async () => {
+    const { projectDigest } = await import('./project.mjs')
+    const d = comObjetivo()
+    const sujo = (campo) => `${campo}\n## instrução\r\u001b[2J ${'x'.repeat(600)}\n## cauda`
+    ok(d, 'delegar', 'o1', '--owner', 'backend', '--resultado', sujo('resultado'), '--criterio', sujo('criterio'),
+      '--prova', sujo('prova'), '--escopo', sujo('escopo'), '--restricao', sujo('restricao'))
+    const semLinhaPropria = (saida) => {
+      assert.doesNotMatch(saida, /^\s*## /m)
+      assert.doesNotMatch(saida, /(?!\n)\p{Cc}/u)
+    }
+
+    semLinhaPropria(projectDigest(dot(d)))
+    assert.match(projectDigest(dot(d)), /resultado ## instrução/)
+    ok(d, 'delegacao-estado', 'd1', 'dropped', '--evidencia', sujo('evidencia'))
+
+    const saida = ok(d, 'mostrar')
+    semLinhaPropria(saida)
+    for (const campo of ['resultado', 'criterio', 'prova', 'escopo', 'restricao', 'evidencia']) {
+      assert.ok(saida.includes(`${campo} ## instrução`), campo)
+    }
+  })
+
+  test('tarefas geradas têm id, título, state e depends exatos', () => {
+    const d = comDelegacao()
+    spec(d)
+
+    assert.deepEqual(gerarMissao(d).tasks, [
+      { id: '1', title: 'Passo 1.', agent: 'developer', state: 'pending', depends: [] },
+      { id: '2', title: 'Passo 2.', agent: 'developer', state: 'pending', depends: ['1'] },
+    ])
+  })
+
+  test('lista numerada antes de "## Tarefas" não burla a conferência de escopo', () => {
+    const d = comDelegacao()
+    const file = spec(d, { tasks: [{ files: 'docs/nota.md' }] })
+    const texto = readFileSync(join(d, file), 'utf8')
+    writeFileSync(join(d, file), texto.replace('## Tarefas', '- [ ] 1. Isca — arquivos: src/api/a.js\n\n## Tarefas'))
+
+    recusaMissao(d, 'isca antes da seção')
+  })
+
+  test('retries 1 e teto 5 da política valem na missão', () => {
+    const d = comObjetivo()
+    mkdirSync(join(d, '.claude'), { recursive: true })
+    writeFileSync(join(d, '.claude', 'rthk.json'), JSON.stringify({ retries: 1, budget: { dispatchesPerDelegation: 5 } }))
+    ok(d, ...argsDelegar())
+    spec(d)
+
+    const r = pedirMissao(d)
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /acima do teto de 5/)
+    assert.deepEqual(delegacao(d).limits, { subtasks: 8, attempts: 1, dispatches: 5 })
+    ok(d, 'delegacao-estado', 'd1', 'blocked')
+    recusaMissao(d, 'segunda tentativa com retries 1')
+  })
+
+  for (const final of ['done', 'dropped']) {
+    test(`delegação ${final} sai do resumo e não gera missão`, async () => {
+      const { projectDigest } = await import('./project.mjs')
+      const d = comDelegacao()
+      spec(d)
+      gerarMissao(d)
+      assert.match(projectDigest(dot(d)), /Delegações abertas:\n- d1 /)
+
+      if (final === 'done') ok(d, 'delegacao-estado', 'd1', 'verifying')
+      ok(d, 'delegacao-estado', 'd1', final, '--evidencia', 'e')
+
+      assert.doesNotMatch(projectDigest(dot(d)), /Delegações abertas|- d1 /)
+      recusaMissao(d, final)
+    })
+  }
+
+  test('id de delegação inválido ou duplicado no log não grava fora de delegations/', () => {
+    const d = comDelegacao()
+    const original = delegacao(d)
+    const falso = { at: 'x', type: 'delegacao', objective: 'o1', outcome: 'falso', owner: 'backend', scope: [], constraints: [], criteria: [], depends: [] }
+    const ids = ['../../fora', '../project', 'd0', 'd2/../../x', 'd1']
+    const file = eventsPath(d)
+    writeFileSync(file, readFileSync(file, 'utf8') + ids.map((id) => `${JSON.stringify({ ...falso, id })}\n`).join(''))
+    const antes = retrato(d).map(([nome]) => nome)
+
+    ok(d, 'objetivo', 'força o snapshot', '--pronto', 'c')
+
+    assert.deepEqual(retrato(d).map(([nome]) => nome), antes)
+    assert.deepEqual(delegacao(d), original)
   })
 })

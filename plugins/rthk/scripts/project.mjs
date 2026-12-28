@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Projeto persistente acima das missões. `events.jsonl` é a fonte e só cresce; `project.json` sai dele.
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { appendFileSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { atomicWrite } from './atomic.mjs'
+import { checkMission, estimateCost, parseSpec } from './checklist.mjs'
+import { globToRegex, specTasks } from './dispatch.mjs'
 import { withLock } from './lock.mjs'
+import { loadPolicy } from './policy.mjs'
 import { rethinkingDir } from './root.mjs'
 
 const ID = /^p-\d{8}-[0-9a-f]{4}$/
@@ -14,6 +17,18 @@ const ESTADOS = ['open', 'done', 'dropped']
 const ESTADOS_RISCO = ['open', 'closed']
 const NIVEIS = ['baixo', 'medio', 'alto', 'critico']
 const MISSAO = /^\d{14}$/
+// O id da delegação vira nome de arquivo: fora deste formato o evento é ignorado.
+const DELEGACAO = /^d[1-9]\d*$/
+const SUBTAREFAS = 8
+const TENTAM_DE = ['proposed', 'active', 'blocked']
+const FINAIS = ['done', 'dropped']
+/** Para cada estado pedido, de quais se chega nele. `active` só vem de `delegacao-missao`. */
+const TRANSICOES = {
+  verifying: ['active'],
+  blocked: ['active', 'verifying'],
+  done: ['verifying'],
+  dropped: ['proposed', 'active', 'verifying', 'blocked'],
+}
 const SEM_PROJETO = 'sem projeto: rode `project.mjs init`'
 const MOSTRAR = 'Projeto completo: node "${CLAUDE_PLUGIN_ROOT}/scripts/project.mjs" mostrar'
 
@@ -59,8 +74,24 @@ export function reduce(events) {
       if (risco) risco.state = e.state
     } else if (e.type === 'entrega') {
       p.deliverables.push({ text: e.text, evidence: e.evidence })
+    } else if (e.type === 'delegacao') {
+      if (!DELEGACAO.test(e.id) || p.delegations?.some((d) => d.id === e.id)) continue
+      const { at, type, ...campos } = e
+      p.delegations ??= []
+      p.delegations.push({ schema: 1, ...campos, state: 'proposed', missionId: null, attempts: 0, evidence: null })
+    } else if (e.type === 'delegacao_missao') {
+      const d = p.delegations?.find((item) => item.id === e.id)
+      if (d) Object.assign(d, { state: 'active', attempts: d.attempts + 1, autonomy: e.autonomy, limits: e.limits })
+    } else if (e.type === 'delegacao_estado') {
+      const d = p.delegations?.find((item) => item.id === e.id)
+      if (!d) continue
+      d.state = e.state
+      if (e.evidence) d.evidence = e.evidence
     } else if (e.type === 'missao') {
-      const missao = { id: e.id, goal: e.goal, state: e.state }
+      const missao = { id: e.id, goal: e.goal, state: e.state, ...(e.delegationId && { delegationId: e.delegationId }) }
+      const d = p.delegations?.find((item) => item.id === e.delegationId)
+      // Vale a missão mais nova: reimportar uma antiga não volta o ponteiro.
+      if (d && !(d.missionId > e.id)) d.missionId = e.id
       const i = p.missions.findIndex((m) => m.id === e.id)
       if (i < 0) p.missions.push(missao)
       else p.missions[i] = missao
@@ -125,7 +156,13 @@ export function loadProject(dir) {
 }
 
 const linhaDe = (evento) => `${JSON.stringify({ at: new Date().toISOString(), ...evento })}\n`
-const gravarSnapshot = (file, projeto) => atomicWrite(file, `${JSON.stringify(projeto, null, 2)}\n`)
+const gravarJson = (file, valor) => atomicWrite(file, `${JSON.stringify(valor, null, 2)}\n`)
+
+/** `project.json` sem as delegações; cada uma tem o seu arquivo em `delegations/`. */
+function gravarSnapshot(file, { delegations = [], ...projeto }) {
+  gravarJson(file, projeto)
+  for (const d of delegations) gravarJson(join(dirname(file), 'delegations', `${d.id}.json`), d)
+}
 
 /** Acrescenta `linhas` a um arquivo cujo conteúdo atual é `text`. */
 function acrescentar(file, text, linhas) {
@@ -188,18 +225,19 @@ function readMissions(dir) {
       id,
       goal: typeof m?.goal === 'string' ? m.goal : '',
       state: typeof m?.status === 'string' ? m.status : 'desconhecido',
-      quebrada: !m,
+      ...(DELEGACAO.test(m?.delegationId) && { delegationId: m.delegationId }),
     }
   })
 }
 
 /** As missões em disco que o projeto ainda não tem, ou tem com outro objetivo ou estado. */
 const aImportar = (dir, projeto) =>
-  readMissions(dir).flatMap(({ quebrada, ...m }) => {
+  readMissions(dir).flatMap((m) => {
     const antes = projeto?.missions.find((p) => p.id === m.id)
-    // Arquivo ilegível não apaga o objetivo já conhecido.
-    if (quebrada && antes) m.goal = antes.goal
-    return antes?.goal === m.goal && antes.state === m.state ? [] : [m]
+    // Arquivo ilegível ou sem os campos não apaga o que já se sabia.
+    m.goal ||= antes?.goal ?? ''
+    if (antes?.delegationId) m.delegationId ??= antes.delegationId
+    return antes?.goal === m.goal && antes.state === m.state && antes.delegationId === m.delegationId ? [] : [m]
   })
 
 function importar(dir) {
@@ -259,7 +297,18 @@ const linhaRisco = (r) => `- ${umaLinha(r.id)} [${umaLinha(r.state)}] ${umaLinha
 const linhaDecisao = (d) => `- ${umaLinha(d.id)} ${umaLinha(d.text)} (origem: ${umaLinha(d.origem)})`
 const linhaMissao = (m) => `- ${umaLinha(m.id)} [${umaLinha(m.state)}] ${umaLinha(m.goal)}`
 
+const linhaDelegacao = (d, cortar = umaLinha) =>
+  `- ${cortar(d.id)} [${cortar(d.state)}] ${cortar(d.objective)} ${cortar(d.owner)}: ${cortar(d.outcome)}${d.missionId ? ` (missão ${cortar(d.missionId)})` : ''}`
+
 const secao = (titulo, linhas) => [titulo, ...(linhas.length ? linhas : ['- nenhum'])]
+
+const detalheDelegacao = (d) => [
+  linhaDelegacao(d),
+  ...d.criteria.map((c) => `  aceite: ${umaLinha(c.id)} ${umaLinha(c.text)} (prova: ${umaLinha(c.proof)})`),
+  ...d.scope.map((glob) => `  escopo: ${umaLinha(glob)}`),
+  ...d.constraints.map((r) => `  restrição: ${umaLinha(r)}`),
+  ...(d.evidence ? [`  evidência: ${umaLinha(d.evidence)}`] : []),
+]
 
 function texto(projeto, decisions) {
   const objetivos = projeto.objectives.flatMap((o) => [
@@ -272,6 +321,7 @@ function texto(projeto, decisions) {
     `Projeto ${umaLinha(projeto.name)} (${projeto.id})`,
     `Foco: ${umaLinha(projeto.focus.join(', ')) || 'nenhum'}`,
     ...secao('Objetivos:', objetivos),
+    ...(projeto.delegations ? secao('Delegações:', projeto.delegations.flatMap(detalheDelegacao)) : []),
     ...secao('Riscos:', projeto.risks.map(linhaRisco)),
     ...secao('Decisões:', decisions.map(linhaDecisao)),
     ...secao('Entregas:', entregas),
@@ -316,7 +366,10 @@ export function projectDigest(dir, max = 4000) {
   // O estado das missões é lido ao vivo: o do log é o da última importação.
   const emDisco = new Map(readMissions(dir).map((m) => [m.id, m]))
   const pendentes = projeto.missions
-    .map((m) => emDisco.get(m.id) ?? { ...m, state: 'desconhecido' })
+    .map((m) => {
+      const vivo = emDisco.get(m.id)
+      return vivo ? { ...vivo, goal: vivo.goal || m.goal } : { ...m, state: 'desconhecido' }
+    })
     .filter((m) => m.state !== 'done')
     .slice(-5)
     .reverse()
@@ -326,9 +379,11 @@ export function projectDigest(dir, max = 4000) {
 
   // Mais novas primeiro em missões e decisões: o corte leva as do fim.
   const ultimas = decisions.slice(-5).reverse().map((d) => `- ${curto(d.text)} (origem: ${curto(d.origem)})`)
+  const delegadas = (projeto.delegations ?? []).filter((d) => !FINAIS.includes(d.state)).reverse()
   const secoes = [
     ['Foco:', ...emFoco],
     ['Outros objetivos abertos:', ...demais],
+    ['Delegações abertas:', ...delegadas.map((d) => linhaDelegacao(d, curto))],
     ['Riscos abertos:', ...riscos],
     ['Missões não concluídas:', ...missoes],
     ['Últimas decisões:', ...ultimas],
@@ -347,6 +402,113 @@ export function projectDigest(dir, max = 4000) {
 }
 
 const preenchido = (valor) => Boolean(valor?.trim())
+
+function politicaDe(dir) {
+  const policy = loadPolicy(dir)
+  for (const aviso of policy.avisos) console.error(`rthk: ${umaLinha(aviso)}`)
+  return policy
+}
+
+const delegacoes = (projeto) => projeto.delegations ?? []
+
+const limitesDe = (policy) => ({ subtasks: SUBTAREFAS, attempts: policy.attempts, dispatches: policy.dispatches })
+
+/** O texto da spec de `plan/`, confirmada e desta delegação. */
+function lerSpec(dir, arquivo, id) {
+  let spec
+  let text
+  try {
+    spec = realpathSync(resolve(arquivo))
+    if (dirname(spec) !== realpathSync(join(dir, 'plan')) || !/^spec-\d{12}\.md$/.test(basename(spec))) {
+      throw new Falha('a spec precisa ser .rethinking/plan/spec-<12 dígitos>.md')
+    }
+    text = readFileSync(spec, 'utf8')
+  } catch (err) {
+    throw err instanceof Falha ? err : new Falha(`spec ilegível: ${err.message}`)
+  }
+  if (!/^confirmada\b/i.test(parseSpec(text).status)) throw new Falha('a spec não está confirmada')
+  if (!new RegExp(`^- Delegação:\\s*${id}\\s*$`, 'm').test(text)) throw new Falha(`a spec não tem a linha "- Delegação: ${id}"`)
+  return text
+}
+
+/** As tarefas da spec, com o título da linha de cada uma. */
+function tarefasDa(text) {
+  // Só da seção em diante: uma lista numerada antes dela não pode responder pelos arquivos.
+  const secaoTarefas = text.slice(text.search(/^## Tarefas/m))
+  return specTasks(secaoTarefas).map((t) => {
+    const titulo = new RegExp(`^- \\[.\\]\\s*${t.id}\\.([^—\\n]*)`, 'm').exec(secaoTarefas)?.[1] ?? ''
+    return { ...t, title: umaLinha(titulo).trim() || `tarefa ${t.id}` }
+  })
+}
+
+/** Quem escreve só pode mexer no escopo do owner e, se houver, no da delegação. */
+function conferirEscopo(tasks, escopos) {
+  const globs = escopos.map((escopo) => escopo.map(globToRegex))
+  for (const t of tasks) {
+    if (!t.files.length) throw new Falha(`tarefa ${t.id} sem arquivo`)
+    for (const f of t.files) {
+      const relativo = !isAbsolute(f) && !f.split(/[\\/]/).includes('..')
+      if (!relativo || !globs.every((escopo) => escopo.some((g) => g.test(f)))) {
+        throw new Falha(`tarefa ${t.id}: arquivo fora do escopo: ${umaLinha(f)}`)
+      }
+    }
+  }
+}
+
+/** Ilegível também recusa: não dá para saber se é uma missão viva que o lead sobrescreveria. */
+function conferirMissaoViva(dir, id) {
+  let m
+  try {
+    m = JSON.parse(readFileSync(join(dir, 'mission.json'), 'utf8'))
+  } catch (err) {
+    if (err.code === 'ENOENT') return
+    throw new Falha(`mission.json ilegível: ${err.message}`)
+  }
+  if (['running', 'blocked'].includes(m?.status) && m.delegationId !== id) throw new Falha('há outra missão viva em mission.json')
+}
+
+/** Passa pelos portões e devolve o `mission.json`; só o evento da tentativa é gravado. */
+function delegacaoMissao(dir, id, arquivo) {
+  const policy = politicaDe(dir)
+  let missao
+  appendEvent(dir, (p) => {
+    const d = achar(delegacoes(p), id, 'delegação')
+    const owner = policy.owners[d.owner]
+    if (!owner) throw new Falha(`owner inexistente: ${d.owner}`)
+    if (!TENTAM_DE.includes(d.state)) throw new Falha(`${id} está ${d.state}: não gera missão`)
+    const reemissao = d.state === 'active'
+    if (!reemissao && d.attempts >= policy.attempts) throw new Falha(`${id}: tentativas esgotadas (${d.attempts} de ${policy.attempts})`)
+    for (const dep of d.depends) {
+      if (achar(delegacoes(p), dep, 'delegação').state !== 'done') throw new Falha(`dependência ${dep} não está done`)
+    }
+
+    const tasks = tarefasDa(lerSpec(dir, arquivo, id))
+    if (!tasks.length || tasks.length > SUBTAREFAS) throw new Falha(`a spec precisa de 1 a ${SUBTAREFAS} tarefas, tem ${tasks.length}`)
+    if (owner.writes) conferirEscopo(tasks, [owner.scope, ...(d.scope.length ? [d.scope] : [])])
+    conferirMissaoViva(dir, id)
+
+    const agent = owner.writes ? 'developer' : owner.agents[0]
+    missao = {
+      goal: umaLinha(`${id}: ${d.outcome}`).slice(0, 160),
+      status: 'running',
+      phase: 'vermelho',
+      tasks: tasks.map((t) => ({ id: t.id, title: t.title, agent, state: 'pending', depends: t.depends })),
+      approvals: [],
+      projectId: currentId(dir),
+      delegationId: id,
+    }
+    const { problems } = checkMission(missao)
+    if (problems.length) throw new Falha(`a spec gera missão inválida: ${problems.join('; ')}`)
+
+    const { total } = estimateCost({ tasks })
+    if (total > policy.dispatches) {
+      console.error(`rthk: ${total} despachos previstos, acima do teto de ${policy.dispatches}: peça a aprovação do usuário`)
+    }
+    if (reemissao) return []
+    return { type: 'delegacao_missao', id, autonomy: policy.autonomy, limits: limitesDe(policy) }
+  })
+  return JSON.stringify(missao, null, 2)
+}
 
 const COMANDOS = {
   init: {
@@ -424,6 +586,82 @@ const COMANDOS = {
       appendEvent(dir, (p) => {
         achar(p.risks, id, 'risco')
         return { type: 'risco_estado', id, state }
+      })
+      return `${id}: ${state}`
+    },
+  },
+  politica: {
+    options: { owner: { type: 'string' } },
+    run(dir, { owner }, args) {
+      if (args.length) throw uso('uso: politica [--owner <nome>]')
+      const { avisos, owners, ...limites } = politicaDe(dir)
+      if (owner === undefined) return JSON.stringify({ ...limites, owners }, null, 2)
+      if (!Object.hasOwn(owners, owner)) throw new Falha(`owner inexistente: ${owner}`)
+      return JSON.stringify({ owner, ...owners[owner], ...limites }, null, 2)
+    },
+  },
+  delegar: {
+    options: {
+      owner: { type: 'string' },
+      resultado: { type: 'string' },
+      criterio: { type: 'string', multiple: true },
+      prova: { type: 'string', multiple: true },
+      escopo: { type: 'string', multiple: true },
+      restricao: { type: 'string', multiple: true },
+      depende: { type: 'string', multiple: true },
+      entrega: { type: 'string', multiple: true },
+    },
+    run(dir, values, [objective, ...resto]) {
+      const { owner, resultado, criterio = [], prova = [], escopo = [], restricao = [], depende = [], entrega = [] } = values
+      const pares = criterio.length > 0 && criterio.length === prova.length
+      if (!objective || resto.length || !owner || !preenchido(resultado) || !pares || ![...criterio, ...prova].every(preenchido)) {
+        throw uso('uso: delegar <objetivo> --owner <nome> --resultado "<r>" --criterio "<c>" --prova "<p>" [--criterio ... --prova ...]')
+      }
+      const policy = politicaDe(dir)
+      if (!Object.hasOwn(policy.owners, owner)) throw new Falha(`owner inexistente: ${owner}`)
+      const { agents, verification } = policy.owners[owner]
+      const projeto = appendEvent(dir, (p) => {
+        const { state } = achar(p.objectives, objective)
+        if (state !== 'open') throw new Falha(`objetivo ${objective} está ${state}`)
+        for (const dep of depende) achar(delegacoes(p), dep, 'delegação')
+        return {
+          type: 'delegacao',
+          id: proximoId('d', delegacoes(p)),
+          objective,
+          outcome: resultado,
+          owner,
+          scope: escopo,
+          constraints: restricao,
+          criteria: criterio.map((text, i) => ({ id: `CA${i + 1}`, text, proof: prova[i] })),
+          depends: depende,
+          tools: agents,
+          deliverables: entrega,
+          verification,
+          autonomy: policy.autonomy,
+          limits: limitesDe(policy),
+        }
+      })
+      return `delegação criada: ${projeto.delegations.at(-1).id}`
+    },
+  },
+  'delegacao-missao': {
+    options: { spec: { type: 'string' } },
+    run(dir, { spec }, [id, ...resto]) {
+      if (!id || resto.length || !preenchido(spec)) throw uso('uso: delegacao-missao <d> --spec <arquivo>')
+      return delegacaoMissao(dir, id, spec)
+    },
+  },
+  'delegacao-estado': {
+    options: { evidencia: { type: 'string' } },
+    run(dir, { evidencia }, [id, state, ...resto]) {
+      if (!id || !Object.hasOwn(TRANSICOES, state) || resto.length) {
+        throw uso(`uso: delegacao-estado <d> ${Object.keys(TRANSICOES).join('|')} [--evidencia "<e>"]`)
+      }
+      if (state === 'done' && !preenchido(evidencia)) throw uso('fechar delegação exige --evidencia')
+      appendEvent(dir, (p) => {
+        const d = achar(delegacoes(p), id, 'delegação')
+        if (!TRANSICOES[state].includes(d.state)) throw new Falha(`${id} está ${d.state}: não vai para ${state}`)
+        return { type: 'delegacao_estado', id, state, evidence: evidencia }
       })
       return `${id}: ${state}`
     },

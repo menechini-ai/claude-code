@@ -69,3 +69,38 @@ test('only writing subcommands are refused, or a bare run of the plugin script',
 test('the lead is never refused', async () => {
   for (const [tool, input] of [...refused, ...allowed]) expect(projectDenial(undefined, tool, input)).toBe(undefined)
 })
+
+test('a subagent cannot write .claude/rthk.json, by tool or Bash', async () => {
+  const paths = [
+    '/proj/.claude/rthk.json',
+    '.claude/rthk.json',
+    'C:\\proj\\.claude\\rthk.json',
+    '/proj/.claude//rthk.json',
+    '/proj/.claude/./rthk.json',
+  ]
+  for (const tool of ['Edit', 'Write', 'MultiEdit']) {
+    for (const file_path of paths) {
+      expect([tool, file_path, typeof projectDenial('a1', tool, { file_path })]).toEqual([tool, file_path, 'string'])
+    }
+  }
+  const command = 'echo x > .claude/rthk.json'
+  expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+})
+
+test('a subagent cannot run the delegation subcommands of project.mjs', async () => {
+  for (const name of ['delegar', 'delegacao-missao', 'delegacao-estado']) {
+    const command = `${SCRIPT} ${name}`
+    expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+  }
+})
+
+test('a subagent may read the policy and write other .claude files, and the lead writes the policy', async () => {
+  const free: [string, Record<string, unknown>][] = [
+    ['Bash', { command: `${SCRIPT} politica` }],
+    ['Bash', { command: 'cat .claude/rthk.json' }],
+    ['Write', { file_path: '/proj/.claude/settings.json' }],
+  ]
+  for (const [tool, input] of free) expect(projectDenial('a1', tool, input)).toBe(undefined)
+  expect(projectDenial(undefined, 'Write', { file_path: '/proj/.claude/rthk.json' })).toBe(undefined)
+  expect(projectDenial(undefined, 'Bash', { command: `${SCRIPT} delegar` })).toBe(undefined)
+})
