@@ -609,6 +609,16 @@ describe('project.mjs: delegação', () => {
     }
   })
 
+  test('T5: lista de arquivos separada por vírgula dentro do escopo sai 0', () => {
+    const d = comDelegacao({ extra: ['--escopo', 'src/api/**'] })
+    spec(d, { tasks: [{ files: 'src/api/a.js, src/api/b.js' }] })
+
+    const r = pedirMissao(d)
+
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(JSON.parse(r.stdout).tasks.length, 1)
+  })
+
   test('T5: dependência não done e outra missão viva saem 1 sem gravar', () => {
     const d = comDelegacao()
     ok(d, ...argsDelegar({ extra: ['--depende', 'd1'] }))
@@ -762,6 +772,22 @@ describe('project.mjs: delegação', () => {
       assert.ok(Array.isArray(saida.agents) && Array.isArray(saida.scope), owner)
     }
     recusa(d, 'owner inexistente', ['politica', '--owner', 'vendas'], 1)
+  })
+
+  test('politica --owner com rthk.json ilegível sai 0, avisa no stderr e traz o padrão', () => {
+    const d = novoProjeto()
+    mkdirSync(join(d, '.claude'), { recursive: true })
+    writeFileSync(join(d, '.claude', 'rthk.json'), '{')
+
+    const r = run(d, 'politica', '--owner', 'backend')
+
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /ilegível/)
+    const saida = JSON.parse(r.stdout)
+    assert.equal(saida.owner, 'backend')
+    assert.equal(saida.autonomy, 1)
+    assert.equal(saida.dispatches, 12)
+    assert.equal(saida.attempts, 2)
   })
 
   test('reemitir delegação active com tentativas esgotadas sai 0 sem somar', () => {

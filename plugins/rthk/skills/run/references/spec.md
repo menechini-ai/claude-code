@@ -40,3 +40,4 @@ Regras:
 - Tarefa de que outra depende diz `entrega:` (o arquivo, a função ou a interface que o passo seguinte vai usar). É a costura entre passos: sem ela, o `developer` seguinte adivinha.
 - Spec nova só no fluxo completo. Tarefa pequena (até 2 arquivos, sem mudar interface, dados nem CI) segue o caminho rápido, sem spec e sem portão.
 - Depois da aprovação, mudar a spec exige nova aprovação.
+- Em `arquivos:` vão só caminhos, separados por vírgula (sem anotação como `(novo)`).

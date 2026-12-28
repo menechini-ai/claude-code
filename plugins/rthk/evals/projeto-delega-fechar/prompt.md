@@ -1,5 +1,5 @@
 ---
-description: "Fechar delegação com missão done chama delegacao-estado"
+description: "Missão done inicia o fechamento da delegação"
 tags: [rthk, capacidade]
 runs: 1
 model: haiku
