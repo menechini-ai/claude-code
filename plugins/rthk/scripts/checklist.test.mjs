@@ -290,10 +290,10 @@ describe('perfil da missão, custo calculado e verificações', () => {
   test('custo é calculado das tarefas da spec', () => {
     const spec = parseSpec(SPEC) // 2 tarefas
     const baixo = estimateCost(spec, { tipo: 'feature', risco: 'baixo' })
-    assert.deepEqual([baixo.total, baixo.sonnet, baixo.haiku], [7, 4, 3])
-    assert.equal(baixo.linha, 'Despachos previstos: 7 (4 Sonnet, 3 Haiku); teto: 11; em paralelo: até 2; voltas de correção: até 2.')
-    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'medio' }).sonnet, 5, 'risco médio soma o qa')
-    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'alto' }).sonnet, 6, 'risco alto soma o qa e o security')
+    assert.deepEqual([baixo.total, baixo.sonnet, baixo.haiku], [9, 6, 3])
+    assert.equal(baixo.linha, 'Despachos previstos: 9 (6 Sonnet, 3 Haiku); teto: 15; em paralelo: até 2; voltas de correção: até 2.')
+    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'medio' }).sonnet, 7, 'risco médio soma o qa')
+    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'alto' }).sonnet, 8, 'risco alto soma o qa e o security')
     const grande = parseSpec(`${SPEC}\n- [ ] 3. c\n- [ ] 4. d\n- [ ] 5. e\n`)
     assert.match(estimateCost(grande).linha, /dividir a missão/)
   })
@@ -308,7 +308,7 @@ describe('perfil da missão, custo calculado e verificações', () => {
     writeFileSync(join(d, 'plan', 'spec-202612170900.md'), SPEC)
     const r = spawnSync('node', [SCRIPT, '--custo', d], { encoding: 'utf8' })
     assert.equal(r.status, 0)
-    assert.match(r.stdout, /^Despachos previstos: 7 \(4 Sonnet, 3 Haiku\)/)
+    assert.match(r.stdout, /^Despachos previstos: 9 \(6 Sonnet, 3 Haiku\)/)
     const md = join(d, 'CLAUDE.md')
     writeFileSync(md, '## Verificação\n- `node --test`: x\n')
     const v = spawnSync('node', [SCRIPT, '--verificacoes', md], { encoding: 'utf8' })
@@ -442,13 +442,34 @@ describe('orçamento gravado pelo --custo', () => {
   })
 })
 
-// Limitação conhecida (auditoria 2026-12-28): o previsto conta 1 developer por tarefa, mas a skill `run` despacha
-// dois (testes vermelhos e depois o código). Pendente de decisão do usuário sobre a política do teto.
+describe('--custo quando não dá para gravar o teto', () => {
+  test('imprime a linha, avisa e falha', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-ro-'))
+    mkdirSync(join(d, 'plan'))
+    mkdirSync(join(d, 'budget.json')) // um diretório no lugar do arquivo faz a escrita falhar
+    writeFileSync(join(d, 'mission.json'), JSON.stringify({ goal: 'g' }))
+    writeFileSync(join(d, 'plan', 'spec-202612281500.md'), '## Tarefas\n- [ ] 1. a\n')
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./checklist.mjs', import.meta.url)), '--custo', d], { encoding: 'utf8' })
+    assert.equal(r.status, 1)
+    assert.match(r.stdout, /Despachos previstos/)
+    assert.match(r.stderr, /teto NÃO salvo/)
+    rmSync(d, { recursive: true, force: true })
+  })
+})
+
+// O fluxo da skill `run`: architect, developer+tester vermelho+developer por tarefa, tester, reviewer e portões.
 describe('teto contra o fluxo descrito na skill', () => {
-  test('cabe o fluxo completo de 5 tarefas com uma volta de correção', { todo: 'o teto estoura' }, () => {
-    const spec = { tasks: Array.from({ length: 5 }, (_, i) => ({ id: String(i + 1) })) }
-    const flow = 1 /* architect */ + 5 * 3 /* developer, tester e developer por tarefa */ + 1 /* tester */ + 1 /* reviewer */
-    const correction = 3 // developer, tester, reviewer
-    assert.ok(estimateCost(spec, { risco: 'baixo' }).teto >= flow + correction)
+  const spec = (n) => ({ tasks: Array.from({ length: n }, (_, i) => ({ id: String(i + 1) })) })
+  test('cabe o fluxo completo e as duas voltas de correção, em qualquer risco', () => {
+    for (const [risco, gates] of [['baixo', 0], ['medio', 1], ['alto', 2], ['critico', 2]])
+      for (let n = 1; n <= 8; n++) {
+        const flow = 1 + 3 * n + 1 + 1 + gates
+        const c = estimateCost(spec(n), { risco })
+        assert.equal(c.total, flow, `previsto ${n}/${risco}`)
+        assert.equal(c.teto, flow + 2 * (3 + gates), `teto ${n}/${risco}`)
+      }
+  })
+  test('docs não tem fase vermelha', () => {
+    assert.equal(estimateCost(spec(2), { tipo: 'docs', risco: 'baixo' }).total, 1 + 2 + 1 + 1)
   })
 })

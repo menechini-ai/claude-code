@@ -203,7 +203,7 @@ Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última có
 
 - `/rthk:status` mostra tarefas liberadas e em espera, decisão pendente, o que falta para fechar, despachos contra o previsto, tempo, tokens e o próximo passo (`scripts/status.mjs`, sem interpretação do modelo).
 - **Dependência:** o mod recusa despachar uma tarefa (descrição `#<id> ...`) enquanto algo em `depends` não está `done`.
-- **Orçamento:** o teto é o número de despachos previstos + 4. Acima dele o mod recusa, até você aprovar `orcamento`. Em missão com várias tarefas o teto é apertado: o previsto não conta a fase de testes vermelhos do `developer`.
+- **Orçamento:** o previsto conta 2 despachos de `developer` por tarefa de código, e o teto soma a folga das 2 voltas de correção (6, 8 ou 10 conforme o risco). Acima dele o mod recusa, até você aprovar `orcamento` (libera 4).
 - **O que o mod não alcança:** agentes que não são `rthk:*`, forks, o código delegado ao opencode e o que o próprio lead faz sem despachar. Missão sem `--custo` (caminho curto) não tem teto.
 - Se o mod não conseguir conferir uma regra (arquivo ilegível ou erro), o agente `rthk:*` é recusado com o motivo.
 - `node plugins/rthk/scripts/e2e-status.mjs` confere o `/rthk:status` numa sessão real (gasta o limite do plano).
@@ -241,7 +241,7 @@ O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spaw
 
 ## Evals
 
-Casos de teste de comportamento em `plugins/rthk/evals/` (32 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+Casos de teste de comportamento em `plugins/rthk/evals/` (33 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
 
 ```bash
 claude plugin eval plugins/rthk --ablation none --no-publish
@@ -249,7 +249,7 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
-- **Gasto:** uma rodada completa são 34 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- **Gasto:** uma rodada completa são 35 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
 - Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
 - `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod: rode com `--allow-tools Bash`.

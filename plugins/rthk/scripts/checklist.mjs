@@ -326,24 +326,29 @@ export function run(dir, { evidence = true } = {}) {
   return { items, nota: max ? Math.round((earned / max) * 100) : null, aplicaveis: applicable.length, ok: applicable.every((i) => !i.problems.length), ordem }
 }
 
-/** Folga do teto para as 2 voltas de correção (developer e revisão de novo em cada uma). */
-const CORRECTION_SLACK = 4
-
 /**
  * Custo previsto de uma missão, calculado das tarefas da spec (não digitado):
- * Sonnet = architect + 1 developer por tarefa + reviewer (+ qa com risco medio ou mais, + security com alto ou mais);
- * Haiku = 1 tester por tarefa (fase vermelha) + 1 tester de validação.
+ * Sonnet = architect + developer (2 por tarefa de código: testes vermelhos e depois o código) + reviewer
+ * (+ qa com risco medio ou mais, + security com alto ou mais);
+ * Haiku = 1 tester por tarefa de código (fase vermelha) + 1 tester de validação.
+ * Missão `docs` ou `prompt` não tem fase vermelha. O teto soma a folga das 2 voltas de correção, cada uma com
+ * developer, tester, reviewer e os portões que o risco chama.
  */
 export function estimateCost(spec, perfil = null) {
   const tasks = spec.tasks.length
+  const red = ['docs', 'prompt'].includes(perfil?.tipo) ? 0 : tasks
   const rank = riskRank(perfil?.risco)
-  const sonnet = 1 + tasks + 1 + (rank >= riskRank('medio') ? 1 : 0) + (rank >= riskRank('alto') ? 1 : 0)
-  const haiku = tasks + 1
+  const gates = (rank >= riskRank('medio') ? 1 : 0) + (rank >= riskRank('alto') ? 1 : 0)
+  const sonnet = 1 + tasks + red + 1 + gates
+  const haiku = red + 1
   const total = sonnet + haiku
-  const aviso = total > 8 ? ' Passa de 8 despachos: recomende dividir a missão.' : ''
-  const teto = total + CORRECTION_SLACK
-  return { total, sonnet, haiku, teto, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); teto: ${teto}; em paralelo: até 2; voltas de correção: até 2.${aviso}` }
+  const teto = total + CORRECTION_ROUNDS * (3 + gates)
+  // O aviso olha o tamanho da missão, como antes: a fase vermelha do developer não a torna maior.
+  const aviso = total - red > 8 ? ' Passa de 8 despachos sem contar os testes vermelhos: recomende dividir a missão.' : ''
+  return { total, sonnet, haiku, teto, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); teto: ${teto}; em paralelo: até 2; voltas de correção: até ${CORRECTION_ROUNDS}.${aviso}` }
 }
+
+const CORRECTION_ROUNDS = 2
 
 /** O teto que o mod cobra: fica fora do mission.json para não depender de o lead copiar o número. */
 export function saveBudget(dir, cost) {
@@ -472,8 +477,14 @@ function main(argv) {
     const fichaStamp = stamps(join(dir, 'plan'), 'ficha')[0]
     const perfil = fichaStamp ? parsePerfil(readFileSync(join(dir, 'plan', `ficha-${fichaStamp}.md`), 'utf8')) : null
     const cost = estimateCost(parseSpec(readFileSync(join(dir, 'plan', `spec-${specStamp}.md`), 'utf8')), perfil)
-    saveBudget(dir, cost)
     process.stdout.write(`${json ? JSON.stringify(cost, null, 2) : cost.linha}\n`)
+    try {
+      if (!saveBudget(dir, cost)) process.stderr.write('teto não salvo: sem mission.json com objetivo. O mod não vai cobrar o orçamento.\n')
+    } catch (error) {
+      // A linha já saiu; a falha em gravar é dita e o comando falha, porque o teto não vai valer.
+      process.stderr.write(`teto NÃO salvo (${error.code ?? error.message}): o mod não vai cobrar o orçamento. Grave em ${join(dir, 'budget.json')} antes de despachar.\n`)
+      return 1
+    }
     return 0
   }
   if (argv.includes('--requisitos')) {
