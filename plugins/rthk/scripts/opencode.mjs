@@ -16,7 +16,7 @@
 //   passa a tarefa ao rthk:developer.
 //   exit 2: uso errado.
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -122,6 +122,15 @@ export const safeId = (id) => typeof id === 'string' && /^[A-Za-z0-9][\w.-]{0,63
 const paths = (root, id) => ({ wt: join(root, '.rethinking', 'wt', id), branch: `rthk/tarefa-${id}`, patch: join(root, '.rethinking', 'plan', `tarefa-${id}.patch`) })
 
 const resultFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.resultado.json`)
+const recordFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.wt.json`)
+
+function readRecord(root, id) {
+  try {
+    return JSON.parse(readFileSync(recordFile(root, id), 'utf8'))
+  } catch {
+    return null
+  }
+}
 const alive = (pid) => {
   try {
     process.kill(pid, 0)
@@ -165,32 +174,48 @@ export function removeWorktree(root, id) {
 const sobrou = (leftovers) => `sobrou: ${leftovers.join(', ')}`
 /** Remove a worktree e, se algo ficar, anexa a sobra ao `reason`. */
 function limparComMotivo(root, id, reason) {
-  const { leftovers } = removeWorktree(root, id)
+  const { leftovers } = cleanTask(root, id)
   return leftovers.length ? `${reason} (${sobrou(leftovers)})` : reason
 }
 
 /** Worktree numa branch descartável, já com o que está sem commit na árvore principal (testes e tarefas anteriores). */
-export function createWorktree(root, id) {
-  const { wt, branch } = paths(root, id)
-  removeWorktree(root, id)
+export function createWorktree(root, id, meta = {}) {
+  const { wt, branch, patch } = paths(root, id)
+  if (existsSync(wt)) throw new Error(`worktree da tarefa ${id} já existe`)
+  if (git(root, ['branch', '--list', branch]).trim()) throw new Error(`branch ${branch} já existe`)
+  if (existsSync(patch)) throw new Error(`patch da tarefa ${id} já existe`)
+  if (existsSync(recordFile(root, id))) throw new Error(`registro da tarefa ${id} já existe`)
   git(root, ['worktree', 'add', '-b', branch, wt, 'HEAD'])
   const dirty = git(root, ['diff', 'HEAD', '--binary'])
   if (dirty) git(wt, ['apply', '--binary', '-'], dirty)
   for (const f of git(root, ['ls-files', '-o', '--exclude-standard', '-z']).split('\0').filter((f) => f && !f.startsWith('.rethinking/'))) {
+    const src = join(root, f)
+    let st
+    try {
+      st = statSync(src)
+    } catch {
+      continue
+    }
+    if (!st.isFile()) continue
     mkdirSync(dirname(join(wt, f)), { recursive: true })
-    copyFileSync(join(root, f), join(wt, f))
+    copyFileSync(src, join(wt, f))
   }
   git(wt, ['add', '-A'])
   git(wt, [...GIT_ID, 'commit', '--allow-empty', '-q', '-m', 'rthk: base da tarefa'])
+  const base = git(wt, ['rev-parse', 'HEAD']).trim()
+  const origem = meta.branch ?? git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()
+  const record = { id, goal: meta.goal ?? '', files: meta.files ?? [], base, branch: origem, at: Date.now() }
+  atomicWrite(recordFile(root, id), `${JSON.stringify(record, null, 2)}\n`)
   return wt
 }
 
 /** O que o opencode mudou na worktree, em relação à base: grava o patch e lista os arquivos. */
 export function collect(root, id) {
   const { wt, patch } = paths(root, id)
+  const base = readRecord(root, id)?.base ?? 'HEAD'
   git(wt, ['add', '-A', '--', '.', `:(exclude).opencode/agents/${AGENT_PREFIX}*`])
-  const files = git(wt, ['diff', '--cached', '--no-renames', '--name-only', 'HEAD']).split('\n').filter(Boolean)
-  atomicWrite(patch, git(wt, ['diff', '--cached', '--no-renames', '--binary', 'HEAD']))
+  const files = git(wt, ['diff', '--cached', '--no-renames', '--name-only', base]).split('\n').filter(Boolean)
+  atomicWrite(patch, git(wt, ['diff', '--cached', '--no-renames', '--binary', base]))
   return { files, patch }
 }
 
@@ -219,23 +244,41 @@ export function outsideAllowed(files, allowed) {
 /** Arquivos que o patch toca. O patch sai sem renames, então cada registro traz um caminho só. */
 const patchFiles = (root, patch) => git(root, ['apply', '--numstat', '-z', patch]).split('\0').filter(Boolean).map((r) => r.split('\t').slice(2).join('\t'))
 
-export function applyTask(root, id) {
+/** Confere e aplica o patch da tarefa na árvore principal, sem limpar worktree nem registro. */
+export function applyPatch(root, id, { allowed } = {}) {
   const { patch } = paths(root, id)
   if (!existsSync(patch)) return { ok: false, reason: `sem patch da tarefa ${id}` }
-  const task = join(root, '.rethinking', 'plan', `tarefa-${id}.md`)
-  const allowed = existsSync(task) ? allowedFiles(readFileSync(task, 'utf8')) : null
+  if (allowed === undefined) {
+    const task = join(root, '.rethinking', 'plan', `tarefa-${id}.md`)
+    allowed = existsSync(task) ? allowedFiles(readFileSync(task, 'utf8')) : null
+  }
+  let files
   try {
-    const fora = allowed ? outsideAllowed(patchFiles(root, patch), allowed) : []
+    files = patchFiles(root, patch)
+    const fora = allowed ? outsideAllowed(files, allowed) : []
     if (fora.length) return { ok: false, reason: `fora dos arquivos permitidos: ${fora.join(', ')}`, fora }
     git(root, ['apply', '--check', '--binary', patch])
     git(root, ['apply', '--binary', patch])
   } catch (e) {
     return { ok: false, reason: `o patch não aplica na árvore principal: ${String(e.stderr ?? e.message).trim().slice(0, 300)}` }
   }
-  const { leftovers } = removeWorktree(root, id)
+  return { ok: true, reason: '', files, allowed: allowed !== null }
+}
+
+/** Remove worktree, branch, patch e registro da tarefa. Não lança: devolve sobras. */
+export function cleanTask(root, id) {
+  const { patch } = paths(root, id)
   rmSync(patch, { force: true })
+  rmSync(recordFile(root, id), { force: true })
+  return removeWorktree(root, id)
+}
+
+export function applyTask(root, id) {
+  const r = applyPatch(root, id)
+  if (!r.ok) return r
+  const { leftovers } = cleanTask(root, id)
   const avisos = [
-    ...(allowed ? [] : ['sem linha arquivos: na tarefa, o patch não foi conferido']),
+    ...(r.allowed ? [] : ['sem linha arquivos: na tarefa, o patch não foi conferido']),
     ...(leftovers.length ? [sobrou(leftovers)] : []),
   ]
   return { ok: true, reason: '', ...(avisos.length ? { aviso: avisos.join('; ') } : {}) }
@@ -288,6 +331,7 @@ async function main(argv) {
       } else {
         rmSync(paths(root, id).patch, { force: true })
         rmSync(resultFile(root, id), { force: true })
+        rmSync(recordFile(root, id), { force: true })
         out({ ok: true, id })
       }
     } else {
