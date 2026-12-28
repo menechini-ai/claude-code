@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { checkFicha, checkRequirements, estimateCost, listVerifications, parsePerfil, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run } from './checklist.mjs'
+import { checkFicha, checkRequirements, estimateCost, listVerifications, parsePerfil, checkMission, checkRequests, checkReview, checkSeams, checkSpec, parseReview, parseSpec, run, saveBudget } from './checklist.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./checklist.mjs', import.meta.url))
 const made = []
@@ -258,7 +258,8 @@ describe('perfil da missão, custo calculado e verificações', () => {
     const base = ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências'].map((t) => `## ${t}\nalgo\n`).join('\n')
     assert.deepEqual(checkFicha(`${base}\n${FICHA('feature', 'baixo')}`).problems, [])
     assert.equal(checkFicha(`${base}\n${FICHA('milagre', 'baixo')}`).problems.length, 1)
-    assert.equal(checkFicha(`${base}\n${FICHA('feature', 'médio')}`).problems.length, 1)
+    assert.deepEqual(checkFicha(`${base}\n${FICHA('feature', 'médio')}`).problems, [], 'com ou sem acento')
+    assert.equal(checkFicha(`${base}\n${FICHA('feature', 'enorme')}`).problems.length, 1)
     assert.equal(checkFicha(base).problems.length, 3, 'seção ausente + tipo + risco')
   })
   test('tipo fix exige teste T; os outros tipos não', () => {
@@ -289,9 +290,10 @@ describe('perfil da missão, custo calculado e verificações', () => {
   test('custo é calculado das tarefas da spec', () => {
     const spec = parseSpec(SPEC) // 2 tarefas
     const baixo = estimateCost(spec, { tipo: 'feature', risco: 'baixo' })
-    assert.deepEqual([baixo.total, baixo.sonnet, baixo.haiku], [7, 4, 3])
-    assert.equal(baixo.linha, 'Despachos previstos: 7 (4 Sonnet, 3 Haiku); em paralelo: até 2; voltas de correção: até 2.')
-    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'alto' }).sonnet, 5, 'risco alto soma o security')
+    assert.deepEqual([baixo.total, baixo.sonnet, baixo.haiku], [9, 6, 3])
+    assert.equal(baixo.linha, 'Despachos previstos: 9 (6 Sonnet, 3 Haiku); teto: 15; em paralelo: até 2; voltas de correção: até 2.')
+    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'medio' }).sonnet, 7, 'risco médio soma o qa')
+    assert.equal(estimateCost(spec, { tipo: 'feature', risco: 'alto' }).sonnet, 8, 'risco alto soma o qa e o security')
     const grande = parseSpec(`${SPEC}\n- [ ] 3. c\n- [ ] 4. d\n- [ ] 5. e\n`)
     assert.match(estimateCost(grande).linha, /dividir a missão/)
   })
@@ -306,7 +308,7 @@ describe('perfil da missão, custo calculado e verificações', () => {
     writeFileSync(join(d, 'plan', 'spec-202612170900.md'), SPEC)
     const r = spawnSync('node', [SCRIPT, '--custo', d], { encoding: 'utf8' })
     assert.equal(r.status, 0)
-    assert.match(r.stdout, /^Despachos previstos: 7 \(4 Sonnet, 3 Haiku\)/)
+    assert.match(r.stdout, /^Despachos previstos: 9 \(6 Sonnet, 3 Haiku\)/)
     const md = join(d, 'CLAUDE.md')
     writeFileSync(md, '## Verificação\n- `node --test`: x\n')
     const v = spawnSync('node', [SCRIPT, '--verificacoes', md], { encoding: 'utf8' })
@@ -331,18 +333,19 @@ describe('checkRequirements', () => {
   }
   const by = (r, id) => r.items.find((i) => i.id === id)
   test('ambiente completo passa sem avisos', () => {
-    const r = checkRequirements({ nodeVersion: '22.1.0', exec: fake() })
+    const r = checkRequirements({ nodeVersion: '22.1.0', exec: fake(), cwd: tmp() })
     assert.equal(r.ok, true)
     assert.ok(r.items.every((i) => i.ok))
+    for (const id of ['worktrees', 'mission-branch', 'hooks', 'plugin']) assert.ok(by(r, id)?.ok, id)
   })
   test('git ausente e branch protegida são obrigatórios', () => {
-    assert.equal(checkRequirements({ exec: fake({ 'git --version': { status: 127, stdout: '' } }) }).ok, false)
-    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'develop' } }) })
+    assert.equal(checkRequirements({ exec: fake({ 'git --version': { status: 127, stdout: '' } }), cwd: tmp() }).ok, false)
+    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'develop' } }), cwd: tmp() })
     assert.equal(r.ok, false)
     assert.equal(by(r, 'branch').ok, false)
   })
   test('fora de repositório reprova', () => {
-    const r = checkRequirements({ exec: fake({ 'git rev-parse --is-inside-work-tree': { status: 128, stdout: '' } }) })
+    const r = checkRequirements({ exec: fake({ 'git rev-parse --is-inside-work-tree': { status: 128, stdout: '' } }), cwd: tmp() })
     assert.equal(by(r, 'repositorio').ok, false)
     assert.equal(r.ok, false)
   })
@@ -351,9 +354,21 @@ describe('checkRequirements', () => {
     const r = checkRequirements({
       nodeVersion: '18.0.0',
       exec: fake({ 'gitleaks version': none, 'gh --version': none, 'git check-ignore -q .rethinking/': { status: 1, stdout: '' } }),
+      cwd: tmp(),
     })
     assert.equal(r.ok, true)
     for (const id of ['node', 'gitleaks', 'gh', 'rethinking-ignorado']) assert.equal(by(r, id).ok, false, id)
+  })
+  test('worktree órfã, spec de outra branch e plugin quebrado são avisos', () => {
+    const cwd = tmp()
+    mkdirSync(join(cwd, '.rethinking', 'wt', '1'), { recursive: true })
+    mkdirSync(join(cwd, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(join(cwd, '.rethinking', 'plan', 'spec-202601010900.md'), '# Spec\n\n- Branch: feature/outra\n')
+    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'feature/atual' } }), cwd, pluginRoot: tmp() })
+    assert.equal(r.ok, true, 'tudo isso é opcional')
+    for (const id of ['worktrees', 'mission-branch', 'hooks', 'plugin']) assert.equal(by(r, id).ok, false, id)
+    assert.match(by(r, 'worktrees').detail, /órfã.*1/)
+    assert.match(by(r, 'mission-branch').detail, /feature\/outra.*feature\/atual/)
   })
   test('--requisitos na linha de comando responde com 0 ou 1', () => {
     const r = spawnSync('node', [SCRIPT, '--requisitos'], { encoding: 'utf8' })
@@ -413,5 +428,48 @@ describe('run e linha de comando', () => {
     assert.equal(spawnSync('node', [SCRIPT, d]).status, 1)
     assert.equal(spawnSync('node', [SCRIPT, join(d, 'nao-existe')]).status, 2)
     assert.equal(spawnSync('node', [SCRIPT, '--x']).status, 2)
+  })
+})
+
+describe('orçamento gravado pelo --custo', () => {
+  test('grava o teto com o objetivo da missão; sem mission.json não grava', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-bg-'))
+    assert.equal(saveBudget(d, { total: 7, teto: 11 }), false)
+    writeFileSync(join(d, 'mission.json'), JSON.stringify({ goal: 'g' }))
+    assert.equal(saveBudget(d, { total: 7, teto: 11 }), true)
+    assert.deepEqual(JSON.parse(readFileSync(join(d, 'budget.json'), 'utf8')), { goal: 'g', despachos: 7, teto: 11 })
+    rmSync(d, { recursive: true, force: true })
+  })
+})
+
+describe('--custo quando não dá para gravar o teto', () => {
+  test('imprime a linha, avisa e falha', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-ro-'))
+    mkdirSync(join(d, 'plan'))
+    mkdirSync(join(d, 'budget.json')) // um diretório no lugar do arquivo faz a escrita falhar
+    writeFileSync(join(d, 'mission.json'), JSON.stringify({ goal: 'g' }))
+    writeFileSync(join(d, 'plan', 'spec-202612281500.md'), '## Tarefas\n- [ ] 1. a\n')
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./checklist.mjs', import.meta.url)), '--custo', d], { encoding: 'utf8' })
+    assert.equal(r.status, 1)
+    assert.match(r.stdout, /Despachos previstos/)
+    assert.match(r.stderr, /teto NÃO salvo/)
+    rmSync(d, { recursive: true, force: true })
+  })
+})
+
+// O fluxo da skill `run`: architect, developer+tester vermelho+developer por tarefa, tester, reviewer e portões.
+describe('teto contra o fluxo descrito na skill', () => {
+  const spec = (n) => ({ tasks: Array.from({ length: n }, (_, i) => ({ id: String(i + 1) })) })
+  test('cabe o fluxo completo e as duas voltas de correção, em qualquer risco', () => {
+    for (const [risco, gates] of [['baixo', 0], ['medio', 1], ['alto', 2], ['critico', 2]])
+      for (let n = 1; n <= 8; n++) {
+        const flow = 1 + 3 * n + 1 + 1 + gates
+        const c = estimateCost(spec(n), { risco })
+        assert.equal(c.total, flow, `previsto ${n}/${risco}`)
+        assert.equal(c.teto, flow + 2 * (3 + gates), `teto ${n}/${risco}`)
+      }
+  })
+  test('docs não tem fase vermelha', () => {
+    assert.equal(estimateCost(spec(2), { tipo: 'docs', risco: 'baixo' }).total, 1 + 2 + 1 + 1)
   })
 })

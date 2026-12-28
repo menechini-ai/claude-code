@@ -1,0 +1,14 @@
+[
+  {"name": "bug local", "files": ["src/math.js"], "added": "", "expected": []},
+  {"name": "texto de tela", "files": ["src/ui/label.js"], "added": "", "expected": []},
+  {"name": "login", "files": ["src/auth/login.js"], "added": "", "expected": ["security", "qa"]},
+  {"name": "API nova", "files": ["src/api/users.js", "src/api/users.test.js", "src/db.js"], "added": "", "expected": ["architect", "developer", "tester", "reviewer"]},
+  {"name": "full-stack", "files": ["server/a.js", "server/b.js", "web/App.tsx"], "added": "", "expected": ["architect", "developer", "tester", "reviewer"]},
+  {"name": "CI", "files": [".github/workflows/ci.yml"], "added": "", "expected": ["architect", "developer", "tester", "reviewer", "security", "qa"]},
+  {"name": "comando de shell", "files": ["scripts/run.js"], "added": "execFileSync('git', args)", "expected": ["security", "qa"]},
+  {"name": "remove coluna", "files": ["db/migrations/002.sql"], "added": "ALTER TABLE u DROP COLUMN n", "expected": ["architect", "developer", "tester", "reviewer", "security", "qa"]},
+  {"name": "risco médio declarado", "files": ["src/price.js"], "added": "", "risco": "medio", "expected": ["qa"]},
+  {"name": "permissão sem nome que denuncie", "files": ["src/users.js"], "added": "if (user.role === 'admin') return all", "expected": ["security", "qa"]},
+  {"name": "chave de API nova", "files": ["src/config.js"], "added": "const apiKey = process.env.PAYMENTS_KEY", "expected": ["security", "qa"]},
+  {"name": "upload de arquivo", "files": ["src/upload.js"], "added": "fs.writeFileSync(join(base, req.body.name), data)", "expected": ["security", "qa"]}
+]

@@ -7,12 +7,16 @@
 //    roda o checklist e libera a pendência.
 //  - Stop: com a pendência aberta, não deixa o turno acabar sem regravar o mission.json.
 // Falha do próprio hook nunca bloqueia o trabalho (sai 0 sem saída).
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
 import { run } from './checklist.mjs'
+import { gateProblems } from './dispatch.mjs'
+import { isValidated, lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
+import { rethinkingDir } from './root.mjs'
 
 export const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
 const MISSION_PATH = /(^|[\\/])\.rethinking[\\/]mission\.json$/
@@ -76,6 +80,29 @@ const wasSubagent = (input) => input.tool_name === 'Agent' || input.tool_name ==
 const OPENCODE_CMD = /(?:^|[;&|(]\s*)node\s+["']?[^\s"']*scripts[\\/]opencode\.mjs/
 const subagentType = (input) => String(input.tool_input?.subagent_type ?? '')
 
+/** Hash da spec e do design mais novos, só quando a spec está aprovada. */
+function approvedSpec(dir) {
+  const plan = join(dir, 'plan')
+  if (!existsSync(plan)) return null
+  const names = readdirSync(plan).sort()
+  const spec = names.filter((f) => /^spec-\d{12}\.md$/.test(f)).pop()
+  if (!spec) return null
+  const text = readFileSync(join(plan, spec), 'utf8')
+  if (!/^- Status:\s*confirmada/m.test(text)) return null
+  const design = names.filter((f) => /^design-\d{12}\.md$/.test(f)).pop()
+  const sha = createHash('sha256').update(text).update(design ? readFileSync(join(plan, design), 'utf8') : '').digest('hex')
+  return { name: spec, sha }
+}
+
+/** Avisos sobre o que passou a valer desde o último registro. Nunca despacha nada. */
+function warnings(dir, m, state) {
+  const out = []
+  const spec = approvedSpec(dir)
+  if (spec && state.spec?.name === spec.name && state.spec.sha !== spec.sha) out.push('A spec ou o design mudou depois da aprovação: peça a aprovação de novo.')
+  if (m.status === 'running') for (const p of gateProblems(dir, m)) out.push(`Atenção: ${p}.`)
+  return { out, spec: spec && state.spec?.name === spec.name ? state.spec : spec }
+}
+
 function onWrite(dir) {
   const file = join(dir, 'mission.json')
   const read = readJson(file)
@@ -101,7 +128,23 @@ function onWrite(dir) {
       lines.push(`Checklist não rodou: ${e.message}`)
     }
   }
-  saveState(dir, { ...state, pending: null, last: next })
+  if (m && ['done', 'partial'].includes(m.status)) {
+    try {
+      const l = recordLessons(dir, m)
+      if (l.added) lines.push(`Lições: ${l.added} nova(s) em .rethinking/licoes.jsonl (total ${l.total}); consulte com checklist.mjs --licoes.`)
+    } catch (e) {
+      lines.push(`Lições não registradas: ${e.message}`)
+    }
+  }
+  let spec = state.spec ?? null
+  try {
+    const w = warnings(dir, m, state)
+    lines.push(...w.out)
+    spec = w.spec
+  } catch (e) {
+    lines.push(`Avisos não calculados: ${e.message}`)
+  }
+  saveState(dir, { ...state, pending: null, last: next, spec })
   return lines.join('\n')
 }
 
@@ -110,17 +153,27 @@ function onWrite(dir) {
  * Devolve o objeto a imprimir como JSON, ou null para não dizer nada.
  */
 export function handle(input) {
-  const dir = join(input.cwd ?? process.cwd(), '.rethinking')
+  const dir = rethinkingDir(input.cwd ?? process.cwd())
   const event = input.hook_event_name
   const read = readJson(join(dir, 'mission.json'))
   const mission = read?.value
   const live = mission && ['running', 'blocked'].includes(mission.status)
   const context = (text) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: text } })
+  const withLessons = (text) => {
+    const lessons = readLessons(dir)
+    const valid = lessons.filter(isValidated)
+    const waiting = lessons.length - valid.length
+    const notes = [
+      valid.length ? `Lições validadas de missões anteriores (consulta: checklist.mjs --licoes [termo]): ${lessonsDigest(valid)}.` : '',
+      waiting ? `${waiting} lição(ões) candidata(s), sem validação: veja com checklist.mjs --licoes; só o usuário decide validar.` : '',
+    ].filter(Boolean)
+    return [text, ...notes].join(' ')
+  }
 
   if (event === 'SessionStart') {
-    if (!live) return context(NUDGE)
+    if (!live) return context(withLessons(NUDGE))
     const crashed = loadState(dir).clean === false ? ' A sessão anterior terminou sem fechar o estado (queda?): confira o git status e as worktrees em .rethinking/wt antes de retomar.' : ''
-    return context(`rthk: há missão em andamento.${crashed} ${summarize(mission)} Retome pelo skill rthk:run (passo 0b), sem despachar agente antes de o usuário decidir. ${REGRA}`)
+    return context(withLessons(`rthk: há missão em andamento.${crashed} ${summarize(mission)} Retome pelo skill rthk:run (passo 0b), sem despachar agente antes de o usuário decidir. ${REGRA}`))
   }
 
   if (event === 'UserPromptSubmit') {
@@ -131,6 +184,8 @@ export function handle(input) {
 
   if (event === 'PostToolUse') {
     if (live) saveState(dir, { ...loadState(dir), clean: false })
+    // Em segundo plano o Agent volta no lançamento: quem avisa o término é o SubagentStop.
+    if (wasSubagent(input) && input.tool_response?.status === 'async_launched') return null
     if (wasSubagent(input)) {
       const agent = subagentType(input) || 'subagente'
       // Fora de uma missão, só agentes do rthk contam; dentro de uma, qualquer subagente.
@@ -172,6 +227,13 @@ export function handle(input) {
     if (input.tool_name === 'Write' && MISSION_PATH.test(String(input.tool_input?.file_path ?? ''))) {
       return context(onWrite(dir))
     }
+    return null
+  }
+
+  if (event === 'SubagentStop') {
+    const agent = String(input.agent_type ?? '')
+    // Só anota: a saída deste evento iria para o subagente, e quem atualiza a missão é o lead.
+    if (agent.startsWith('rthk:')) saveState(dir, { ...loadState(dir), pending: { agent, at: Date.now() } })
     return null
   }
 

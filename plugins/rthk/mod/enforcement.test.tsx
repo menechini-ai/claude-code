@@ -1,0 +1,183 @@
+/** Dispatch enforcement, driven through the real hook: what the mod refuses, whatever the model says. */
+import { expect, test } from 'claude-code/testing'
+
+const NOW = Date.parse('2026-10-03T18:00:00Z')
+const HISTORY = '.rethinking/missions/20261003180000'
+
+type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void }
+
+const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ value: NOW })): World => {
+  const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
+  const agents: World['agents'] = []
+  const held: { path: string; calls: number[]; seen: number; gate: Promise<void> }[] = []
+  const key = (p: string) => p.slice(p.indexOf('.rethinking'))
+  let n = 0
+  let began = () => {}
+  const first = new Promise<void>(r => (began = r))
+  on('clock.every', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.status', () => ({ value: undefined }))
+  on('clock.now', clock)
+  on('agent.list', () => ({ value: agents.map(a => ({ ...a, description: a.id, name: a.id })) }))
+  on('fs.read', async (_$: unknown, e: { path: string }) => {
+    for (const h of held) if (key(e.path) === h.path && h.calls.includes(++h.seen)) await h.gate
+    return { value: disk.get(key(e.path)) ?? '' }
+  })
+  on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
+    disk.set(key(e.path), e.text)
+    return { value: undefined }
+  })
+  on('agent.spawn', (_$: unknown, e: { subagentType: string; resume?: { agentId: string } }) => {
+    const id = e.resume?.agentId ?? `g${++n}`
+    agents.push({ id, status: 'running', type: e.subagentType })
+    began()
+    return { model: 'claude-haiku-5-5', agentId: id }
+  })
+  return {
+    disk,
+    agents,
+    first,
+    started: () => agents.length,
+    hold: (path, calls) => {
+      let open = () => {}
+      held.push({ path, calls, seen: 0, gate: new Promise<void>(r => (open = r)) })
+      return () => open()
+    },
+    finish: id => {
+      agents.find(a => a.id === id)!.status = 'completed'
+    },
+  }
+}
+
+const spawn = async ($: any, description: string, type = 'rthk:developer') => {
+  const r = await $.agent.spawn({ prompt: 'go', description, subagentType: type, tool_use_id: `${type}:${description}` })
+  return JSON.stringify(r)
+}
+
+const mission = (over: Record<string, unknown> = {}) => ({ goal: 'g', status: 'running', tasks: [], ...over })
+const waiting = [
+  { id: '1', title: 'a', agent: 'developer', state: 'running' },
+  { id: '2', title: 'b', agent: 'tester', state: 'pending', depends: ['1'] },
+]
+const M = '.rethinking/mission.json'
+
+test('the third agent is refused and a slot opens again when one finishes', async ($, on) => {
+  const w = world(on)
+  await spawn($, 'a')
+  await spawn($, 'b')
+  expect(await spawn($, 'c')).toContain('máximo 2')
+  w.finish('g1')
+  expect(await spawn($, 'd')).toContain('agentId')
+  expect(await spawn($, 'e')).toContain('máximo 2')
+})
+
+test('three dispatches at once never start more than two', async ($, on) => {
+  const w = world(on)
+  await Promise.all([spawn($, 'a'), spawn($, 'b'), spawn($, 'c')])
+  expect(w.started()).toBe(2)
+})
+
+test('a slow mission read does not let a stale agent list through', async ($, on) => {
+  const w = world(on, { [M]: mission() })
+  const open = w.hold(M, [2, 3])
+  const all = [spawn($, 'a'), spawn($, 'b'), spawn($, 'c')]
+  // Release the slow reads only once the first agent is running; its own call is not awaited yet.
+  await w.first
+  for (let i = 0; i < 500; i++) await Promise.resolve()
+  open()
+  await Promise.all(all)
+  expect(w.started()).toBe(2)
+})
+
+test('resuming a finished agent counts against the limit', async ($, on) => {
+  const w = world(on)
+  await spawn($, 'a')
+  w.finish('g1')
+  await spawn($, 'b')
+  await spawn($, 'c')
+  const r = await $.agent.spawn({ prompt: 'more', description: 'a', subagentType: 'rthk:developer', tool_use_id: 'r', resume: { agentId: 'g1' } } as never)
+  expect(JSON.stringify(r)).toContain('máximo 2')
+})
+
+test('a blocked mission still holds dependencies', async ($, on) => {
+  const w = world(on, { [M]: mission({ status: 'blocked', tasks: waiting }) })
+  expect(await spawn($, '#2 b', 'rthk:tester')).toContain('depende de #1')
+  expect(w.started()).toBe(0)
+})
+
+test('a waiting task cannot be started without its id by the agent it belongs to', async ($, on) => {
+  const w = world(on, { [M]: mission({ tasks: waiting }) })
+  expect(await spawn($, 'testar b', 'rthk:tester')).toContain('id da tarefa')
+  expect(await spawn($, '[backend] #2 b')).toContain('id da tarefa')
+  expect(await spawn($, 'revisar tudo', 'rthk:reviewer')).toContain('agentId')
+  expect(w.started()).toBe(1)
+})
+
+test('depends written as a single value is still enforced', async ($, on) => {
+  world(on, { [M]: mission({ tasks: [waiting[0], { ...waiting[1], depends: '1' }] }) })
+  expect(await spawn($, '#2 b', 'rthk:tester')).toContain('depende de #1')
+})
+
+test('an unreadable mission.json refuses rthk agents with a reason, not the others', async ($, on) => {
+  const w = world(on, { [M]: '{ "goal": "g", ' })
+  expect(await spawn($, 'a')).toContain('mission.json inválido')
+  expect(await spawn($, 'a', 'Explore')).toContain('agentId')
+  expect(w.started()).toBe(1)
+})
+
+test('the budget counts dispatches even before the mission history exists', async ($, on) => {
+  const w = world(on, { [M]: mission(), '.rethinking/budget.json': { goal: 'g', despachos: 1, teto: 1 } })
+  await spawn($, 'a')
+  w.finish('g1')
+  expect(await spawn($, 'b')).toContain('orçamento')
+})
+
+test('concurrent dispatches cannot overshoot the budget', async ($, on) => {
+  const w = world(on, {
+    [M]: mission(),
+    '.rethinking/budget.json': { goal: 'g', despachos: 1, teto: 1 },
+    '.rethinking/missions/current.json': { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+    [`${HISTORY}/events.jsonl`]: '',
+  })
+  await Promise.all([spawn($, 'a'), spawn($, 'b')])
+  expect(w.started()).toBe(1)
+})
+
+test('without a budget file there is no ceiling (short path, documented)', async ($, on) => {
+  const w = world(on, { [M]: mission() })
+  for (let i = 0; i < 12; i++) {
+    await spawn($, `t${i}`)
+    w.finish(`g${i + 1}`)
+  }
+  expect(w.started()).toBe(12)
+})
+
+test('a failure inside the gate refuses an rthk agent instead of letting it through', async ($, on) => {
+  const w = world(on, {}, () => {
+    throw new Error('clock failed')
+  })
+  expect(await spawn($, 'a')).toContain('não foi possível conferir')
+  expect(w.started()).toBe(0)
+})
+
+// Found in a real run: a shell `cd` moved the working directory and every relative read missed.
+test('the rules hold after the lead changes directory', async ($, on) => {
+  const read: string[] = []
+  const files = new Map([['/proj/.rethinking/mission.json', JSON.stringify(mission({ tasks: waiting }))]])
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('session.root', () => ({ value: '/proj' }) as never)
+  // Like the engine after `cd .rethinking/plan`: only the absolute path finds the file.
+  on('fs.read', ((_$: unknown, e: { path: string }) => {
+    read.push(e.path)
+    return { value: files.get(e.path) ?? '' }
+  }) as never)
+  on('fs.write', (() => ({ value: undefined })) as never)
+  on('agent.spawn', (() => ({ model: 'claude-haiku-5-5', agentId: 'z1' })) as never)
+  expect(await spawn($, '#2 b', 'rthk:tester')).toContain('depende de #1')
+  expect(read.every(p => p.startsWith('/proj/'))).toBe(true)
+})

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { diff, handle, snapshot } from './sync.mjs'
 
+import { lessonId, validateLesson } from './lessons.mjs'
 const dirs = []
 const project = (mission) => {
   const cwd = mkdtempSync(join(tmpdir(), 'rthk-sync-'))
@@ -71,6 +72,42 @@ describe('UserPromptSubmit', () => {
   test('missão ativa traz o resumo', () => assert.match(ctx(handle({ hook_event_name: 'UserPromptSubmit', cwd: project(mission()) })), /1 running/))
 })
 
+describe('lições de missões anteriores', () => {
+  test('missão fechada registra lições e o SessionStart injeta as recentes', () => {
+    const cwd = project(mission({ phase: 'entrega', status: 'done', result: 'ok', rulings: ['Decisão X — motivo Y'], notas: [80, 100] }))
+    mkdirSync(join(cwd, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(
+      join(cwd, '.rethinking', 'plan', 'review-202601010900.md'),
+      '# Revisão\n\n- Veredito: PASS\n\n## Achados\n[IMPORTANTE|alta] a.mjs:1 — corrija. Correção: x\n',
+    )
+    writeFileSync(join(cwd, '.rethinking', 'plan', 'spec-202601010900.md'), '# Spec\n\n- Branch: feature/x\n')
+    const out = ctx(wrote(cwd))
+    assert.match(out, /Lições: 3 nova\(s\) em \.rethinking\/licoes\.jsonl/)
+    const stored = readFileSync(join(cwd, '.rethinking', 'licoes.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    assert.deepEqual(stored.map((l) => l.tipo).sort(), ['achado', 'decisao', 'resultado'])
+    assert.equal(stored[0].branch, 'feature/x')
+    const before = ctx(handle({ hook_event_name: 'SessionStart', cwd }))
+    assert.match(before, /3 lição\(ões\) candidata/)
+    assert.doesNotMatch(before, /Decisão X/)
+    const decision = stored.find((l) => l.tipo === 'decisao')
+    assert.ok(validateLesson(join(cwd, '.rethinking'), lessonId(decision), 'a.mjs:1'))
+    const start = ctx(handle({ hook_event_name: 'SessionStart', cwd }))
+    assert.match(start, /Lições validadas de missões anteriores/)
+    assert.match(start, /Decisão X — motivo Y/)
+    assert.match(start, /--licoes/)
+    // regravar o mission.json não duplica lições
+    const again = ctx(wrote(cwd))
+    assert.doesNotMatch(again, /Lições: \d+ nova/)
+    assert.equal(readFileSync(join(cwd, '.rethinking', 'licoes.jsonl'), 'utf8').trim().split('\n').length, 3)
+  })
+  test('missão em andamento não grava lições', () => {
+    const cwd = project(mission({ rulings: ['ainda não fechou'] }))
+    const out = ctx(wrote(cwd))
+    assert.doesNotMatch(out, /Lições:/)
+    assert.equal(existsSync(join(cwd, '.rethinking', 'licoes.jsonl')), false)
+  })
+})
+
 describe('opencode', () => {
   const bash = (cwd, stdout) => handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node "/x/scripts/opencode.mjs" .rethinking/plan/tarefa-1.md' }, tool_response: { stdout }, cwd })
   test('429 manda a tarefa ao developer e deixa pendência', () => {
@@ -117,5 +154,16 @@ describe('opencode: só o comando que roda o script conta', () => {
     const cwd = project(mission())
     assert.match(ctx(run(cwd, 'node "/x/scripts/opencode.mjs" .rethinking/plan/tarefa-1.md')), /opencode/)
     assert.match(ctx(run(cwd, 'cd /p && node /x/scripts/opencode.mjs .rethinking/plan/tarefa-2.md')), /opencode/)
+  })
+})
+
+describe('agente em segundo plano', () => {
+  test('o lançamento não diz que terminou; o SubagentStop marca a pendência', () => {
+    const cwd = project(mission())
+    const launched = handle({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'rthk:developer' }, tool_response: { status: 'async_launched' }, cwd })
+    assert.equal(launched, null)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }), null)
+    assert.equal(handle({ hook_event_name: 'SubagentStop', agent_type: 'rthk:developer', cwd }), null)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }).decision, 'block')
   })
 })

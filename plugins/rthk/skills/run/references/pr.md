@@ -1,13 +1,13 @@
 # PR automático para develop
 
-Vale para missão de tipo `fix`, `feature` ou `bug` (perfil da ficha), depois de o passo 7 (diff conferido) fechar sem pendência. `docs`, `refactor` e `prompt` não abrem PR sozinhos: pergunte antes. O usuário autorizou isto de forma permanente; o limite é fixo:
+Vale para missão de tipo `fix` ou `feature` (perfil da ficha), depois de o passo 7 (diff conferido) fechar sem pendência. `docs`, `refactor` e `prompt` não abrem PR sozinhos: pergunte antes. O usuário autorizou isto de forma permanente; o limite é fixo:
 
 - **`develop`:** o PR é aberto e, se passar, o merge é feito por você, só pelo script abaixo.
 - **`main`:** o PR `develop` → `main` pode ser criado, mas o merge é sempre do usuário. Nunca rode merge com base `main`.
 
 ## Passos
 
-1. **Docs:** se a mudança altera comportamento, variável de ambiente ou interface, chame o `rthk:docs` antes do commit (README, referências e `.env.example`; ele só edita `*.md` e `.env.example`). O `.env.example` leva só nomes e valores de exemplo, nunca valor real.
+1. **Docs:** se a mudança altera comportamento, variável de ambiente ou interface, chame o `rthk:docs` antes do commit (README, referências e `.env.example`; ele só edita `*.md` e `.env.example`). O `.env.example` leva só nomes e valores de exemplo, nunca valor real. Se o `docs` alterar arquivos depois da revisão, o diff mudou: rode o `reviewer` de novo e o `attest.mjs` antes do commit.
 2. **Branch:** parta de `develop` e use o prefixo do tipo (`fix/…`, `feature/…`). O guarda de gitflow já recusa commit e push em `main` e `develop`.
 3. **Commit e push** da branch, só dos arquivos da missão (`git status` antes). Sem `--force`.
 4. **PR para `develop`:** `gh pr create --base develop`, com a descrição da missão: o que muda, como foi verificado e o que não foi verificado.

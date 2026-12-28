@@ -19,6 +19,15 @@ describe('parse', () => {
   test('aspas vazias contam como token', () => {
     assert.deepEqual(parse('git push origin ""'), [['git', 'push', 'origin', '']])
   })
+  test('continuação de linha com barra invertida não quebra o comando', () => {
+    assert.deepEqual(parse('git \\\npush origin main'), [['git', 'push', 'origin', 'main']])
+    assert.deepEqual(parse('git \\\r\ncommit -m x'), [['git', 'commit', '-m', 'x']])
+  })
+  test('aspas ANSI-C ($\'...\') e $"" são reconhecidas', () => {
+    assert.deepEqual(parse("git push origin $'main'"), [['git', 'push', 'origin', 'main']])
+    assert.deepEqual(parse('git push origin $"main"'), [['git', 'push', 'origin', 'main']])
+    assert.deepEqual(parse("git commit -m $'a b'"), [['git', 'commit', '-m', 'a b']])
+  })
 })
 
 describe('commit, merge e afins', () => {
@@ -85,6 +94,9 @@ describe('formas indiretas', () => {
     check('git -C /outro commit -m x', '/repo', (d) => (seen.push(d), 'develop'))
     assert.deepEqual(seen, ['/outro'])
     assert.notEqual(check('git -C /outro commit -m x', '/repo', on('main')), null)
+    const colado = []
+    check('git -C/outro commit -m x', '/repo', (d) => (colado.push(d), 'develop'))
+    assert.deepEqual(colado, ['/outro'])
   })
   test('cd anterior muda a pasta', () => {
     const seen = []
@@ -105,6 +117,108 @@ describe('formas indiretas', () => {
   test('comandos que não são git passam', () => {
     allowed('ls -la && echo main', 'main')
   })
+})
+
+describe('evasões hostis e controles', () => {
+  const hostile = [
+    ['continuação de linha no commit', 'git \\\ncommit -m x', 'main'],
+    ['continuação de linha no push', 'git \\\npush origin main', 'feature/a'],
+    ['aspas ANSI no push', "git push origin $'main'", 'feature/a'],
+    ['sudo com usuário', 'sudo -u root git push origin main', 'feature/a'],
+    ['sudo com ambiente', 'sudo -E -u root git commit -m x', 'main'],
+    ['sudo depois de --', 'sudo -- git push origin main', 'feature/a'],
+    ['env -S', 'env -S "git push origin main"', 'feature/a'],
+    ['env assignment + -S', "env FOO=1 -S 'git commit -m x'", 'main'],
+    ['env depois de --', 'env -- git commit -m x', 'main'],
+    ['eval com aspas simples', "eval 'git push origin main'", 'feature/a'],
+    ['eval com aspas duplas', 'eval "git commit -m x"', 'main'],
+    ['bash -lc', "bash -lc 'git push origin main'", 'feature/a'],
+    ['sh -ec', "sh -ec 'git commit -m x'", 'main'],
+    ['bash aninhado', `bash -c 'bash -lc "git commit -m x"'`, 'main'],
+    ['echo para shell', 'echo "git commit -m x" | bash', 'main'],
+    ['printf para shell', "printf 'git push origin main' | sh", 'feature/a'],
+    ['printf %s para shell', "printf '%s' 'git push origin main' | sh", 'feature/a'],
+    ['timeout na frente', 'timeout 5 git push origin main', 'feature/a'],
+    ['command + timeout', 'command timeout 5 git push origin main', 'feature/a'],
+    ['time na frente', 'time git push origin develop', 'feature/a'],
+    ['xargs', 'xargs -n 1 git push origin main', 'feature/a'],
+    ['xargs depois de pipe', 'echo x | xargs -I {} git commit -m x', 'main'],
+    ['alias git via -c', 'git -c alias.c=commit c -m x', 'main'],
+    ['alias git que chama shell', 'git -c "alias.p=!git push origin main" p', 'feature/a'],
+    ['caminho absoluto do git', '/usr/bin/git push origin main', 'feature/a'],
+    ['caminho absoluto do bash', "/bin/bash -c 'git commit -m x'", 'main'],
+    ['gh com --repo antes', 'gh -R owner/repo pr merge 9', 'feature/a'],
+    ['gh com --repo=x antes', 'gh --repo=owner/repo pr merge 9', 'feature/a'],
+    ['gh pr merge com edição', 'gh -R owner/repo pr merge 9 --squash', 'feature/a'],
+    ['ANSI-C hex no refspec', "git push origin $'\\x6dain'", 'feature/a'],
+    ['ANSI-C hex no comando', "$'\\x67it' push origin main", 'feature/a'],
+    ['ANSI-C octal', "git push origin $'\\155ain'", 'feature/a'],
+    ['ANSI-C unicode', "git push origin $'\\u006dain'", 'feature/a'],
+    ['ANSI-C hex duplo', "git push origin $'\\x6d\\x61in'", 'feature/a'],
+    ['alias -c colado', 'git -calias.c=commit c -m x', 'main'],
+    ['env -iS', "env -iS 'git push origin main'", 'feature/a'],
+    ['env -S colado', "env -S'git push origin main'", 'feature/a'],
+    ['env -iS commit', "env -iS 'git commit -m x'", 'main'],
+    ['sudo com opções coladas', 'sudo -Eu root git push origin main', 'feature/a'],
+    ['printf com %s', "printf 'git push origin %s' main | sh", 'feature/a'],
+    ['printf com dois %s', "printf '%s %s' git 'push origin main' | sh", 'feature/a'],
+    ['herestring no bash', "bash <<< 'git push origin main'", 'feature/a'],
+    ['herestring colado', "sh <<<'git commit -m x'", 'main'],
+    ['find -exec', 'find . -name x -exec git push origin main \\;', 'feature/a'],
+    ['find -exec sh -c', "find . -exec sh -c 'git commit -m x' \\;", 'main'],
+    ['find -execdir', 'find . -execdir git push origin develop +', 'feature/a'],
+    ['su -c', "su -c 'git push origin main'", 'feature/a'],
+    ['su com usuário antes de -c', "su - root -c 'git commit -m x'", 'main'],
+    ['doas', 'doas -u root git push origin main', 'feature/a'],
+    ['setsid', 'setsid git push origin main', 'feature/a'],
+    ['watch', 'watch -n 5 git push origin main', 'feature/a'],
+    ['watch com aspas', "watch 'git commit -m x'", 'main'],
+    ['stdbuf', 'stdbuf -oL git commit -m x', 'main'],
+    ['builtin', 'builtin cd /outro && git commit -m x', 'main'],
+    ['switch para main e commit', 'git switch main && git commit -m x', 'feature/a'],
+    ['switch para develop e push', 'git switch develop; git push', 'feature/a'],
+    ['checkout para main e commit', 'git checkout main && git commit -m x', 'feature/a'],
+    ['checkout -b main e commit', 'git checkout -b main && git commit -m x', 'feature/a'],
+    ['checkout -Bmain colado', 'git checkout -Bmain && git commit -m x', 'feature/a'],
+    ['switch -c main e commit', 'git switch -c main && git commit -m x', 'feature/a'],
+    ['switch com -C e commit', 'git -C /outro switch main && git -C /outro commit -m x', 'feature/a'],
+  ]
+  for (const [name, cmd, branch] of hostile) {
+    test(`bloqueia: ${name}`, () => blocked(cmd, branch))
+  }
+  const controls = [
+    ['echo citando push', 'echo "git push origin main"', 'main'],
+    ['printf sem pipe', "printf 'git push origin main\\n'", 'main'],
+    ['alias git de leitura', 'git -c alias.lg=log lg --oneline', 'main'],
+    ['alias de commit em feature', 'git -c alias.co=commit co -m x', 'feature/a'],
+    ['sudo na feature', 'sudo -u root git status', 'main'],
+    ['env -S inofensivo', "env -S 'echo ok'", 'main'],
+    ['bash -lc inofensivo', "bash -lc 'echo ok'", 'main'],
+    ['timeout inofensivo', 'timeout 5 git status', 'main'],
+    ['gh -R em leitura', 'gh -R owner/repo pr view 9', 'main'],
+    ['xargs inofensivo', 'xargs -n 1 echo', 'main'],
+    ['git status com caminho absoluto', '/usr/bin/git status', 'main'],
+    ['aspas ANSI em texto comum', "echo $'a b'", 'main'],
+    ['ANSI-C no comando git status', "$'\\x67it' status", 'main'],
+    ['git -C colado em leitura', 'git -C/outro status', 'main'],
+    ['switch para feature e commit', 'git switch feature/x && git commit -m x', 'feature/a'],
+    ['switch sozinho para main', 'git switch main', 'feature/a'],
+    ['checkout de arquivo a partir de main', 'git checkout main -- app.txt && git commit -m x', 'feature/a'],
+    ['switch --detach', 'git switch --detach main && git commit -m x', 'feature/a'],
+    ['printf feature para sh', "printf 'git push origin %s' feature/x | sh", 'feature/a'],
+    ['printf com %%', "printf '100%% ok' | sh", 'main'],
+    ['herestring inofensivo', "bash <<< 'echo ok'", 'main'],
+    ['find -exec inofensivo', 'find . -exec echo {} \\;', 'main'],
+    ['su -c inofensivo', "su -c 'echo ok'", 'main'],
+    ['doas leitura', 'doas git status', 'main'],
+    ['watch leitura', 'watch -n 5 git status', 'main'],
+    ['stdbuf leitura', 'stdbuf -oL git status', 'main'],
+    ['env -iS inofensivo', "env -iS 'echo ok'", 'main'],
+    ['sudo -Eu leitura', 'sudo -Eu root git status', 'main'],
+  ]
+  for (const [name, cmd, branch] of controls) {
+    test(`permite: ${name}`, () => allowed(cmd, branch))
+  }
 })
 
 describe('script de ponta a ponta', () => {
