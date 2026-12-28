@@ -156,6 +156,14 @@ O ledger é local (`.rethinking/`, fora do Git), guarda as 200 lições mais rec
 
 A cada medição o plugin lê as janelas do plano (5 horas e 7 dias). O cabeçalho do painel mostra o uso (`LIMITE DO PLANO  5h 42% · 7d 10%`), e o modelo recebe um aviso automático quando a janela de 5 horas passa de 90% e 95%, a de 7 dias passa de 95%, e quando uma delas esgota. Cada faixa é avisada uma vez por bloco e rearma quando a janela reinicia ou depois de `/clear` e `/resume`. Abaixo do esgotamento, uma janela que vai reiniciar antes de acabar, no ritmo atual, não gera aviso. Os avisos nunca citam uso extra: ao esgotar, a orientação é parar e esperar. As regras estão em `mod/limits.ts`.
 
+## Regras de despacho
+
+O mod confere cada spawn de agente `rthk:*` e recusa: o terceiro agente ao mesmo tempo (até 4 com uma aprovação de id `paralelo` no `mission.json`), modelo que não seja Sonnet ou Haiku, `security` rebaixado para Haiku e qualquer despacho com a janela de 5 horas em 95% ou a de 7 dias em 100%. Agentes de outros plugins não são afetados. Se o próprio hook falhar, o spawn passa. As regras estão em `mod/governance.ts`.
+
+## Histórico das missões
+
+Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última cópia do `mission.json` e um `events.jsonl`: missão, mudanças de status e de tarefa, aprovações, spawns, recusas, fim de cada agente e tokens por turno (entrada, saída e cache, por modelo). Um objetivo diferente abre outra pasta, então uma missão nova não apaga a anterior. Regras em `mod/history.ts`.
+
 ## Guarda de gitflow
 
 Um hook `PreToolUse` no Bash (`scripts/guard.mjs`) bloqueia, com código de saída 2, o que o gitflow do projeto proíbe:
@@ -175,7 +183,7 @@ A guarda é uma rede contra engano e comandos casuais, não um sandbox. Ele comp
 
 | Parte | Rede | Roda processos | Arquivos | Chama modelo | Envia dados para fora |
 | --- | --- | --- | --- | --- | --- |
-| mod do painel | Não | Não | Não | Não | Não |
+| mod do painel | Não | Não | Lê `.rethinking/`; grava o histórico em `.rethinking/missions/` | Não | Não |
 | guarda de gitflow | Não | `git branch --show-current` (local) | Não | Não | Não |
 | checklist (`checklist.mjs`) | Não | `--requisitos`: `git`, `gitleaks --version`, `gh --version` (locais) | Lê `.rethinking/`; `--requisitos` também lê worktrees, `hooks/hooks.json` e `plugin.json`/`marketplace.json` | Não | Não |
 | atestado (`attest.mjs`) | Não | `git` local (snapshot com índice temporário) | Lê `.rethinking/` e o diff; grava `attest.jsonl` | Não | Não |

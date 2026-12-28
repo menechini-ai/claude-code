@@ -6,6 +6,9 @@ import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
 import { docsDenial } from './docs-guard'
+import { isGoverned, spawnDenial } from './governance'
+import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent } from './history'
+import type { Event } from './history'
 import { BLUE, GOLD, GOLD_HI, GREEN, RED } from './theme'
 import {
   addBeat,
@@ -54,6 +57,40 @@ const announcedAtom = atom({ plugin: 'rthk', key: 'announced' } as const, {} as 
 
 let lastStatus: string | undefined
 let wasLive = 0
+/** rthk spawns past the check but not yet listed by the engine: two calls in one message must not both slip in. */
+let starting = 0
+/** History writes are read-then-write, so they take turns. */
+let writing: Promise<unknown> = Promise.resolve()
+
+const inTurn = (work: () => Promise<void>): Promise<void> => {
+  const run = writing.then(work).catch(() => undefined)
+  writing = run
+  return run
+}
+
+const appendTo = async ($: EngineInterface, id: string, events: Event[]) => {
+  const file = `${MISSIONS_DIR}/${id}/events.jsonl`
+  const before = await $.fs.read(file).catch(() => '')
+  await $.fs.write(file, appendEvents(typeof before === 'string' ? before : '', events, await $.clock.now()))
+}
+
+/** One fact about the current mission. Without a mission on disk, nothing is written. */
+const record = ($: EngineInterface, event: Event) =>
+  inTurn(async () => {
+    const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+    if (current && (current.status === 'running' || current.status === 'blocked')) await appendTo($, current.id, [event])
+  })
+
+/** Copies mission.json into the mission's own folder and records what changed. */
+const keep = ($: EngineInterface, text: string, m: Mission) =>
+  inTurn(async () => {
+    const prev = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+    const { current, events } = advance(prev, m, await $.clock.now())
+    if (!events.length) return
+    await $.fs.write(`${MISSIONS_DIR}/${current.id}/mission.json`, text)
+    await appendTo($, current.id, events)
+    await $.fs.write(CURRENT_FILE, JSON.stringify(current))
+  })
 
 const beat = async ($: EngineInterface, who: string, kind: Beat['kind'], text: string) => {
   const at = await $.clock.now()
@@ -90,6 +127,7 @@ const syncMission = async ($: EngineInterface) => {
   const text = await $.fs.read(MISSION_PATH).catch(() => null)
   const m = typeof text === 'string' ? parseMission(text) : null
   if (!m) return
+  await keep($, text as string, m)
   if (JSON.stringify(await read($, missionAtom)) === JSON.stringify(m)) return
   await update($, missionAtom, () => m)
   await update($, tickAtom, n => n + 1)
@@ -143,6 +181,7 @@ const poll = async ($: EngineInterface) => {
     finished = r.finished
     return JSON.stringify(r.agents) === JSON.stringify(current) ? current : r.agents
   })
+  for (const a of finished) if (isGoverned(a.type)) await record($, { type: 'done', agent: a.type, id: a.id, status: a.status, ms: now - a.startedAt })
   for (const a of finished) await beat($, a.name || a.label, isFailed(a.status) ? 'fail' : 'done', `${statusWord(a.status)} in ${elapsed(now - a.startedAt)}, ${a.tools} tool calls`)
   await syncMission($).catch(() => undefined)
   await syncOpencode($).catch(() => undefined)
@@ -181,7 +220,29 @@ export const register: Register = on => {
 
   // A spawn: who launched it, what it runs as, on which model.
   on('agent.spawn', async ($, e, next) => {
-    const r = await next(e)
+    const governed = !e.fork && isGoverned(e.subagentType)
+    if (governed) {
+      const listed = await $.agent.list().catch(() => [])
+      const limits = await read($, limitsAtom)
+      const mission = await read($, missionAtom)
+      const at = await $.clock.now()
+      // No await between counting and reserving.
+      const live = listed.filter(a => isGoverned(a.type) && isLive(a.status)).length + starting
+      const refused = spawnDenial({ type: e.subagentType, model: e.model, parentModel: e.parentModel, live, limits, approvals: mission?.status === 'running' ? mission.approvals : [], nowMs: at })
+      if (refused) {
+        await beat($, e.name || e.description, 'deny', refused)
+        await record($, { type: 'deny', agent: e.subagentType, reason: refused })
+        return { deny: refused }
+      }
+      starting++
+    }
+    let r: Awaited<ReturnType<typeof next>>
+    try {
+      r = await next(e)
+    } finally {
+      if (governed) starting--
+    }
+    if (governed && r.deny === undefined) await record($, { type: 'spawn', agent: e.subagentType, id: r.agentId, model: r.model, task: e.description })
     const now = await $.clock.now()
     if (r.deny !== undefined) {
       await beat($, e.name || e.description, 'deny', `spawn refused: ${r.deny}`)
@@ -235,6 +296,7 @@ export const register: Register = on => {
         // Only the lead writes the mission file; a subagent can never approve its own action.
         const m = parseMission(String(input.content ?? ''))
         if (m) {
+          await keep($, String(input.content), m)
           await update($, missionAtom, () => m)
           await update($, tickAtom, n => n + 1)
         }
@@ -254,6 +316,7 @@ export const register: Register = on => {
         const agents = await read($, agentsAtom)
         const a = agents.find(x => x.toolUseId === e.tool_use_id)
         if (a && !a.bg && isLive(a.status)) {
+          if (isGoverned(a.type)) await record($, { type: 'done', agent: a.type, id: a.id, status: ok ? 'completed' : 'failed', ms: end - a.startedAt })
           await update($, agentsAtom, list => finish(list, a.id, ok ? 'completed' : 'failed', end).map(x => (x.id === a.id && handed ? { ...x, result: handed.replace(/\n{3,}/g, '\n\n').slice(0, 1500) } : x)))
           await beat($, a.name || a.label, ok ? 'done' : 'fail', `${ok ? 'done' : 'failed'} in ${elapsed(end - a.startedAt)}, ${a.tools} tool calls`)
           await pushStatus($)
@@ -325,6 +388,8 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const id = e.agentId
     const out = e.usage?.output_tokens ?? 0
+    const u = e.usage
+    if (u) await record($, { type: 'usage', id: id ?? 'main', model: u.model, input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens })
     if (id && out) {
       const now = await $.clock.now()
       await update($, agentsAtom, list => {

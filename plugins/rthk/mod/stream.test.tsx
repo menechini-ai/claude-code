@@ -73,3 +73,34 @@ test('the docs agent cannot write outside Markdown and .env.example', async ($, 
   // README.md and .env.example (docs agent) plus src/a.ts (lead, no agentId): the two refusals never reached the tool.
   expect(reached).toBe(3)
 })
+
+// The limit is enforced by the mod, and what happened is kept per mission on disk.
+test('a third rthk agent is refused and the mission history records it', async ($, on) => {
+  const disk = new Map<string, string>()
+  const key = (path: string) => path.slice(path.indexOf('.rethinking'))
+  let started = 0
+  baseline(on as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: Array.from({ length: started }, (_, i) => ({ id: `a${i}`, description: 'w', type: 'rthk:developer', status: 'running' })) }) as never)
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: `a${started++}` }) as never)
+  on('tool.call', () => ({ result: 'ok', text: 'ok' }) as never)
+  // An empty answer stands for a missing file: the mod reads it as "nothing there yet".
+  on('fs.read', ((_: unknown, e: { path: string }) => ({ value: disk.get(key(e.path)) ?? '' })) as never)
+  on('fs.write', ((_: unknown, e: { path: string; text: string }) => {
+    disk.set(key(e.path), e.text)
+    return { value: undefined }
+  }) as never)
+
+  const mission = { goal: 'Missão A', status: 'running', tasks: [], approvals: [] }
+  await $.tool.call({ tool: 'Write', file_path: '/p/.rethinking/mission.json', content: JSON.stringify(mission) } as never)
+  const spawn = () => $.agent.spawn({ prompt: 'go', description: 'Work', subagentType: 'rthk:developer', tool_use_id: 'tu' } as never)
+  await spawn()
+  await spawn()
+  const third = await spawn()
+  expect(JSON.stringify(third)).toContain('máximo 2')
+  expect(started).toBe(2)
+
+  const events = [...disk].find(([path]) => path.endsWith('events.jsonl'))![1].trim().split('\n').map(l => JSON.parse(l).type)
+  expect(events).toEqual(['mission', 'spawn', 'spawn', 'deny'])
+})
