@@ -1,0 +1,62 @@
+import { expect, test } from 'claude-code/testing'
+
+import { auditVerdict, mergeDenial } from './audit'
+
+const SHA = 'a'.repeat(40)
+const OTHER = 'b'.repeat(40)
+const MERGE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/merge-develop.mjs" 7'
+const FILE = JSON.stringify({ verdict: 'PASS', headSha: SHA })
+const PASS = { [SHA]: 'PASS' }
+
+test('auditVerdict lê o veredito da primeira linha e o SHA de 40 hex', async () => {
+  expect(auditVerdict(`PASS\nSHA: ${SHA}\n[IMPORTANTE|alta] a.ts:1 — nada`)).toEqual({ verdict: 'PASS', sha: SHA })
+  expect(auditVerdict(`FAIL\nSHA: ${SHA}\n[CRITICO|alta] a.ts:1 — quebrou`)).toEqual({ verdict: 'FAIL', sha: SHA })
+  expect(auditVerdict('PASS\nsem sha')).toBe(undefined)
+  expect(auditVerdict(`resultado: PASS\nSHA: ${SHA}`)).toBe(undefined)
+  expect(auditVerdict(`PASSOU\nSHA: ${SHA}`)).toBe(undefined)
+  expect(auditVerdict(`PASS\nSHA: ${'a'.repeat(39)}`)).toBe(undefined)
+  expect(auditVerdict('')).toBe(undefined)
+})
+
+test('outros comandos não passam pela regra do merge', async () => {
+  const commands = [
+    'git status',
+    'gh pr view 7',
+    'cat plugins/rthk/scripts/merge-develop.mjs',
+    'node --check plugins/rthk/scripts/merge-develop.mjs',
+    'node plugins/rthk/scripts/merge-develop.test.mjs 7',
+  ]
+  for (const command of commands) {
+    expect([command, mergeDenial(command, FILE, PASS)]).toEqual([command, undefined])
+  }
+})
+
+test('com PASS visto para o headSha, o merge passa em qualquer caminho', async () => {
+  const commands = [
+    'node plugins/rthk/scripts/merge-develop.mjs 7',
+    'node "/plugins/rthk/scripts/merge-develop.mjs" 7',
+    MERGE,
+    'node C:\\plugins\\rthk\\scripts\\merge-develop.mjs 7',
+    'cd plugins/rthk/scripts && node merge-develop.mjs 7',
+  ]
+  for (const command of commands) {
+    expect([command, mergeDenial(command, FILE, PASS)]).toEqual([command, undefined])
+  }
+})
+
+test('sem PASS visto para o headSha, o merge é recusado', async () => {
+  const withoutPass: Record<string, string>[] = [{}, { [SHA]: 'FAIL' }, { [OTHER]: 'PASS' }]
+  for (const audits of withoutPass) {
+    expect(typeof mergeDenial(MERGE, FILE, audits)).toBe('string')
+  }
+  expect(typeof mergeDenial(MERGE, JSON.stringify({ verdict: 'PASS', headSha: OTHER }), PASS)).toBe('string')
+})
+
+test('se a conferência falhar ou faltar número, o mod recusa o merge', async () => {
+  expect(typeof mergeDenial(MERGE, '', PASS)).toBe('string')
+  expect(typeof mergeDenial(MERGE, '{', PASS)).toBe('string')
+  expect(typeof mergeDenial(MERGE, null, PASS)).toBe('string')
+  expect(typeof mergeDenial(MERGE, JSON.stringify({ verdict: 'PASS' }), PASS)).toBe('string')
+  expect(typeof mergeDenial('node plugins/rthk/scripts/merge-develop.mjs', FILE, PASS)).toBe('string')
+  expect(typeof mergeDenial('node plugins/rthk/scripts/merge-develop.mjs abc', FILE, PASS)).toBe('string')
+})
