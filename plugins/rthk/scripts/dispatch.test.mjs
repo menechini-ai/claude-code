@@ -158,6 +158,42 @@ describe('portões exigidos pelos sinais', () => {
   })
 })
 
+describe('validade das dispensas nos portões', () => {
+  const project = (approvals) => {
+    const root = mkdtempSync(join(tmpdir(), 'rthk-dispensa-'))
+    const g = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    g('init', '-qb', 'main')
+    writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
+    g('add', '-A')
+    g('commit', '-q', '-m', 'base')
+    mkdirSync(join(root, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(join(root, 'login.js'), 'const password = input\n')
+    const mission = {
+      goal: 'g',
+      status: 'done',
+      result: 'ok',
+      tasks: [{ id: '1', title: 't', agent: 'developer', state: 'done' }],
+      approvals,
+      requests: [{ pedido: 'p', onde: 'a:1' }],
+    }
+    return { dir: join(root, '.rethinking'), mission }
+  }
+  const waived = (over = {}) => [
+    { id: 'dispensa-qa', action: 'a', decision: 'approved' },
+    { id: 'dispensa-security', action: 'a', decision: 'approved', ...over },
+  ]
+
+  test('T1: dispensa com until vencido não libera o portão', () => {
+    const { dir, mission } = project(waived({ until: '2020-01-01T00:00:00.000Z' }))
+    assert.match(gateProblems(dir, mission).join('\n'), /portão security exigido/)
+  })
+
+  test('T1: dispensa com scope de outra missão não libera o portão', () => {
+    const { dir, mission } = project(waived({ scope: 'outra-missao' }))
+    assert.match(gateProblems(dir, mission).join('\n'), /portão security exigido/)
+  })
+})
+
 describe('níveis de risco', () => {
   test('médio chama o qa; crítico pede aprovação e não tem dispensa', () => {
     assert.deepEqual(agents(of(['a.js'], { perfil: { risco: 'medio' } })), ['qa'])
