@@ -470,6 +470,31 @@ function conferirMissaoViva(dir, id) {
   if (['running', 'blocked'].includes(m?.status) && m.delegationId !== id) throw new Falha('há outra missão viva em mission.json')
 }
 
+/** A missão anterior desta delegação: a de `mission.json` ou a mais nova em `missions/`. */
+function missaoAnterior(dir, id) {
+  const ler = (arquivo) => {
+    try {
+      const m = JSON.parse(readFileSync(arquivo, 'utf8'))
+      return m?.delegationId === id && Array.isArray(m.tasks) ? m : null
+    } catch {
+      return null
+    }
+  }
+  const atual = ler(join(dir, 'mission.json'))
+  if (atual) return atual
+  let nomes
+  try {
+    nomes = readdirSync(join(dir, 'missions')).filter((n) => MISSAO.test(n)).sort().reverse()
+  } catch {
+    return null
+  }
+  for (const nome of nomes) {
+    const m = ler(join(dir, 'missions', nome, 'mission.json'))
+    if (m) return m
+  }
+  return null
+}
+
 /** Passa pelos portões e devolve o `mission.json`; só o evento da tentativa é gravado. */
 function delegacaoMissao(dir, id, arquivo) {
   const policy = politicaDe(dir)
@@ -491,12 +516,24 @@ function delegacaoMissao(dir, id, arquivo) {
     conferirMissaoViva(dir, id)
 
     const agent = owner.writes ? 'developer' : owner.agents[0]
+    const anterior = missaoAnterior(dir, id)
+    const tarefasAnteriores = new Map((anterior?.tasks ?? []).map((t) => [t.id, t]))
+    const tarefasNovas = tasks.map((t) => {
+      const antes = tarefasAnteriores.get(t.id)
+      let state = 'pending'
+      if (antes?.state === 'done') {
+        if (antes.title === t.title) state = 'done'
+        else console.error(`rthk: tarefa ${t.id} estava done com outro título: volta para pending`)
+      }
+      return { id: t.id, title: t.title, agent, state, depends: t.depends }
+    })
     missao = {
       goal: umaLinha(`${id}: ${d.outcome}`).slice(0, 160),
       status: 'running',
       phase: 'vermelho',
-      tasks: tasks.map((t) => ({ id: t.id, title: t.title, agent, state: 'pending', depends: t.depends })),
-      approvals: [],
+      tasks: tarefasNovas,
+      approvals: anterior?.approvals ?? [],
+      ...(anterior?.rulings && { rulings: anterior.rulings }),
       projectId: currentId(dir),
       delegationId: id,
     }
