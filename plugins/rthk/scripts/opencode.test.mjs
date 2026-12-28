@@ -475,3 +475,81 @@ describe('T18: máscara de segredos com sufixo, flags e URLs', () => {
     assert.match(log, /shell echo \*\*\*/)
   })
 })
+
+describe('T18: máscara cobre flags longas, aspas, variáveis, mysql, cookie e URL com @', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  const shell = (command) => toolEv('shell', { command })
+  test('cobre os casos pedidos e corta a linha antes das regex', { timeout: 5000 }, () => {
+    const casos = [
+      ['app --client-secret segredo1', 'segredo1'],
+      ['app --access-token segredo2', 'segredo2'],
+      ['app --auth-token segredo3', 'segredo3'],
+      ['app --password "a b"', 'a b'],
+      ['PASSWORD="a b" env', 'a b'],
+      ['DB_PASS=segredo4 env', 'segredo4'],
+      ['MYSQL_PWD=segredo5 env', 'segredo5'],
+      ['curl -ubob:senha https://x', 'senha'],
+      ['mysql -pSenha db', 'Senha'],
+      ['curl -H "Cookie: session=segredo6" https://x', 'segredo6'],
+      ['psql postgres://bob:p@ss@h', 'p@ss'],
+    ]
+    const stdout = casos.map(([command]) => shell(command)).join('') + textEv('ok')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    const log = r.log.join('\n')
+    for (const [command, segredo] of casos) {
+      const escapado = segredo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      assert.doesNotMatch(log, new RegExp(escapado), command)
+      assert.match(log, /\*\*\*/, command)
+    }
+
+    const inicio = Date.now()
+    const long = classify({ code: 0, stdout: `${toolEv('shell', { command: 'x'.repeat(50000) })}${textEv('ok')}`, stderr: '' })
+    assert.equal(long.log[0].length, 120)
+    assert.ok(Date.now() - inicio < 2000, `demorou ${Date.now() - inicio}ms`)
+  })
+})
+
+describe('--discard arquiva o patch em plan/arquivo', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rthk-arq-'))
+  after(() => rmSync(root, { recursive: true, force: true }))
+  const sh = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' })
+  sh('init', '-q', '-b', 'feature/x')
+  writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
+  writeFileSync(join(root, 'a.txt'), 'um\n')
+  sh('add', '.')
+  sh('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'i')
+  mkdirSync(join(root, '.rethinking', 'plan'), { recursive: true })
+  const task = join(root, '.rethinking', 'plan', 'tarefa-30.md')
+  writeFileSync(task, 'faça x\n')
+  const bin = join(root, 'oc-arq')
+  writeFileSync(bin, '#!/bin/sh\necho novo > b30.txt\necho \'{"type":"tool_use"}\'\necho \'{"type":"text","part":{"text":"feito"}}\'\n')
+  chmodSync(bin, 0o755)
+  const discard = (id) => {
+    const p = spawnSync(process.execPath, [join(import.meta.dirname, 'opencode.mjs'), '--discard', id], { cwd: root, encoding: 'utf8' })
+    assert.equal(p.status, 0, p.stderr)
+    return JSON.parse(p.stdout.trim())
+  }
+
+  test('move o patch para plan/arquivo sem apagar e usa sufixo com a data se já existir', async () => {
+    const plan = join(root, '.rethinking', 'plan')
+    const orig = join(plan, 'tarefa-30.patch')
+    const arquivo = join(plan, 'arquivo', 'tarefa-30.patch')
+
+    const r = await delegate({ file: task, id: '30', root, bin })
+    assert.equal(r.fallback, false, r.reason)
+    const conteudo = readFileSync(orig, 'utf8')
+    assert.equal(discard('30').ok, true)
+    assert.equal(existsSync(orig), false)
+    assert.equal(readFileSync(arquivo, 'utf8'), conteudo)
+
+    const r2 = await delegate({ file: task, id: '30', root, bin })
+    assert.equal(r2.fallback, false, r2.reason)
+    assert.equal(discard('30').ok, true)
+    assert.equal(existsSync(orig), false)
+    assert.equal(readFileSync(arquivo, 'utf8'), conteudo)
+    const extras = readdirSync(join(plan, 'arquivo')).filter((f) => /^tarefa-30-.+\.patch$/.test(f))
+    assert.equal(extras.length, 1, extras.join(', '))
+    assert.match(extras[0], new RegExp(String(new Date().getFullYear())))
+  })
+})

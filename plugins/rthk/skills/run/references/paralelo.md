@@ -65,5 +65,6 @@ Só depois de `integrar` com `ok: true`. O mod recusa `mission.json` com tarefa 
 
 - `node "${CLAUDE_PLUGIN_ROOT}/scripts/integrate.mjs" fila` lista os registros pendentes com `patch: true|false`. O `/rthk:integrate` mostra a fila e integra uma tarefa por vez.
 - Falha ou recusa preserva worktree e patch; mostre o motivo e o `proximo` devolvido (traz `git apply -R <patch>` quando o patch já está aplicado e como descartar com `opencode.mjs --discard <id>`).
+- Se a tarefa de worktree voltar ao `rthk:developer` (`--apply` com `ok: false`, resultado `perdido`/`ilegivel` ou recusa "já existe"), rode antes `node "${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --discard <id>`: o patch é movido para `.rethinking/plan/arquivo/` e o developer não é mandado para a worktree antiga.
 - Worktree com registro pendente não é órfã para `checklist.mjs --requisitos` nem para o `/rthk:doctor`.
 - `integrate.mjs` não está em `allowed-tools`: o pedido de permissão mostra o comando de verificação.

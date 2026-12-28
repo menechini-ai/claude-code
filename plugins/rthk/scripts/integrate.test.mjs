@@ -334,3 +334,67 @@ describe('integrate.mjs: correções de revisão', () => {
     assert.match(r2.proximo, /opencode\.mjs.*--discard 1/)
   })
 })
+
+describe('integrate.mjs: correção 2', () => {
+  const pronta = (escritas = { 'a.txt': 'mudou\n' }) => {
+    const d = repo()
+    coletada(d, '1', 'a.txt', escritas)
+    return [d, git(d, 'rev-parse', 'HEAD')]
+  }
+  const intacto = (d, antes) => {
+    assert.equal(git(d, 'rev-parse', 'HEAD'), antes)
+    assert.equal(ler(d, 'a.txt'), 'um\n')
+    assert.equal(existsSync(patch(d, '1')), true)
+    assert.equal(existsSync(wt(d, '1')), true)
+  }
+
+  test('recusa git push por regra conservadora em formas indiretas e com opções', () => {
+    const comandos = ['git -C . push origin HEAD', 'git -c a=b push origin HEAD', 'bash -c "git push origin HEAD"', 'git -c alias.p=push p', 'echo "$(git push)"']
+    for (const cmd of comandos) {
+      const [d, antes] = pronta()
+      const r = integrar(d, '1', cmd)
+      assert.equal(r.ok, false, cmd)
+      assert.match(r.reason, /push/, cmd)
+      intacto(d, antes)
+    }
+  })
+
+  test('verificação que troca branch ou muda HEAD diz que o patch continua aplicado e manda reverter sem descartar', () => {
+    for (const cmd of ['git checkout -q -b outra', 'git commit -q -am desvio']) {
+      const [d] = pronta()
+      const r = integrar(d, '1', cmd)
+      assert.equal(r.ok, false, cmd)
+      assert.match(r.reason, /continua aplicado/, cmd)
+      assert.equal(r.proximo, `git apply -R --binary "${patch(d, '1')}"`, cmd)
+      assert.doesNotMatch(r.proximo, /discard/, cmd)
+    }
+  })
+
+  test('recusas de criar, coletar e integrar trazem proximo com o caminho absoluto de opencode.mjs', () => {
+    const abs = fileURLToPath(new URL('./opencode.mjs', import.meta.url))
+
+    const d = repo()
+    git(d, 'checkout', '-q', 'main')
+    const r = criar(d, '1', 'a.txt')
+    assert.equal(r.ok, false)
+    assert.match(r.proximo, /--discard 1/)
+    assert.ok(r.proximo.includes(abs), r.proximo)
+    assert.doesNotMatch(r.proximo, /CLAUDE_PLUGIN_ROOT/)
+
+    const d2 = repo()
+    const c = json(d2, 'coletar', '9')
+    assert.equal(c.ok, false)
+    assert.match(c.proximo, /--discard 9/)
+    assert.ok(c.proximo.includes(abs), c.proximo)
+    assert.doesNotMatch(c.proximo, /CLAUDE_PLUGIN_ROOT/)
+
+    const d3 = repo()
+    coletada(d3, '1', 'a.txt', { 'a.txt': 'mudou\n' })
+    git(d3, 'checkout', '-q', '-b', 'develop')
+    const i = integrar(d3, '1')
+    assert.equal(i.ok, false)
+    assert.match(i.proximo, /--discard 1/)
+    assert.ok(i.proximo.includes(abs), i.proximo)
+    assert.doesNotMatch(i.proximo, /CLAUDE_PLUGIN_ROOT/)
+  })
+})

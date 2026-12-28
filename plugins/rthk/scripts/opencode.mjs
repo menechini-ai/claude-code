@@ -16,7 +16,7 @@
 //   passa a tarefa ao rthk:developer.
 //   exit 2: uso errado.
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -39,13 +39,18 @@ export const PREAMBLE = [
 const RATE = /\b429\b|rate.?limit|too many requests|quota|overloaded|usage limit|insufficient_quota|capacity/i
 
 const safeLine = (line) =>
-  line
+  String(line)
+    .slice(0, 2000)
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/@]+/gi, '$1***')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/]+@/gi, '$1***@')
+    .replace(/(\bcookie\s*:\s*)[^"'\n]+/gi, '$1***')
     .replace(/(^|\s)((?:-u|--user)(?:\s+|=))[^\s:@]+:[^\s]+/gi, '$1$2***')
-    .replace(/([A-Za-z0-9_.-]*(?:secret|token|password|passwd|key|authorization)[A-Za-z0-9_.-]*\s*["']?\s*[=:]\s*)(?:(?:bearer|basic)\s+)?["']?[^\s"']+/gi, '$1***')
-    .replace(/((?:^|\s)--?(?:password|passwd|token|secret|api[_-]?key|key)[ \t]+)["']?[^\s"']+/gi, '$1***')
+    .replace(/(^|\s)-u[^\s:@]+:[^\s]+/gi, '$1-u***')
+    .replace(/(\bmysql\b[^\n;|&]*?\s-p)[^\s]+/gi, '$1***')
+    .replace(/([A-Za-z0-9_.-]*(?:secret|token|password|passwd|pass|pwd|key|authorization)[A-Za-z0-9_.-]*\s*["']?\s*[=:]\s*)(["'])[^"']*\s[^"']*\2/gi, '$1***')
+    .replace(/([A-Za-z0-9_.-]*(?:secret|token|password|passwd|pass|pwd|key|authorization)[A-Za-z0-9_.-]*\s*["']?\s*[=:]\s*)(?:(?:bearer|basic)\s+)?["']?[^\s"']+/gi, '$1***')
+    .replace(/((?:^|\s)--?[A-Za-z0-9_-]*(?:password|passwd|token|secret|api[_-]?key|key)[ \t]+)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***')
     .replace(/\b(?:bearer|basic)\s+[^\s"']+/gi, '***')
     .replace(/\b(?:github_pat_|gh[pousr]_|sk-|AKIA)[A-Za-z0-9_-]{12,}/g, '***')
     .slice(0, 120)
@@ -301,6 +306,24 @@ export function applyPatch(root, id, { allowed } = {}) {
   return { ok: true, reason: '', files, allowed: allowed !== null }
 }
 
+/** Move o patch da tarefa para plan/arquivo, com sufixo de data se já existir. */
+function archivePatch(root, id) {
+  const { patch } = paths(root, id)
+  if (!existsSync(patch)) return null
+  const dir = join(root, '.rethinking', 'plan', 'arquivo')
+  mkdirSync(dir, { recursive: true })
+  let dest = join(dir, `tarefa-${id}.patch`)
+  if (existsSync(dest)) {
+    const d = new Date()
+    const p = (n) => String(n).padStart(2, '0')
+    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+    dest = join(dir, `tarefa-${id}-${stamp}.patch`)
+    for (let i = 1; existsSync(dest); i++) dest = join(dir, `tarefa-${id}-${stamp}-${i}.patch`)
+  }
+  renameSync(patch, dest)
+  return dest
+}
+
 /** Remove worktree, branch, patch e registro da tarefa. Não lança: devolve sobras. */
 export function cleanTask(root, id) {
   const { patch } = paths(root, id)
@@ -373,7 +396,7 @@ async function main(argv) {
       if (leftovers.length) {
         out({ ok: false, id, reason: sobrou(leftovers), leftovers })
       } else {
-        rmSync(paths(root, id).patch, { force: true })
+        archivePatch(root, id)
         rmSync(resultFile(root, id), { force: true })
         rmSync(recordFile(root, id), { force: true })
         out({ ok: true, id })

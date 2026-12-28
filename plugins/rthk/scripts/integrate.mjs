@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import { globToRegex } from './dispatch.mjs'
-import { branchOf, check, parse } from './guard.mjs'
+import { branchOf, check } from './guard.mjs'
 import { withLock } from './lock.mjs'
 import { allowedFiles, applyPatch, cleanTask, collect, createWorktree, normalizePath, outsideAllowed, safeId } from './opencode.mjs'
 import { projectRoot } from './root.mjs'
@@ -59,28 +59,9 @@ const covers = (glob, file) => {
 }
 const overlap = (a, b) => a.some((x) => b.some((y) => covers(x, y) || covers(y, x)))
 
-const baseOf = (token) => token.replace(/\\/g, '/').split('/').pop()
-const GIT_OPTS_WITH_ARG = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env'])
-/** Algum segmento do comando roda `git ... push` (opções como -C e -c antes do subcomando). */
-const gitPush = (command) => {
-  for (const tokens of parse(command)) {
-    for (let i = 0; i < tokens.length; i++) {
-      if (baseOf(tokens[i]) !== 'git') continue
-      let j = i + 1
-      while (j < tokens.length) {
-        const t = tokens[j]
-        if (t === '--') {
-          j++
-          break
-        }
-        if (!t.startsWith('-') || t === '-') break
-        j += GIT_OPTS_WITH_ARG.has(t) ? 2 : 1
-      }
-      if (tokens[j] === 'push') return true
-    }
-  }
-  return false
-}
+/** Regra conservadora: qualquer `git ... push` no comando é recusado (falso positivo é aceitável). */
+const GIT_PUSH = /\bgit\b[^\n;|&]*\bpush\b/i
+const gitPush = (command) => GIT_PUSH.test(command)
 
 const branchAtual = (root) => git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()
 const protegida = (branch) => PROTEGIDAS.has(branch)
@@ -99,25 +80,31 @@ const arquivosDoPatch = (root, patch) =>
     .filter(Boolean)
     .map((r) => r.split('\t').slice(2).join('\t'))
 
+const opencodeBin = join(import.meta.dirname, 'opencode.mjs')
+const comandoDescarte = (id) => `node "${opencodeBin}" --discard ${id}`
+const proximoDescartar = (id) => `para descartar: ${comandoDescarte(id)}`
+const proximoDescarte = (id) => `corrija o motivo e rode integrar de novo; ${proximoDescartar(id)}`
+
 function criar(root, id, files) {
+  const recusar = (reason, extra = {}) => falha(reason, { id, proximo: proximoDescartar(id), ...extra })
   try {
     const branch = branchAtual(root)
-    if (protegida(branch)) return falha(`branch protegida: ${branch}`, { id })
+    if (protegida(branch)) return recusar(`branch protegida: ${branch}`)
     const normalizados = files.map(normalizePath)
     for (const f of normalizados) {
-      if (isAbsolute(f) || f.split(/[\\/]/).includes('..')) return falha(`caminho inválido: ${f}`, { id })
+      if (isAbsolute(f) || f.split(/[\\/]/).includes('..')) return recusar(`caminho inválido: ${f}`)
     }
 
     const registros = lerRegistros(root)
-    if (registros.some((r) => r.id === id)) return falha(`registro da tarefa ${id} já existe`, { id })
+    if (registros.some((r) => r.id === id)) return recusar(`registro da tarefa ${id} já existe`)
     for (const r of registros) {
-      if (overlap(normalizados, r.files ?? [])) return falha(`arquivo em comum com a tarefa ${r.id}`, { id })
+      if (overlap(normalizados, r.files ?? [])) return recusar(`arquivo em comum com a tarefa ${r.id}`)
     }
 
     const dirty = sujos(root)
     for (const f of normalizados) {
       const local = dirty.find((d) => covers(f, d))
-      if (local) return falha(`arquivo da tarefa sem commit: ${local}`, { id })
+      if (local) return recusar(`arquivo da tarefa sem commit: ${local}`)
     }
 
     let goal = ''
@@ -128,7 +115,7 @@ function criar(root, id, files) {
     const record = lerRegistro(root, id) ?? {}
     return { ok: true, id, worktree: wt, base: record.base, branch: record.branch, files: record.files }
   } catch (e) {
-    return falha(erro(e), { id })
+    return recusar(erro(e))
   }
 }
 
@@ -137,7 +124,7 @@ function coletar(root, id) {
     const r = collect(root, id)
     return { ok: true, id, files: r.files, patch: r.patch }
   } catch (e) {
-    return falha(erro(e), { id })
+    return falha(erro(e), { id, proximo: proximoDescartar(id) })
   }
 }
 
@@ -149,8 +136,6 @@ function reverter(root, patch) {
     return false
   }
 }
-
-const proximoDescarte = (id) => `corrija o motivo e rode integrar de novo; para descartar: node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --discard ${id}`
 
 function integrar(root, id, { verificar, mensagem }) {
   const recusar = (reason, extra = {}) => falha(reason, { id, proximo: proximoDescarte(id), ...extra })
@@ -192,9 +177,7 @@ function integrar(root, id, { verificar, mensagem }) {
           git(root, ['apply', '--reverse', '--check', '--binary', patch])
           aplicado = true
         } catch {}
-        const proximo = aplicado
-          ? `git apply -R --binary "${patch}"; para descartar: node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --discard ${id}`
-          : undefined
+        const proximo = aplicado ? `git apply -R --binary "${patch}"; ${proximoDescartar(id)}` : undefined
         return recusar(`mudança local nos arquivos da tarefa: ${dirty.replace(/\0+/g, '; ').replace(/\n/g, '; ').slice(0, 300)}`, aplicado ? { proximo } : {})
       }
 
@@ -226,11 +209,11 @@ function integrar(root, id, { verificar, mensagem }) {
 
       const branchDepois = branchAtual(root)
       if (protegida(branchDepois) || branchDepois !== branch) {
-        return recusar(`a verificação trocou a branch: ${branch} -> ${branchDepois}`)
+        return recusar(`a verificação trocou a branch: ${branch} -> ${branchDepois}; o patch continua aplicado`, { proximo: `git apply -R --binary "${patch}"` })
       }
       const headDepois = git(root, ['rev-parse', 'HEAD']).trim()
       if (headDepois !== head) {
-        return recusar(`a verificação mudou o HEAD: ${head.slice(0, 12)} -> ${headDepois.slice(0, 12)}`)
+        return recusar(`a verificação mudou o HEAD: ${head.slice(0, 12)} -> ${headDepois.slice(0, 12)}; o patch continua aplicado`, { proximo: `git apply -R --binary "${patch}"` })
       }
 
       try {
