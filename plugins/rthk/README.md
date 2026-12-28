@@ -109,6 +109,17 @@ Além do fluxo da missão, ele:
 
 Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
 
+## Quem entra em cada missão
+
+`scripts/dispatch.mjs` cruza os arquivos (das tarefas da spec, do diff ou de `--arquivos`) com os sinais e as lentes de `registry.json` e propõe o plano: quem despachar, quem fica de fora e por quê, portões exigidos e tarefas que dividem arquivo. Não chama modelo e grava `.rethinking/dispatch.json`. Por enquanto é consultivo.
+
+```bash
+node plugins/rthk/scripts/dispatch.mjs --arquivos src/api/users.ts,src/auth/session.ts
+node plugins/rthk/scripts/dispatch.mjs --diff
+```
+
+Um projeto pode somar sinais em `.rethinking/registry.local.json` (mesmo formato de `signals`); os do plugin não podem ser removidos. O sinal é por caminho e texto, então erra: o `Risco` alto da ficha também pede o `security`.
+
 ## Checklist da missão
 
 `scripts/checklist.mjs` confere, sem chamar modelo (custo zero no plano), o que dá para medir nos arquivos de `.rethinking/`. O orquestrador roda antes de entregar; você também pode rodar à mão:

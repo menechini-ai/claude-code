@@ -62,6 +62,9 @@ Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o
 
 Atualize ao criar o plano, a cada mudança de estado de tarefa, de `phase` ou de `status`, sempre que um subagente terminar (o hook `scripts/sync.mjs` cobra e roda o checklist depois do Write), ao pedir e ao receber uma decisão, e no fim. Sem `decision`, a aprovação aparece destacada no painel. Se `.rethinking/` não estiver no `.gitignore`, avise (não commite esse arquivo).
 
+## Quem despachar
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs"` propõe, sem modelo, quem entra, quem fica de fora e por quê, as lentes, os portões e as tarefas que dividem arquivo. Rode-o **no portão da spec** e de novo **antes de validar, com `--diff`**. Tarefa sem spec: `--arquivos a,b`. Acrescentar agente é livre; deixar de fora um que ele propôs vira `ruling`; dispensar um portão que um sinal exigiu (`security`, `design`, `docs`) é APPROVAL. Tarefa pequena com sinal de segurança continua direta, mais o `security`.
+
 ## Fluxo
 0. **Requisitos:** confira a seção acima; sem os obrigatórios, pare e diga o que falta.
 0a. **Branch:** confira `git branch --show-current`. Se for `main` ou `develop`, pare e peça uma `feature/*` saída de `develop` (o guarda de gitflow do plugin bloqueia commit nelas).
