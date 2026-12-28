@@ -398,3 +398,27 @@ describe('integrate.mjs: correção 2', () => {
     assert.doesNotMatch(i.proximo, /CLAUDE_PLUGIN_ROOT/)
   })
 })
+
+describe('integrate.mjs: integrar recusa branch protegida com registro nascido nela', () => {
+  test('T8: recusa em main, develop e master com patch coletado e registro apontando a própria branch', () => {
+    for (const branch of ['main', 'develop', 'master']) {
+      const d = repo()
+      coletada(d, '1', 'a.txt', { 'a.txt': 'mudou\n' })
+      git(d, 'checkout', '-q', ...(branch === 'main' ? [branch] : ['-b', branch, 'main']))
+      const rec = JSON.parse(readFileSync(registro(d, '1'), 'utf8'))
+      rec.branch = branch
+      writeFileSync(registro(d, '1'), JSON.stringify(rec))
+      const antes = git(d, 'rev-parse', 'HEAD')
+
+      const r = integrar(d, '1')
+
+      assert.equal(r.ok, false, branch)
+      assert.match(r.reason, /protegida/, branch)
+      assert.equal(git(d, 'rev-parse', 'HEAD'), antes, branch)
+      assert.equal(ler(d, 'a.txt'), 'um\n', branch)
+      assert.equal(existsSync(join(d, 'so-feature.txt')), false, branch)
+      assert.equal(existsSync(patch(d, '1')), true, branch)
+      assert.equal(existsSync(wt(d, '1')), true, branch)
+    }
+  })
+})
