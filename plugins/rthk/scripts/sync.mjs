@@ -16,6 +16,7 @@ import { atomicWrite } from './atomic.mjs'
 import { run } from './checklist.mjs'
 import { gateProblems } from './dispatch.mjs'
 import { isValidated, lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
+import { withLock } from './lock.mjs'
 import { rethinkingDir } from './root.mjs'
 
 export const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
@@ -43,7 +44,18 @@ function readJson(file) {
 
 const loadState = (dir) => readJson(statePath(dir))?.value ?? { pending: null, last: null }
 
-const saveState = (dir, state) => atomicWrite(statePath(dir), `${JSON.stringify(state)}\n`)
+/** Lê, transforma com `fn` e regrava o estado sob a mesma trava. Devolve o estado gravado. */
+function updateState(dir, fn) {
+  const file = statePath(dir)
+  return withLock(file, () => {
+    const state = fn(loadState(dir))
+    atomicWrite(file, `${JSON.stringify(state)}\n`)
+    return state
+  })
+}
+
+/** Só a pendência marcada depois de `inicio` sobrevive: a anterior o Write já cobriu. */
+export const keptPending = (pending, inicio) => (pending?.at > inicio ? pending : null)
 
 /** O que importa de um mission.json para comparar com a versão anterior. */
 export function snapshot(m) {
@@ -77,7 +89,64 @@ export function summarize(m) {
 
 const wasSubagent = (input) => input.tool_name === 'Agent' || input.tool_name === 'Task'
 // Só o comando que roda o script (node .../scripts/opencode.mjs), não qualquer Bash que cite o caminho (grep, edição).
-const OPENCODE_CMD = /(?:^|[;&|(]\s*)node\s+["']?[^\s"']*scripts[\\/]opencode\.mjs/
+const OPENCODE_CMD = /(?:^|[\n;&|(])\s*node\s+["']?[^\s"']*scripts[\\/]opencode\.mjs/
+// Corpo de heredoc é texto, não comando: sai antes de procurar invocações.
+const HEREDOC = /(?<!<)<<-?[ \t]*(["']?)([A-Za-z_]\w*)\1([^\n]*)\n[\s\S]*?\n\t*\2(?=\n|$)/g
+
+/** Cada chamada de opencode.mjs no comando: modo e id da tarefa. */
+function invocations(command) {
+  const code = command.replace(/\\\n/g, ' ').replace(HEREDOC, '$3')
+  const parts = code.split(new RegExp(`(?=${OPENCODE_CMD.source})`)).filter((p) => OPENCODE_CMD.test(p))
+  return parts.map((p) => {
+    // Os argumentos vão até o próximo separador de comando.
+    const args = p.replace(OPENCODE_CMD, '').split(/[;&|\n)]/)[0]
+    const flag = /--(apply|discard|status)\b(?:\s+["']?([\w.-]+))?/.exec(args)
+    // Com uma chamada só, o arquivo da tarefa pode estar numa variável definida antes.
+    const file = /tarefa-([\w.-]+)\.md/.exec(parts.length === 1 ? code : args)
+    return { mode: flag?.[1] ?? 'run', id: flag?.[2] ?? file?.[1] ?? '<id>' }
+  })
+}
+
+/** As linhas do stdout que são objetos JSON; o resto é ruído. */
+function jsonLines(response) {
+  const text = String(typeof response === 'string' ? response : (response?.stdout ?? ''))
+  return text.split('\n').flatMap((line) => {
+    try {
+      const value = JSON.parse(line.trim())
+      return value && typeof value === 'object' ? [value] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+/** Frase sobre o resultado `r` de uma invocação; `pending` diz se o lead precisa atualizar a missão. */
+function reportOpencode({ mode, id }, r, background) {
+  const status = `node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --status ${id}`
+  const aviso = r?.aviso ? ` Aviso: ${r.aviso}.` : ''
+  // Em segundo plano o Bash devolve só "iniciado": o opencode ainda roda, então não há resultado nem pendência.
+  if (mode === 'run' && background) {
+    return { text: `o opencode roda em segundo plano (tarefa ${id}). Não passe a tarefa ao rthk:developer nem rode o opencode de novo: espere o aviso de término, depois leia o resultado com ${status} (ou .rethinking/plan/tarefa-${id}.resultado.json) e siga o passo 3 de references/opencode.md.` }
+  }
+  if (mode === 'status') {
+    const st = r?.status
+    if (st === 'running') return { text: `o opencode ainda está rodando a tarefa ${id}. Espere; não passe ao rthk:developer.` }
+    if (st === 'none') return { text: `não há resultado do opencode para a tarefa ${id}. Ele não rodou: rode opencode.mjs ou passe ao rthk:developer.` }
+    if (r?.fallback) return { text: `o opencode não entregou a tarefa ${id} (${r.reason ?? st}). Passe agora ao rthk:developer, registre o ruling e atualize o mission.json.` }
+  }
+  if (!r && mode !== 'run' && mode !== 'status') {
+    return { pending: true, text: `não há resultado legível do --${mode} da tarefa ${id}: confira o git diff e rode ${status}.` }
+  }
+  if (mode === 'apply') {
+    return { pending: true, text: r.ok ? `tarefa ${id}: O patch foi aplicado na árvore principal: rode o tester e confira o git diff.${aviso}` : `tarefa ${id}: O apply falhou (${r.reason ?? 'saída ilegível'}): passe a tarefa ao rthk:developer.${aviso}` }
+  }
+  if (mode === 'discard') {
+    return { pending: true, text: r.ok ? `tarefa ${id}: worktree e patch descartados.${aviso}` : `tarefa ${id}: O --discard falhou (${r.reason ?? 'saída ilegível'}).${aviso}` }
+  }
+  if (!r) return { pending: true, text: `a saída do opencode não é o JSON esperado (provável corte pelo timeout do Bash). Antes de refazer, rode ${status}: se ele ainda roda, espere; se terminou, use o resultado; só com "fallback: true" ou "perdido" passe a tarefa ao rthk:developer.` }
+  if (r.fallback) return { pending: true, text: `o opencode falhou (${r.reason}). Passe esta tarefa agora ao agente rthk:developer (Claude), com o mesmo arquivo de tarefa, e registre o ruling "opencode falhou: ${r.reason}".` }
+  return { pending: true, text: `o opencode terminou a tarefa ${r.id} numa worktree (${(r.files ?? []).join(', ') || 'nenhum arquivo'}). Confira se são só os arquivos permitidos; se estiver certo, rode node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --apply ${r.id}, senão --discard ${r.id} e passe a tarefa ao rthk:developer.${aviso}` }
+}
 const subagentType = (input) => String(input.tool_input?.subagent_type ?? '')
 
 /** Hash da spec e do design mais novos, só quando a spec está aprovada. */
@@ -104,6 +173,7 @@ function warnings(dir, m, state) {
 }
 
 function onWrite(dir) {
+  const inicio = Date.now()
   const file = join(dir, 'mission.json')
   const read = readJson(file)
   const state = loadState(dir)
@@ -144,7 +214,7 @@ function onWrite(dir) {
   } catch (e) {
     lines.push(`Avisos não calculados: ${e.message}`)
   }
-  saveState(dir, { ...state, pending: null, last: next, spec })
+  updateState(dir, (s) => ({ ...s, pending: keptPending(s.pending, inicio), last: next, spec }))
   return lines.join('\n')
 }
 
@@ -183,46 +253,31 @@ export function handle(input) {
   }
 
   if (event === 'PostToolUse') {
-    if (live) saveState(dir, { ...loadState(dir), clean: false })
+    if (live) updateState(dir, (s) => ({ ...s, clean: false }))
     // Em segundo plano o Agent volta no lançamento: quem avisa o término é o SubagentStop.
     if (wasSubagent(input) && input.tool_response?.status === 'async_launched') return null
     if (wasSubagent(input)) {
       const agent = subagentType(input) || 'subagente'
       // Fora de uma missão, só agentes do rthk contam; dentro de uma, qualquer subagente.
       if (!live && !agent.startsWith('rthk:')) return null
-      const state = loadState(dir)
-      saveState(dir, { ...state, pending: { agent, at: Date.now() } })
+      updateState(dir, (s) => ({ ...s, pending: { agent, at: Date.now() } }))
       return context(`rthk: o subagente ${agent} terminou. Agora atualize .rethinking/mission.json (Write, arquivo inteiro): state da tarefa dele, "phase" e "status". ${live ? '' : 'Ainda não há missão ativa: crie o arquivo com goal, status running e as tarefas. '}O turno não fecha antes disso.`)
     }
-    if (input.tool_name === 'Bash' && OPENCODE_CMD.test(String(input.tool_input?.command ?? ''))) {
-      const cmd = String(input.tool_input?.command ?? '')
-      let r = null
-      try {
-        const out = input.tool_response
-        r = JSON.parse(String(typeof out === 'string' ? out : (out?.stdout ?? '')).trim().split('\n').pop())
-      } catch {}
-      const taskId = /tarefa-([\w.-]+)\.md/.exec(cmd)?.[1] ?? '<id>'
-      const status = `node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --status ${taskId}`
-      // Em segundo plano o Bash devolve só "iniciado": o opencode ainda roda, então não há resultado nem pendência.
-      if (input.tool_input?.run_in_background === true && !/--(apply|discard|status)\b/.test(cmd)) {
-        return context(`rthk: o opencode roda em segundo plano (tarefa ${taskId}). Não passe a tarefa ao rthk:developer nem rode o opencode de novo: espere o aviso de término, depois leia o resultado com ${status} (ou .rethinking/plan/tarefa-${taskId}.resultado.json) e siga o passo 3 de references/opencode.md.`)
-      }
-      if (/--status\b/.test(cmd)) {
-        const st = r?.status
-        if (st === 'running') return context(`rthk: o opencode ainda está rodando a tarefa ${taskId}. Espere; não passe ao rthk:developer.`)
-        if (st === 'none') return context(`rthk: não há resultado do opencode para a tarefa ${taskId}. Ele não rodou: rode opencode.mjs ou passe ao rthk:developer.`)
-        if (r?.fallback) return context(`rthk: o opencode não entregou a tarefa ${taskId} (${r.reason ?? st}). Passe agora ao rthk:developer, registre o ruling e atualize o mission.json.`)
-      }
-      const state = loadState(dir)
-      saveState(dir, { ...state, pending: { agent: 'opencode', at: Date.now() } })
-      if (/--(apply|discard)\b/.test(cmd)) {
-        const done = r?.ok ? 'O patch foi aplicado na árvore principal: rode o tester e confira o git diff.' : `O apply falhou (${r?.reason ?? 'saída ilegível'}): passe a tarefa ao rthk:developer.`
-        return context(`rthk: ${done} Depois atualize .rethinking/mission.json (Write, arquivo inteiro): state da tarefa, "phase" e "status".`)
-      }
-      const sync = 'Depois atualize .rethinking/mission.json (Write, arquivo inteiro): state da tarefa, "phase" e "status".'
-      if (!r) return context(`rthk: a saída do opencode não é o JSON esperado (provável corte pelo timeout do Bash). Antes de refazer, rode ${status}: se ele ainda roda, espere; se terminou, use o resultado; só com "fallback: true" ou "perdido" passe a tarefa ao rthk:developer. ${sync}`)
-      if (r.fallback) return context(`rthk: o opencode falhou (${r.reason}). Passe esta tarefa agora ao agente rthk:developer (Claude), com o mesmo arquivo de tarefa, e registre o ruling "opencode falhou: ${r.reason}". ${sync}`)
-      return context(`rthk: o opencode terminou a tarefa ${r.id} numa worktree (${(r.files ?? []).join(', ') || 'nenhum arquivo'}). Confira se são só os arquivos permitidos; se estiver certo, rode node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --apply ${r.id}, senão --discard ${r.id} e passe a tarefa ao rthk:developer. ${sync}`)
+    const calls = input.tool_name === 'Bash' ? invocations(String(input.tool_input?.command ?? '')) : []
+    if (calls.length) {
+      const results = jsonLines(input.tool_response)
+      const background = input.tool_input?.run_in_background === true
+      const reports = calls.map((call, i) => {
+        // Uma invocação e um JSON casam direto; senão, pelo id e pela ordem. Faltando JSON de um id, não dá para saber de quem é.
+        if (calls.length === 1 && results.length === 1) return reportOpencode(call, results[0], background)
+        const same = results.filter((j) => String(j.id) === call.id)
+        const twins = calls.filter((c) => c.id === call.id)
+        return reportOpencode(call, same.length < twins.length ? undefined : same[calls.slice(0, i).filter((c) => c.id === call.id).length], background)
+      })
+      const text = `rthk: ${reports.map((r) => r.text).join(' ')}`
+      if (!reports.some((r) => r.pending)) return context(text)
+      updateState(dir, (s) => ({ ...s, pending: { agent: 'opencode', at: Date.now() } }))
+      return context(`${text} Depois atualize .rethinking/mission.json (Write, arquivo inteiro): state da tarefa, "phase" e "status".`)
     }
     if (input.tool_name === 'Write' && MISSION_PATH.test(String(input.tool_input?.file_path ?? ''))) {
       return context(onWrite(dir))
@@ -233,13 +288,13 @@ export function handle(input) {
   if (event === 'SubagentStop') {
     const agent = String(input.agent_type ?? '')
     // Só anota: a saída deste evento iria para o subagente, e quem atualiza a missão é o lead.
-    if (agent.startsWith('rthk:')) saveState(dir, { ...loadState(dir), pending: { agent, at: Date.now() } })
+    if (agent.startsWith('rthk:')) updateState(dir, (s) => ({ ...s, pending: { agent, at: Date.now() } }))
     return null
   }
 
   if (event === 'Stop') {
-    const state = loadState(dir)
-    if (!state.pending && live) saveState(dir, { ...state, clean: true })
+    let state = loadState(dir)
+    if (!state.pending && live) state = updateState(dir, (s) => (s.pending ? s : { ...s, clean: true }))
     if (state.pending && !input.stop_hook_active) {
       return { decision: 'block', reason: `rthk: o subagente ${state.pending.agent} terminou e o mission.json não foi atualizado. Regrave .rethinking/mission.json inteiro (Write) com o state das tarefas, "phase" e "status", e depois conclua.` }
     }

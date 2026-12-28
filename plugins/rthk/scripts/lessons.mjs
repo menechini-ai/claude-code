@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { atomicWrite } from './atomic.mjs'
+import { withLock } from './lock.mjs'
 
 export const LESSONS_FILE = 'licoes.jsonl'
 const MAX_LESSONS = 200
@@ -41,12 +42,14 @@ export const isValidated = (l) => l.estado === 'validada'
 
 /** Promove uma lição candidata: só com a evidência de quem conferiu. Devolve a lição, ou null se o id não existe. */
 export function validateLesson(dir, id, evidencia, { at = new Date().toISOString() } = {}) {
-  const all = readLessons(dir)
-  const hit = all.find((l) => lessonId(l) === id)
-  if (!hit) return null
-  Object.assign(hit, { estado: 'validada', evidencia: clip(evidencia), validadaEm: at })
-  atomicWrite(lessonsPath(dir), `${all.map((l) => JSON.stringify(l)).join('\n')}\n`)
-  return hit
+  return withLock(lessonsPath(dir), () => {
+    const all = readLessons(dir)
+    const hit = all.find((l) => lessonId(l) === id)
+    if (!hit) return null
+    Object.assign(hit, { estado: 'validada', evidencia: clip(evidencia), validadaEm: at })
+    atomicWrite(lessonsPath(dir), `${all.map((l) => JSON.stringify(l)).join('\n')}\n`)
+    return hit
+  })
 }
 
 /** Filtra por termos (todos precisam aparecer em texto, missão ou tipo). */
@@ -132,24 +135,27 @@ export function lessonsFromMission(mission, { review = '', branch = '', at = new
 
 /** Regista as lições de uma missão `done`/`partial`, sem duplicar tipo+texto. */
 export function recordLessons(dir, mission, { at = new Date().toISOString(), review, branch } = {}) {
-  const existing = readLessons(dir)
-  if (!mission || !['done', 'partial'].includes(mission.status)) return { added: 0, total: existing.length }
-  const fresh = lessonsFromMission(mission, {
-    review: review ?? latestReview(dir),
-    branch: branch ?? branchOfSpec(dir),
-    at,
+  // Sem nada a gravar, só lê: não cria a trava nem a pasta.
+  if (!mission || !['done', 'partial'].includes(mission.status)) return { added: 0, total: readLessons(dir).length }
+  return withLock(lessonsPath(dir), () => {
+    const existing = readLessons(dir)
+    const fresh = lessonsFromMission(mission, {
+      review: review ?? latestReview(dir),
+      branch: branch ?? branchOfSpec(dir),
+      at,
+    })
+    const seen = new Set(existing.map((l) => `${l.tipo ?? ''}\u0000${l.texto}`))
+    const added = fresh.filter((l) => {
+      const key = `${l.tipo}\u0000${l.texto}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    if (!added.length) return { added: 0, total: existing.length }
+    const all = [...existing, ...added].slice(-MAX_LESSONS)
+    atomicWrite(lessonsPath(dir), `${all.map((l) => JSON.stringify(l)).join('\n')}\n`)
+    return { added: added.length, total: all.length }
   })
-  const seen = new Set(existing.map((l) => `${l.tipo ?? ''}\u0000${l.texto}`))
-  const added = fresh.filter((l) => {
-    const key = `${l.tipo}\u0000${l.texto}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-  if (!added.length) return { added: 0, total: existing.length }
-  const all = [...existing, ...added].slice(-MAX_LESSONS)
-  atomicWrite(lessonsPath(dir), `${all.map((l) => JSON.stringify(l)).join('\n')}\n`)
-  return { added: added.length, total: all.length }
 }
 
 /** Texto curto das lições mais recentes para o contexto de sessão. */

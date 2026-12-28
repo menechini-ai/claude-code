@@ -60,7 +60,9 @@ export function run(dir, { agent = null, allowed = null } = {}) {
       })
     : []
   const root = dirname(resolve(dir))
-  const changed = changes(root).files
+  const c = changes(root)
+  if (c.error) return { error: c.error }
+  const changed = c.files
   const local = (f) => (f.startsWith('/') ? relative(root, f) : f.replace(/^\.\//, ''))
   return {
     agents: names.map((name) => {

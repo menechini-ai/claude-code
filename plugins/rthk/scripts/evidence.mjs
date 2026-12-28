@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { atomicWrite } from './atomic.mjs'
+import { withLock } from './lock.mjs'
 
 export const ATTEST_FILE = 'attest.jsonl'
 
@@ -152,9 +153,11 @@ export function latestAttestation(dir) {
 }
 
 export function appendAttestation(dir, entry) {
-  const list = readAttestations(dir)
-  const text = `${[...list, entry].map((e) => JSON.stringify(e)).join('\n')}\n`
-  atomicWrite(attestPath(dir), text)
+  withLock(attestPath(dir), () => {
+    const list = readAttestations(dir)
+    const text = `${[...list, entry].map((e) => JSON.stringify(e)).join('\n')}\n`
+    atomicWrite(attestPath(dir), text)
+  })
 }
 
 /** Revisão emparelhada com a spec mais nova (mesmo critério do checklist). */

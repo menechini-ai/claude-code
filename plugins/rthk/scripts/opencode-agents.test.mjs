@@ -59,7 +59,7 @@ describe('delegate com agente', () => {
   const task = join(root, '.rethinking', 'plan', 'tarefa-1.md')
   writeFileSync(task, 'agente: tester\nrode os testes')
   const bin = join(root, 'oc')
-  writeFileSync(bin, `#!/bin/sh\necho "$@" | grep -o -- '--agent [a-z-]*' > ../agent.txt\ntest -f .opencode/agents/rthk-tester.md || exit 9\necho novo > b.txt\necho '{"type":"text","part":{"text":"feito"}}'\n`)
+  writeFileSync(bin, `#!/bin/sh\necho "$@" | grep -o -- '--agent [a-z-]*' > ../agent.txt\ntest -f .opencode/agents/rthk-tester.md || exit 9\necho novo > b.txt\necho '{"type":"tool_use"}'\necho '{"type":"text","part":{"text":"feito"}}'\n`)
   chmodSync(bin, 0o755)
 
   test('passa --agent, instala os agentes na worktree e não os põe no patch', async () => {
