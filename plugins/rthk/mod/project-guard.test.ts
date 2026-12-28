@@ -121,3 +121,30 @@ test('a subagent cannot create, collect or integrate a task, only the lead', asy
     expect([command, projectDenial('a1', 'Bash', { command })]).toEqual([command, undefined])
   }
 })
+
+test('a subagent cannot run integrate or opencode through cd, quotes or a variable subcommand', async () => {
+  const scripts = '/plugins/rthk/scripts'
+  const write = [
+    `cd ${scripts} && node integrate.mjs criar 1 --arquivos src/a.js`,
+    `node ${scripts}/integrate.mjs "int"egrar 1`,
+    `node ${scripts}/integrate.mjs 'coletar' 1`,
+    'S=integrar; node /plugins/rthk/scripts/integrate.mjs $S 1',
+    `cd ${scripts} && node opencode.mjs --apply 1`,
+    `node ${scripts}/opencode.mjs --discard 1`,
+    `node ${scripts}/opencode.mjs "--""discard" 1`,
+    'F=--discard; node /plugins/rthk/scripts/opencode.mjs $F 1',
+  ]
+  const free = [
+    `cd ${scripts} && node integrate.mjs fila`,
+    `node ${scripts}/integrate.mjs --status 1`,
+    `cd ${scripts} && node opencode.mjs --status 1`,
+    `grep --apply /plugins/rthk/scripts/opencode.mjs`,
+  ]
+  for (const command of write) {
+    expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+    expect([command, projectDenial(undefined, 'Bash', { command })]).toEqual([command, undefined])
+  }
+  for (const command of free) {
+    expect([command, projectDenial('a1', 'Bash', { command })]).toEqual([command, undefined])
+  }
+})

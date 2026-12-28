@@ -2,8 +2,10 @@
 
 export type TaskRecord = { id: string; goal: string; files?: string[]; base?: string; branch?: string; at?: number }
 
-const WRITE_TOOLS = new Set(['Edit', 'Write'])
+const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const WRITER_AGENTS = new Set(['rthk:developer', 'rthk:docs'])
+
+export const isWriteTool = (tool: string): boolean => WRITE_TOOLS.has(tool)
 
 /** Collapse `.` and `..` and use `/` even on Windows paths, so a prefix check cannot be fooled. */
 const normalizePath = (path: string): string => {
@@ -87,11 +89,20 @@ export const fenceDenial = (cwd: string | undefined, tool: string, input: Record
   if (typeof cwd !== 'string' || !WRITE_TOOLS.has(tool)) return undefined
   const root = worktreeRoot(cwd)
   if (!root) return undefined
-  const path = input.file_path
+  const path = input.file_path ?? input.notebook_path
   if (typeof path !== 'string') return undefined
   const target = normalizePath(path)
   if (target === root || target.startsWith(`${root}/`) || target === '/tmp' || target.startsWith('/tmp/')) return undefined
   return `rthk: o agente na worktree só edita dentro de ${root} ou em /tmp (recusado: ${path}).`
+}
+
+/** The task records and patches drive integration; only the lead writes them. */
+export const planFileDenial = (agentId: string | undefined, tool: string, input: Record<string, unknown>): string | undefined => {
+  if (!agentId || !WRITE_TOOLS.has(tool)) return undefined
+  const path = input.file_path ?? input.notebook_path
+  if (typeof path !== 'string') return undefined
+  if (!/\/\.rethinking\/plan\/tarefa-[^/]+\.(?:wt\.json|patch)$/.test(normalizePath(path))) return undefined
+  return `rthk: subagente não escreve o registro nem o patch de uma tarefa (${path}): o ciclo de worktree é do lead com integrate.mjs ou opencode.mjs.`
 }
 
 /** Native worktree isolation starts from main and loses the feature, so rthk agents use integrate.mjs criar. */

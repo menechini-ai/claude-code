@@ -4,9 +4,9 @@ import { expect, test } from 'claude-code/testing'
 const NOW = Date.parse('2026-10-03T18:00:00Z')
 const HISTORY = '.rethinking/missions/20261003180000'
 
-type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string; cwd?: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void; failClock: () => void; toolCalls: () => number }
+type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string; cwd?: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void; failClock: () => void; failAgentList: () => void; toolCalls: () => number }
 
-const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ value: NOW })): World => {
+const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ value: NOW }), opts: { listSpawns?: boolean } = {}): World => {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
   const agents: World['agents'] = []
   const held: { path: string; calls: number[]; seen: number; gate: Promise<void> }[] = []
@@ -14,6 +14,8 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
   let n = 0
   let calls = 0
   let broken = false
+  let listFails = false
+  let listSpawns = opts.listSpawns ?? true
   let began = () => {}
   const first = new Promise<void>(r => (began = r))
   on('clock.every', () => ({ value: undefined }))
@@ -29,7 +31,10 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
     return { result: 'ok', text: 'ok' }
   })
   on('session.root', () => ({ value: '/proj' }))
-  on('agent.list', () => ({ value: agents.map(a => ({ ...a, cwd: a.cwd ?? '/proj', description: a.id, name: a.id })) }))
+  on('agent.list', () => {
+    if (listFails) throw new Error('agent list failed')
+    return { value: (listSpawns ? agents : []).map(a => ({ ...a, cwd: a.cwd ?? '/proj', description: a.id, name: a.id })) }
+  })
   on('fs.list', (_$: unknown, e: { path: string }) => {
     const dir = `${key(e.path)}/`
     return { value: [...disk.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' })) }
@@ -63,6 +68,9 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
     },
     failClock: () => {
       broken = true
+    },
+    failAgentList: () => {
+      listFails = true
     },
     toolCalls: () => calls,
   }
@@ -367,4 +375,64 @@ test('the panel shows a failed opencode task in another state and drops the row 
   expect(after).not.toContain('[opencode]')
   expect(after).not.toContain('27×')
   await ui.unmount()
+})
+
+test('a reserved writer with a worktree refuses a second writer before the first appears in the list', async ($, on) => {
+  const w = world(on, { [M]: mission({ tasks: writers }), [recordPath('1')]: worktree('1') }, undefined, { listSpawns: false })
+  expect(await spawn($, '#1 a')).toContain('agentId')
+  expect(await spawn($, '#2 b')).toContain('"deny"')
+  expect(w.started()).toBe(1)
+})
+
+test('Edit on mission.json cannot mark a task done while its worktree record is pending', async ($, on) => {
+  const tasks = [{ ...writers[0], state: 'running' }, writers[1]]
+  const w = world(on, { [M]: mission({ tasks }), [recordPath('1')]: worktree('1') })
+  const denied = await $.tool.call({ tool: 'Edit', file_path: `/proj/${M}`, old_string: '"state":"running"', new_string: '"state":"done"' } as never)
+  expect((denied as { deny?: string }).deny).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+  const allowed = await $.tool.call({ tool: 'Edit', file_path: `/proj/${M}`, old_string: '"title":"b"', new_string: '"title":"bb"' } as never)
+  expect((allowed as { deny?: string }).deny).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('when agent.list fails, Edit and Write by an rthk agent are refused and the lead still writes', async ($, on) => {
+  const w = world(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  w.failAgentList()
+  for (const tool of ['Edit', 'Write']) {
+    const refused = await $.tool.call({ tool, agentId: developer.agentId, file_path: '/proj/README.md', content: 'x' } as never)
+    expect((refused as { deny?: string }).deny).toBeTruthy()
+  }
+  expect(w.toolCalls()).toBe(0)
+  const lead = await $.tool.call({ tool: 'Write', file_path: '/proj/README.md', content: 'x' } as never)
+  expect((lead as { deny?: string }).deny).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('the worktree fence also covers MultiEdit and NotebookEdit', async ($, on) => {
+  const w = world(on)
+  w.agents.push({ id: 'd1', status: 'running', type: 'rthk:developer', cwd: '/proj/.rethinking/wt/1' })
+  const call = async (tool: string, input: Record<string, unknown>) => ((await $.tool.call({ tool, agentId: 'd1', ...input } as never)) as { deny?: string }).deny
+
+  expect(await call('MultiEdit', { file_path: '/proj/src/a.js', edits: [] })).toBeTruthy()
+  expect(await call('NotebookEdit', { notebook_path: '/proj/notas.ipynb' })).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+  expect(await call('MultiEdit', { file_path: '/proj/.rethinking/wt/1/src/a.js', edits: [] })).toBeUndefined()
+  expect(await call('NotebookEdit', { notebook_path: '/proj/.rethinking/wt/1/notas.ipynb' })).toBeUndefined()
+  expect(w.toolCalls()).toBe(2)
+})
+
+test('a subagent cannot write the worktree records or patches of a task, the lead can', async ($, on) => {
+  const w = world(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  for (const file_path of ['/proj/.rethinking/plan/tarefa-1.wt.json', '/proj/.rethinking/plan/tarefa-1.patch']) {
+    for (const tool of ['Edit', 'Write']) {
+      const refused = await $.tool.call({ tool, agentId: developer.agentId, file_path, content: 'x' } as never)
+      expect((refused as { deny?: string }).deny).toBeTruthy()
+    }
+  }
+  expect(w.toolCalls()).toBe(0)
+  const lead = await $.tool.call({ tool: 'Write', file_path: '/proj/.rethinking/plan/tarefa-1.wt.json', content: '{}' } as never)
+  expect((lead as { deny?: string }).deny).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
 })

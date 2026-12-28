@@ -14,10 +14,12 @@ import {
   doneRecordDenial,
   doneTaskIds,
   fenceDenial,
+  isWriteTool,
   isolationDenial,
   isWorktreeCwd,
   isWriter,
   parseTaskRecord,
+  planFileDenial,
   taskRecordPath,
   worktreePath,
   writerDenial,
@@ -77,7 +79,8 @@ const announcedAtom = atom({ plugin: 'rthk', key: 'announced' } as const, {} as 
 let lastStatus: string | undefined
 let wasLive = 0
 /** rthk spawns admitted and not yet seen in the engine's list: they hold a slot until they show up there. */
-const reserved = new Set<{ id?: string }>()
+type Slot = { id?: string; writer: boolean; hasRecord: boolean }
+const reserved = new Set<Slot>()
 /** Admitted spawns not yet written to the history, so the budget sees them too. */
 let unrecorded = 0
 /** Agent type by id, so a failing tool hook can still enforce rules. */
@@ -136,7 +139,7 @@ const worktreeDoneDenial = async ($: EngineInterface, content: unknown): Promise
  * No mission on disk means no order and no budget to hold it to.
  */
 const admit = ($: EngineInterface, e: { subagentType: string; description: string; model?: string; parentModel: string }) =>
-  oneAtATime(async (): Promise<{ refused: string } | { slot: { id?: string }; cwd?: string }> => {
+  oneAtATime(async (): Promise<{ refused: string } | { slot: Slot; cwd?: string }> => {
     const text = await $.fs.read(await inProject($, MISSION_PATH)).catch(() => null)
     const mission = parseFlow(text)
     if (typeof text === 'string' && text.trim() && !mission) return { refused: 'rthk: mission.json inválido, então não dá para conferir dependência nem orçamento. Reescreva o arquivo inteiro com Write.' }
@@ -161,11 +164,16 @@ const admit = ($: EngineInterface, e: { subagentType: string; description: strin
     const goal = typeof mission?.goal === 'string' ? mission.goal : undefined
     const record = id !== undefined && goal !== undefined ? await readTaskRecord($, id) : null
     const matched = record && record.id === id && record.goal === goal ? record : null
-    if (isWriter(e.subagentType)) {
-      const liveWriters = (listed as { type?: string; status?: string; cwd?: string }[])
-        .filter(a => isLive(String(a.status)) && isWriter(a.type))
-        .map(a => ({ hasRecord: isWorktreeCwd(a.cwd) }))
-      const blocked = writerDenial(e.subagentType, matched !== null, liveWriters)
+    const writer = isWriter(e.subagentType)
+    const hasRecord = matched !== null
+    if (writer) {
+      const liveWriters = [
+        ...(listed as { type?: string; status?: string; cwd?: string }[])
+          .filter(a => isLive(String(a.status)) && isWriter(a.type))
+          .map(a => ({ hasRecord: isWorktreeCwd(a.cwd) })),
+        ...[...reserved].filter(s => s.writer).map(s => ({ hasRecord: s.hasRecord })),
+      ]
+      const blocked = writerDenial(e.subagentType, hasRecord, liveWriters)
       if (blocked) return { refused: blocked }
     }
     let cwd: string | undefined
@@ -173,7 +181,7 @@ const admit = ($: EngineInterface, e: { subagentType: string; description: strin
       const root = await $.session.root().catch(() => '')
       if (root) cwd = worktreePath(root, id)
     }
-    const slot = {}
+    const slot: Slot = { writer, hasRecord }
     reserved.add(slot)
     unrecorded++
     return { slot, ...(cwd ? { cwd } : {}) }
@@ -225,6 +233,28 @@ const pushStatus = async ($: EngineInterface) => {
 }
 
 const MISSION_PATH = '.rethinking/mission.json'
+
+/** Content a Write or Edit would leave in a file, so the mission rules can be checked before it runs. */
+const editedContent = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<unknown> => {
+  if (tool === 'Write') return input.content
+  if (tool !== 'Edit' && tool !== 'MultiEdit') return undefined
+  const before = await $.fs.read(await inProject($, MISSION_PATH)).catch(() => null)
+  if (typeof before !== 'string') return undefined
+  const edits = tool === 'MultiEdit' && Array.isArray(input.edits) ? (input.edits as { old_string?: unknown; new_string?: unknown; replace_all?: unknown }[]) : [input]
+  let content = before
+  for (const edit of edits) {
+    const from = edit?.old_string
+    const to = edit?.new_string
+    if (typeof from !== 'string' || typeof to !== 'string') return undefined
+    if (edit.replace_all === true) content = content.split(from).join(to)
+    else {
+      const at = content.indexOf(from)
+      if (at === -1) return undefined
+      content = content.slice(0, at) + to + content.slice(at + from.length)
+    }
+  }
+  return content
+}
 
 /**
  * Reads `.rethinking/mission.json` from disk. The Write hook only sees the lead's own Write, so a file
@@ -347,7 +377,7 @@ export const register: Register = on => {
   // A spawn: who launched it, what it runs as, on which model.
   on('agent.spawn', async ($, e, next) => {
     const governed = !e.fork && isGoverned(e.subagentType)
-    let slot: { id?: string } | undefined
+    let slot: Slot | undefined
     let cwd: string | undefined
     if (governed) {
       const gate = await admit($, e)
@@ -411,21 +441,31 @@ export const register: Register = on => {
     // The docs agent is held to Markdown and .env.example, read-only agents cannot write through Bash,
     // no subagent writes the project files, and an rthk worktree agent only edits inside it or in /tmp.
     const type = who ? (await read($, agentsAtom)).find(a => a.id === who)?.type : undefined
-    const listedAgent =
-      who && (e.tool === 'Edit' || e.tool === 'Write')
-        ? ((await $.agent.list().catch(() => [])) as { id: string; cwd?: string }[]).find(a => a.id === who)
-        : undefined
+    let listedAgent: { id: string; cwd?: string } | undefined
+    let listDenial: string | undefined
+    if (who && isWriteTool(e.tool)) {
+      try {
+        listedAgent = ((await $.agent.list()) as { id: string; cwd?: string }[]).find(a => a.id === who)
+      } catch {
+        if (isGoverned(type ?? agentTypes.get(who) ?? '')) {
+          listDenial = 'rthk: não foi possível conferir a cerca da worktree. Tente de novo; se repetir, rode /rthk:doctor.'
+        }
+      }
+    }
     let refused =
+      listDenial ??
       docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ??
       readOnlyDenial(type, e.tool, input.command) ??
       fenceDenial(listedAgent?.cwd, e.tool, input) ??
       isolationDenial(e.tool, input) ??
+      planFileDenial(who, e.tool, input) ??
       projectDenial(who, e.tool, input)
-    if (!refused && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
-      refused = await worktreeDoneDenial($, input.content)
+    if (!refused && isWriteTool(e.tool) && MISSION_FILE.test(String(input.file_path ?? ''))) {
+      const content = await editedContent($, e.tool, input)
+      refused = await worktreeDoneDenial($, content)
       if (!refused && !who) {
         const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
-        if (current) refused = doneDenial(input.content, await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/qa.json`)).catch(() => null))
+        if (current) refused = doneDenial(content, await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/qa.json`)).catch(() => null))
       }
     }
     if (refused) {
