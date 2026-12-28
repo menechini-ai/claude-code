@@ -1,6 +1,6 @@
 # rthk
 
-Mission control para subagentes e times de agentes no Claude Code: quem está rodando, o que cada um faz, quem iniciou quem, quem conversa com quem e como as tarefas se sobrepõem. Inclui um orquestrador que planeja, pede a sua aprovação da spec, escreve os testes primeiro, implementa, valida e entrega, além de um guarda que protege `main` e `develop`.
+Mission control para subagentes e times de agentes no Claude Code: quem está rodando, o que cada um faz, quem iniciou quem, quem conversa com quem e como as tarefas se sobrepõem. Inclui um orquestrador que planeja, pede a sua aprovação da spec, escreve os testes primeiro, implementa, valida e entrega, além de um guarda que protege `main` e `develop`, um ledger de lições entre missões e um atestado que prende a evidência da entrega ao diff.
 
 Termos usados aqui: **subagente** é um agente auxiliar que o agente principal chama para uma tarefa; **mod** é código TypeScript que muda a interface do Claude Code (aqui, o painel); **hook** é um gancho que roda quando algo acontece (por exemplo, antes de um comando).
 
@@ -30,7 +30,7 @@ Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `
 | `gh` | não | sem ele, você abre o PR à mão |
 | `.rethinking/` no `.gitignore` | não | evita commitar o estado da missão |
 
-Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos` (o `/rthk:run` já faz isso no passo 0). Detalhe em `skills/run/references/requisitos.md`.
+Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos` (o `/rthk:run` já faz isso no passo 0). Além dos itens acima, ele avisa sobre worktrees órfãs em `.rethinking/wt/`, spec de missão de outra branch, hooks desconectados e versão ou origem divergente no marketplace. Detalhe em `skills/run/references/requisitos.md`.
 
 ## Como usar
 
@@ -41,9 +41,9 @@ Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos`
 | `/rthk:run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
 | `/rthk:status` | Resumo da missão atual: objetivo, status, tarefas por estado e decisão pendente. |
 | `/rthk:tasks` | Lista as tarefas da missão (agente, estado, dependências) e as da spec mais recente. |
-| `/rthk:doctor` | Confere branch, pastas locais, missão e arquivos do plugin. |
+| `/rthk:doctor` | Confere branch, pastas locais, missão, worktrees, hooks e versão/entrada do plugin no marketplace. |
 
-`/rthk:status`, `/rthk:tasks` e `/rthk:doctor` só leem arquivos locais (`.rethinking/`) e rodam no modelo Haiku. O painel continua em `/rthk`, porque comandos registrados pelo mod não aceitam `:` no nome.
+`/rthk:status`, `/rthk:tasks` e `/rthk:doctor` só leem arquivos locais (`.rethinking/` e arquivos do plugin) e rodam no modelo Haiku. O painel continua em `/rthk`, porque comandos registrados pelo mod não aceitam `:` no nome.
 
 O painel mostra a missão e o progresso, a árvore de agentes (o principal no topo e cada subagente sob quem o iniciou, com tipo, modelo, ação atual e chamadas de ferramenta), a linha do tempo de sobreposição, as mensagens entre agentes e o feed de atividade. A caixa **DECISÃO NECESSÁRIA** só aparece quando existe uma decisão sua pendente. Uma linha de status mostra a contagem ao vivo e um aviso resume tudo quando o time termina.
 
@@ -60,7 +60,7 @@ especificar -> portão da spec (você aprova) -> testes primeiro (vermelho)
 4. **Implementar (verde):** o `developer` implementa até os testes passarem, sem alterar os testes combinados. No máximo 2 subagentes ao mesmo tempo.
 5. **Validar:** `tester`, `reviewer` e, quando há segredos, rede, comandos ou permissões, `security`. Os achados saem como `[GRAVIDADE|confiança] arquivo:linha` (`CRITICO`, `IMPORTANTE` ou `INFO`; confiança `alta`, `media` ou `baixa`), e o que não foi checado vira `não verificado: X`. O `reviewer` devolve um relatório (`references/review.md`: tabela de critérios, achados e o que não foi verificado), gravado como `plan/review-<carimbo>.md`, e fecha com `PASS`, `FAIL-IMPL`, `FAIL-DESIGN` ou `FAIL-SPEC`.
 6. **Corrigir:** `FAIL-IMPL` volta ao `developer`, `FAIL-DESIGN` ao `architect` e `FAIL-SPEC` ao portão da spec. No máximo 2 voltas; depois vira uma decisão sua.
-7. **Entregar:** confere o `git diff` e entrega o resultado (status, validação, alterações, pendências). Em `fix`, `feature` e `bug` abre o PR para `develop`, audita (`pr-audit`) e, com `PASS` e CI verde, faz o merge pelo `scripts/merge-develop.mjs`; nos outros tipos, commit, push e PR só quando você pedir. O merge em `main` é sempre seu.
+7. **Entregar:** confere o `git diff`, roda o checklist e, com ele ok, atesta a entrega (`scripts/attest.mjs`: amarra snapshot do diff, revisão `PASS`, verificações e checklist). Se o diff mudar depois da revisão, o atestado é recusado e exige revisão nova. Ao fechar `done`/`partial`, as lições vão para `.rethinking/licoes.jsonl` (seção abaixo). Em `fix`, `feature` e `bug` abre o PR para `develop`, audita (`pr-audit`) e, com `PASS` e CI verde, faz o merge pelo `scripts/merge-develop.mjs`; nos outros tipos, commit, push e PR só quando você pedir. O merge em `main` é sempre seu.
 
 Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o painel mostra DECISÃO NECESSÁRIA e espera) ou **BLOCKED** (nunca feita: segredos, apagar arquivos).
 
@@ -114,7 +114,7 @@ node plugins/rthk/scripts/checklist.mjs [.rethinking] [--json]
 | Item | Pontos | O que confere |
 | --- | --- | --- |
 | `spec-ligacoes` | 20 | todo `CA` tem teste `T` (ou comando entre crases), todo `T` aponta para um `CA` que existe, e nenhum `CA` é vago (adjetivo sem número, comando ou texto exato) nem passa de 30 palavras |
-| `missao-valida` | 15 | `mission.json` válido: `goal` de uma frase (até 160 caracteres), estados e dependências, `notas` (até 3), `pendencias` em `blocked` e `partial`, `done` só com tarefas `done` e `result`; risco `alto` exige tarefa do `security`; `done` de código exige `verificacoes` em `ok` |
+| `missao-valida` | 15 | `mission.json` válido: `goal` de uma frase (até 160 caracteres), estados e dependências, `notas` (até 3), `pendencias` em `blocked` e `partial`, `done` só com tarefas `done` e `result`; risco `alto` exige tarefa do `security`; `done` de código exige `verificacoes` em `ok`; em `done`, exige atestado que bata com o diff atual |
 | `revisao-evidencia` | 25 | todo `CA` está na revisão, `sim` tem evidência concreta (`arquivo:linha`, comando, `T` ou arquivo); `PASS` só com todos `sim`, spec confirmada e o teste do nível (N1 a N5) com evidência |
 | `ficha-completa` | 10 | a ficha (`plan/ficha-*.md`) tem as 7 seções preenchidas, com Tipo e Risco válidos no perfil; sem ficha (tarefa pequena), fica fora |
 | `costuras` | 10 | tarefa de que outra depende diz `entrega:` |
@@ -122,9 +122,29 @@ node plugins/rthk/scripts/checklist.mjs [.rethinking] [--json]
 
 Item sem material para conferir (por exemplo, ainda sem revisão) fica fora da nota. O orquestrador roda o checklist também **no portão da spec**, antes de pedir a sua aprovação, e mostra a nota na decisão. Em falha, a saída traz `Corrija primeiro:` com os itens do que mais pesa ao que menos pesa.
 
-Dois comandos do mesmo script, também sem modelo: `--custo [pasta]` calcula os despachos previstos a partir das tarefas da spec e do risco da ficha, e `--verificacoes [CLAUDE.md]` lista os comandos da seção "Verificação" do projeto, que o `tester` roda antes de a missão fechar.
+Três comandos do mesmo script, também sem modelo: `--custo [pasta]` calcula os despachos previstos a partir das tarefas da spec e do risco da ficha, `--verificacoes [CLAUDE.md]` lista os comandos da seção "Verificação" do projeto (o `tester` roda antes de fechar) e `--licoes [termo...]` consulta as lições das missões anteriores.
 
 Duas missões de exemplo (`examples/missao-boa`, nota 100, e `examples/missao-ruim`, nota 24) mostram o formato e travam a nota num teste: veja `examples/README.md`. Saída 0 se tudo que se aplica passou, 1 se algo falhou. A nota é o conjunto de itens aplicáveis, não um selo de qualidade: ela prova que as ligações e as evidências existem, não que o código está certo.
+
+## Evidência acorrentada ao diff (`attest.mjs`)
+
+Missão `done` só passa no checklist com um atestado em `.rethinking/attest.jsonl` que amarra, por hash, o snapshot do conteúdo da árvore de trabalho (sem `.rethinking/`), a revisão `PASS`, as verificações e os itens do checklist. O snapshot usa um índice temporário do Git: não mexe no índice real e não muda quando o mesmo conteúdo é commitado.
+
+```bash
+node plugins/rthk/scripts/attest.mjs [.rethinking] [--json]
+```
+
+O atestado só é criado se a missão estiver `done`, a revisão tiver veredito `PASS` e o checklist (sem o próprio atestado) passar. Depois, qualquer alteração no diff, na revisão, nas verificações ou no checklist invalida o atestado e o checklist reprova `missao-valida`. Se o diff mudou e a revisão é a mesma, o `attest.mjs` se recusa a atestar: peça revisão nova ao `reviewer` antes. Fora de um projeto Git com `.rethinking/` na raiz (os exemplos de calibração, por exemplo), a checagem fica fora da nota.
+
+## Memória entre missões (`licoes.jsonl`)
+
+Quando a missão fecha (`done` ou `partial`), o hook `sync.mjs` grava em `.rethinking/licoes.jsonl` as decisões (`rulings`), as pendências, os achados da revisão e a nota final, com o objetivo da missão e a branch, sem duplicar. O `SessionStart` injeta as três lições mais recentes no contexto, e o orquestrador consulta o ledger antes de repetir escolhas:
+
+```bash
+node plugins/rthk/scripts/checklist.mjs --licoes [termo...] [--json]
+```
+
+O ledger é local (`.rethinking/`, fora do Git), guarda as 200 lições mais recentes e não chama modelo nem rede.
 
 ## Aviso do limite do plano
 
@@ -139,9 +159,11 @@ Um hook `PreToolUse` no Bash (`scripts/guard.mjs`) bloqueia, com código de saí
 - `git pull` nelas sem `--ff-only`;
 - `gh pr merge` solto no Bash, em qualquer branch. O merge automático só existe em `scripts/merge-develop.mjs` (PR seu, base `develop`, veredito `PASS` do `pr-audit` no SHA atual, CI verde); `main` nunca é automático.
 
-Ele entende `git -C <pasta>`, `cd <pasta> && git ...`, opções globais, `sudo`, `bash -c` e subshell.
+Escritas que ele desfaz antes de comparar: aspas (simples, duplas e `$'...'` ANSI-C com escapes `\xNN`, `\NNN`, `\uNNNN`, `\c`), continuação com barra invertida, `\;`, `git -C<pasta>` colado, `-c` colado e opções curtas agrupadas (`sudo -Eu root`, `env -iS`). Ele segue wrappers e execuções indiretas: `env`/`env -S`, `sudo`, `doas`, `su -c`, `time`, `command`, `builtin`, `exec`, `nice`, `nohup`, `setsid`, `stdbuf`, `timeout`, `xargs`, `watch`, `find -exec/-execdir/-ok`, subshell `$(...)`, `eval`, `bash -c`, herestring `<<<` e `echo`/`printf` em pipe para shell. Também acompanha `cd` e `git -C` na pasta, aliases via `git -c alias...` e `git switch`/`checkout` para `main`/`develop` no mesmo comando (para bloquear commit/push seguintes).
 
-Limites: ele compara o texto do comando, então um comando escondido atrás de variável, script ou alias não é visto. Erro interno sai com código 1, que não bloqueia, para que um defeito do guarda nunca trave o git. Não valida o nome da branch.
+### Modelo de ameaça e limites
+
+A guarda é uma rede contra engano e comandos casuais, não um sandbox. Ele compara o texto do comando antes de executar. Não vê o que chega por variável (`$x`, `$IFS`), arquivo (`sh script.sh`, `sh < arquivo`, `cat x | sh`), alias em arquivo de configuração, comando montado por outro programa (Python, base64, binário próprio) nem conteúdo de pipes arbitrários; `--git-dir` para outro repositório não troca a pasta simulada. Erro interno (entrada inválida, exceção) sai com código 1, que não bloqueia, para que um defeito do guarda nunca trave o git. Não valida o nome da branch.
 
 ## O que ele acessa
 
@@ -149,9 +171,11 @@ Limites: ele compara o texto do comando, então um comando escondido atrás de v
 | --- | --- | --- | --- | --- | --- |
 | mod do painel | Não | Não | Não | Não | Não |
 | guarda de gitflow | Não | `git branch --show-current` (local) | Não | Não | Não |
-| checklist (`checklist.mjs`) | Não | `--requisitos`: `git`, `gitleaks --version`, `gh --version` (locais) | Lê `.rethinking/` | Não | Não |
+| checklist (`checklist.mjs`) | Não | `--requisitos`: `git`, `gitleaks --version`, `gh --version` (locais) | Lê `.rethinking/`; `--requisitos` também lê worktrees, `hooks/hooks.json` e `plugin.json`/`marketplace.json` | Não | Não |
+| atestado (`attest.mjs`) | Não | `git` local (snapshot com índice temporário) | Lê `.rethinking/` e o diff; grava `attest.jsonl` | Não | Não |
+| lições (`licoes.jsonl`) | Não | Não | Lê/grava `.rethinking/licoes.jsonl` | Não | Não |
 
-O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`) e os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora) ficam em `.rethinking/`, que é local e não vai para o Git.
+O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`), os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora), o atestado (`attest.jsonl`) e as lições (`licoes.jsonl`) ficam em `.rethinking/`, que é local e não vai para o Git.
 
 ## Evals
 
@@ -182,9 +206,10 @@ Repositório: [menechini-ai/claude-code](https://github.com/menechini-ai/claude-
 
 O hook `scripts/sync.mjs` (SessionStart, UserPromptSubmit, PostToolUse em `Agent` e `Write`, Stop) mantém o `.rethinking/mission.json` em dia sem você pedir:
 
-- Ao abrir a sessão, mostra a missão em andamento ou lembra de usar o enxame (`rthk:run`) em tarefa grande.
+- Ao abrir a sessão, mostra a missão em andamento ou lembra de usar o enxame (`rthk:run`) em tarefa grande, e injeta as três lições mais recentes de `.rethinking/licoes.jsonl` quando houver.
 - Quando um subagente `rthk:*` termina, a missão fica pendente de sincronizar e o turno não fecha até o `mission.json` ser regravado (estado das tarefas, `phase` e `status`).
 - A cada Write do `mission.json`, relata o que mudou (tarefas, fase, status) e roda o checklist.
+- Quando a missão está `done` ou `partial`, grava uma vez as lições da missão (`rulings`, pendências, achados da revisão e nota final) no ledger, sem duplicar.
 
 Testes: `node --test 'plugins/rthk/scripts/*.test.mjs'`.
 

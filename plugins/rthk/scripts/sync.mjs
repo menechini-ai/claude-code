@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
 import { run } from './checklist.mjs'
+import { lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
 
 export const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
 const MISSION_PATH = /(^|[\\/])\.rethinking[\\/]mission\.json$/
@@ -101,6 +102,14 @@ function onWrite(dir) {
       lines.push(`Checklist não rodou: ${e.message}`)
     }
   }
+  if (m && ['done', 'partial'].includes(m.status)) {
+    try {
+      const l = recordLessons(dir, m)
+      if (l.added) lines.push(`Lições: ${l.added} nova(s) em .rethinking/licoes.jsonl (total ${l.total}); consulte com checklist.mjs --licoes.`)
+    } catch (e) {
+      lines.push(`Lições não registradas: ${e.message}`)
+    }
+  }
   saveState(dir, { ...state, pending: null, last: next })
   return lines.join('\n')
 }
@@ -116,11 +125,15 @@ export function handle(input) {
   const mission = read?.value
   const live = mission && ['running', 'blocked'].includes(mission.status)
   const context = (text) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: text } })
+  const withLessons = (text) => {
+    const lessons = readLessons(dir)
+    return lessons.length ? `${text} Lições de missões anteriores (consulta: checklist.mjs --licoes [termo]): ${lessonsDigest(lessons)}.` : text
+  }
 
   if (event === 'SessionStart') {
-    if (!live) return context(NUDGE)
+    if (!live) return context(withLessons(NUDGE))
     const crashed = loadState(dir).clean === false ? ' A sessão anterior terminou sem fechar o estado (queda?): confira o git status e as worktrees em .rethinking/wt antes de retomar.' : ''
-    return context(`rthk: há missão em andamento.${crashed} ${summarize(mission)} Retome pelo skill rthk:run (passo 0b), sem despachar agente antes de o usuário decidir. ${REGRA}`)
+    return context(withLessons(`rthk: há missão em andamento.${crashed} ${summarize(mission)} Retome pelo skill rthk:run (passo 0b), sem despachar agente antes de o usuário decidir. ${REGRA}`))
   }
 
   if (event === 'UserPromptSubmit') {

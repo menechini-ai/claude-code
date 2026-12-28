@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import { classify, runOpencode } from './opencode.mjs'
+import { classify, readStatus, runOpencode, safeId } from './opencode.mjs'
 
 const ev = (o) => `${JSON.stringify(o)}\n`
 const textEv = (t) => ev({ type: 'text', part: { text: t } })
@@ -108,7 +109,25 @@ describe('worktree', () => {
 
 import { spawn } from 'node:child_process'
 
-import { readStatus } from './opencode.mjs'
+describe('id seguro para nome de worktree', () => {
+  test('aceita ids simples e recusa travessia, barra, vazio e longo', () => {
+    for (const ok of ['1', 'tarefa-1', 'a_b.c', 'A1']) assert.equal(safeId(ok), true, ok)
+    for (const bad of ['', '.', '..', '../x', 'a/b', 'a\\b', '.oculto', '-x', 'a..b', 'x'.repeat(65), undefined, 1]) {
+      assert.equal(safeId(bad), false, String(bad))
+    }
+  })
+  test('--apply, --discard e --status recusam id com travessia sem tocar em arquivos', () => {
+    const root = mkdtempSync(join(tmpdir(), 'rthk-id-'))
+    after(() => rmSync(root, { recursive: true, force: true }))
+    mkdirSync(join(root, '.rethinking', 'wt', 'ok'), { recursive: true })
+    for (const args of [['--apply', '..'], ['--discard', '../ok'], ['--status', 'a/b']]) {
+      const r = spawnSync(process.execPath, [join(import.meta.dirname, 'opencode.mjs'), ...args], { cwd: root, encoding: 'utf8' })
+      assert.equal(r.status, 2, args.join(' '))
+      assert.equal(r.stdout.trim(), '')
+    }
+    assert.equal(existsSync(join(root, '.rethinking', 'wt', 'ok')), true)
+  })
+})
 
 describe('resultado gravado e interrupção', () => {
   const root = mkdtempSync(join(tmpdir(), 'rthk-st-'))

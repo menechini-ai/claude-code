@@ -24,7 +24,7 @@ Você não consegue conferir isso por script: veja se elas estão na sua lista d
 | `pr-audit` | `Read`, `Glob`, `Grep`, `Bash` | `Bash` só para ler PR e diff (`gh pr view/diff/checks`, `git diff/log`); nunca faz merge |
 | `docs` | `Read`, `Glob`, `Grep`, `Edit`, `Write` | só `*.md` e `.env.example`; o plugin recusa o resto |
 
-## Ambiente (`checklist.mjs --requisitos` confere)
+## Ambiente e higiene (`checklist.mjs --requisitos` confere)
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos
@@ -38,6 +38,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos
 | `.rethinking/` no `.gitignore` | não | o estado da missão não deve ser commitado | avise o usuário; não commite essa pasta |
 | `gitleaks` | não | o `security` procura segredos com ele | o `security` marca `não verificado: segredos` |
 | `gh` | não | abrir o PR | o PR é aberto à mão pelo usuário |
+| `worktrees` | não | worktree em `.rethinking/wt/` sem tarefa `running` viva é órfã e atrapalha `--apply` e o diff | descarte com `opencode.mjs --discard <id>` e `git worktree prune` |
+| `mission-branch` | não | a spec mais nova aponta branch diferente da atual: você pode estar retomando a missão errada | pare e confira a branch/missão certa |
+| `hooks` | não | `hooks/hooks.json` com evento faltando ou script/módulo ausente deixa guarda ou sync desconectados | reinstale o plugin ou reporte o defeito |
+| `plugin` | não | `plugin.json` e a entrada no `marketplace.json` divergem em versão ou origem | reinstale/atualize o plugin; no release alinhe as versões |
 
 ## Fora do script
 

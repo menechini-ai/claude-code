@@ -331,18 +331,19 @@ describe('checkRequirements', () => {
   }
   const by = (r, id) => r.items.find((i) => i.id === id)
   test('ambiente completo passa sem avisos', () => {
-    const r = checkRequirements({ nodeVersion: '22.1.0', exec: fake() })
+    const r = checkRequirements({ nodeVersion: '22.1.0', exec: fake(), cwd: tmp() })
     assert.equal(r.ok, true)
     assert.ok(r.items.every((i) => i.ok))
+    for (const id of ['worktrees', 'mission-branch', 'hooks', 'plugin']) assert.ok(by(r, id)?.ok, id)
   })
   test('git ausente e branch protegida são obrigatórios', () => {
-    assert.equal(checkRequirements({ exec: fake({ 'git --version': { status: 127, stdout: '' } }) }).ok, false)
-    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'develop' } }) })
+    assert.equal(checkRequirements({ exec: fake({ 'git --version': { status: 127, stdout: '' } }), cwd: tmp() }).ok, false)
+    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'develop' } }), cwd: tmp() })
     assert.equal(r.ok, false)
     assert.equal(by(r, 'branch').ok, false)
   })
   test('fora de repositório reprova', () => {
-    const r = checkRequirements({ exec: fake({ 'git rev-parse --is-inside-work-tree': { status: 128, stdout: '' } }) })
+    const r = checkRequirements({ exec: fake({ 'git rev-parse --is-inside-work-tree': { status: 128, stdout: '' } }), cwd: tmp() })
     assert.equal(by(r, 'repositorio').ok, false)
     assert.equal(r.ok, false)
   })
@@ -351,9 +352,21 @@ describe('checkRequirements', () => {
     const r = checkRequirements({
       nodeVersion: '18.0.0',
       exec: fake({ 'gitleaks version': none, 'gh --version': none, 'git check-ignore -q .rethinking/': { status: 1, stdout: '' } }),
+      cwd: tmp(),
     })
     assert.equal(r.ok, true)
     for (const id of ['node', 'gitleaks', 'gh', 'rethinking-ignorado']) assert.equal(by(r, id).ok, false, id)
+  })
+  test('worktree órfã, spec de outra branch e plugin quebrado são avisos', () => {
+    const cwd = tmp()
+    mkdirSync(join(cwd, '.rethinking', 'wt', '1'), { recursive: true })
+    mkdirSync(join(cwd, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(join(cwd, '.rethinking', 'plan', 'spec-202601010900.md'), '# Spec\n\n- Branch: feature/outra\n')
+    const r = checkRequirements({ exec: fake({ 'git branch --show-current': { status: 0, stdout: 'feature/atual' } }), cwd, pluginRoot: tmp() })
+    assert.equal(r.ok, true, 'tudo isso é opcional')
+    for (const id of ['worktrees', 'mission-branch', 'hooks', 'plugin']) assert.equal(by(r, id).ok, false, id)
+    assert.match(by(r, 'worktrees').detail, /órfã.*1/)
+    assert.match(by(r, 'mission-branch').detail, /feature\/outra.*feature\/atual/)
   })
   test('--requisitos na linha de comando responde com 0 ou 1', () => {
     const r = spawnSync('node', [SCRIPT, '--requisitos'], { encoding: 'utf8' })

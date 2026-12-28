@@ -2,14 +2,19 @@
 // Checklist da missão: confere, sem chamar modelo, o que dá para medir nos
 // arquivos de `.rethinking/` (mission.json, plan/spec-*.md, plan/review-*.md).
 // Uso: node checklist.mjs [pasta=.rethinking] [--json]
-//      node checklist.mjs --requisitos   (confere o ambiente antes de começar a missão)
+//      node checklist.mjs --requisitos   (confere o ambiente e a higiene antes de começar a missão)
 //      node checklist.mjs --custo [pasta]   (despachos previstos, calculados das tarefas da spec)
 //      node checklist.mjs --verificacoes [CLAUDE.md]   (comandos da seção "Verificação" do projeto)
+//      node checklist.mjs --licoes [termo...] [--json]   (lições das missões anteriores)
 // Saída 0 se todo item aplicável passou, 1 se algum falhou, 2 se o uso estiver errado.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { checkEvidence } from './evidence.mjs'
+import { checkHooks, checkMissionBranch, checkPlugin, checkWorktrees } from './health.mjs'
+import { readLessons, searchLessons } from './lessons.mjs'
 
 const MISSION_STATUS = ['running', 'done', 'partial', 'blocked']
 const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
@@ -256,7 +261,7 @@ const readJson = (file) => {
 }
 
 /** Itens do checklist. `points` somam 100; item sem material para conferir fica fora da nota. */
-export function run(dir) {
+export function run(dir, { evidence = true } = {}) {
   const items = []
   const add = (id, points, na, res) => items.push({ id, points, ...(na ? { na } : { total: res.total, problems: res.problems }) })
 
@@ -276,9 +281,11 @@ export function run(dir) {
   const missionFile = join(dir, 'mission.json')
   const mission = existsSync(missionFile) ? readJson(missionFile) : null
   const m = mission?.value
-  if (!mission) add('missao-valida', 15, 'sem mission.json', null)
-  else if (mission.error) add('missao-valida', 15, null, result(1, [`mission.json não é JSON válido: ${mission.error}`]))
-  else add('missao-valida', 15, null, checkMission(m, perfil))
+  let missionItem
+  if (!mission) missionItem = { id: 'missao-valida', points: 15, na: 'sem mission.json' }
+  else if (mission.error) missionItem = { id: 'missao-valida', points: 15, total: 1, problems: [`mission.json não é JSON válido: ${mission.error}`] }
+  else missionItem = { id: 'missao-valida', points: 15, ...checkMission(m, perfil) }
+  items.push(missionItem)
 
   const reviewFile = specStamp && join(plan, `review-${specStamp}.md`)
   const hasReview = reviewFile && existsSync(reviewFile)
@@ -286,6 +293,16 @@ export function run(dir) {
 
   const finished = m && ['done', 'partial'].includes(m.status)
   add('pedidos-mapeados', 20, finished ? null : 'missão ainda não terminou', finished ? checkRequests(m) : null)
+
+  // O atestado entra em `missao-valida` (o digest é calculado sobre os itens sem ele).
+  if (evidence) {
+    const coreItems = items.map((i) => ({ ...i, ...(i.problems ? { problems: [...i.problems] } : {}) }))
+    const ev = checkEvidence(dir, m, coreItems)
+    if (!ev.na && missionItem.total !== undefined) {
+      missionItem.total += ev.total
+      missionItem.problems.push(...ev.problems)
+    }
+  }
 
   const applicable = items.filter((i) => !i.na)
   const earned = applicable.reduce((s, i) => s + i.points * ((i.total - i.problems.length) / i.total), 0)
@@ -323,16 +340,17 @@ export function listVerifications(text) {
 }
 
 const TESTED_NODE = 22
+const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const defaultExec = (cmd, args) => {
   const r = spawnSync(cmd, args, { encoding: 'utf8' })
   return { status: r.error ? 127 : r.status, stdout: (r.stdout ?? '').trim() }
 }
 
 /**
- * Requisitos de ambiente. `required`: se falhar, a missão não deve começar.
+ * Requisitos de ambiente e higiene. `required`: se falhar, a missão não deve começar.
  * Os demais são avisos: a missão segue, mas com a limitação dita em `detail`.
  */
-export function checkRequirements({ nodeVersion = process.versions.node, exec = defaultExec } = {}) {
+export function checkRequirements({ nodeVersion = process.versions.node, exec = defaultExec, cwd = process.cwd(), pluginRoot = PLUGIN_ROOT } = {}) {
   const items = []
   const add = (id, required, ok, detail) => items.push({ id, required, ok, detail })
   const major = Number(nodeVersion.split('.')[0])
@@ -350,6 +368,14 @@ export function checkRequirements({ nodeVersion = process.versions.node, exec = 
   add('gitleaks', false, leaks.status === 0, leaks.status === 0 ? `gitleaks ${leaks.stdout}` : 'gitleaks ausente: o agente security marca "não verificado: segredos"')
   const gh = exec('gh', ['--version'])
   add('gh', false, gh.status === 0, gh.status === 0 ? gh.stdout.split('\n')[0] : 'gh ausente: a missão funciona, mas o PR terá de ser aberto à mão')
+  const worktrees = checkWorktrees(cwd)
+  add('worktrees', false, worktrees.ok, worktrees.detail)
+  const missionBranch = checkMissionBranch(cwd, branch)
+  add('mission-branch', false, missionBranch.ok, missionBranch.detail)
+  const hooks = checkHooks(pluginRoot)
+  add('hooks', false, hooks.ok, hooks.detail)
+  const plugin = checkPlugin(pluginRoot)
+  add('plugin', false, plugin.ok, plugin.detail)
   return { items, ok: items.every((i) => i.ok || !i.required) }
 }
 
@@ -372,6 +398,19 @@ function format(r) {
 
 function main(argv) {
   const json = argv.includes('--json')
+  if (argv.includes('--licoes')) {
+    const query = argv.filter((a) => a !== '--licoes' && a !== '--json').join(' ')
+    const all = readLessons(join(process.cwd(), '.rethinking'))
+    const hits = searchLessons(all, query)
+    if (json) process.stdout.write(`${JSON.stringify(hits, null, 2)}\n`)
+    else if (!all.length) process.stdout.write('nenhuma lição registrada ainda em .rethinking/licoes.jsonl\n')
+    else if (!hits.length) process.stdout.write(`nenhuma lição encontrada para "${query}"\n`)
+    else {
+      const lines = hits.map((l) => `[${l.tipo ?? 'licao'}] ${l.texto}${l.missao ? ` (missão: ${l.missao})` : ''}`)
+      process.stdout.write(`${lines.join('\n')}\n`)
+    }
+    return hits.length ? 0 : 1
+  }
   if (argv.includes('--verificacoes')) {
     const file = argv.find((a) => !a.startsWith('-')) ?? 'CLAUDE.md'
     if (!existsSync(file)) {

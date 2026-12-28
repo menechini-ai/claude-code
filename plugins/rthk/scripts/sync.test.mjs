@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -69,6 +69,37 @@ describe('subagente terminou', () => {
 describe('UserPromptSubmit', () => {
   test('sem missão fica quieto', () => assert.equal(handle({ hook_event_name: 'UserPromptSubmit', cwd: project() }), null))
   test('missão ativa traz o resumo', () => assert.match(ctx(handle({ hook_event_name: 'UserPromptSubmit', cwd: project(mission()) })), /1 running/))
+})
+
+describe('lições de missões anteriores', () => {
+  test('missão fechada registra lições e o SessionStart injeta as recentes', () => {
+    const cwd = project(mission({ phase: 'entrega', status: 'done', result: 'ok', rulings: ['Decisão X — motivo Y'], notas: [80, 100] }))
+    mkdirSync(join(cwd, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(
+      join(cwd, '.rethinking', 'plan', 'review-202601010900.md'),
+      '# Revisão\n\n- Veredito: PASS\n\n## Achados\n[IMPORTANTE|alta] a.mjs:1 — corrija. Correção: x\n',
+    )
+    writeFileSync(join(cwd, '.rethinking', 'plan', 'spec-202601010900.md'), '# Spec\n\n- Branch: feature/x\n')
+    const out = ctx(wrote(cwd))
+    assert.match(out, /Lições: 3 nova\(s\) em \.rethinking\/licoes\.jsonl/)
+    const stored = readFileSync(join(cwd, '.rethinking', 'licoes.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    assert.deepEqual(stored.map((l) => l.tipo).sort(), ['achado', 'decisao', 'resultado'])
+    assert.equal(stored[0].branch, 'feature/x')
+    const start = ctx(handle({ hook_event_name: 'SessionStart', cwd }))
+    assert.match(start, /Lições de missões anteriores/)
+    assert.match(start, /Decisão X — motivo Y/)
+    assert.match(start, /--licoes/)
+    // regravar o mission.json não duplica lições
+    const again = ctx(wrote(cwd))
+    assert.doesNotMatch(again, /Lições: \d+ nova/)
+    assert.equal(readFileSync(join(cwd, '.rethinking', 'licoes.jsonl'), 'utf8').trim().split('\n').length, 3)
+  })
+  test('missão em andamento não grava lições', () => {
+    const cwd = project(mission({ rulings: ['ainda não fechou'] }))
+    const out = ctx(wrote(cwd))
+    assert.doesNotMatch(out, /Lições:/)
+    assert.equal(existsSync(join(cwd, '.rethinking', 'licoes.jsonl')), false)
+  })
 })
 
 describe('opencode', () => {
