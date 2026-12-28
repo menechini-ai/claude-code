@@ -4,7 +4,7 @@ import { expect, test } from 'claude-code/testing'
 const NOW = Date.parse('2026-10-03T18:00:00Z')
 const HISTORY = '.rethinking/missions/20261003180000'
 
-type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void; failClock: () => void; toolCalls: () => number }
+type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string; cwd?: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void; failClock: () => void; toolCalls: () => number }
 
 const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ value: NOW })): World => {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
@@ -28,7 +28,12 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
     calls++
     return { result: 'ok', text: 'ok' }
   })
-  on('agent.list', () => ({ value: agents.map(a => ({ ...a, description: a.id, name: a.id })) }))
+  on('session.root', () => ({ value: '/proj' }))
+  on('agent.list', () => ({ value: agents.map(a => ({ ...a, cwd: a.cwd ?? '/proj', description: a.id, name: a.id })) }))
+  on('fs.list', (_$: unknown, e: { path: string }) => {
+    const dir = `${key(e.path)}/`
+    return { value: [...disk.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' })) }
+  })
   on('fs.read', async (_$: unknown, e: { path: string }) => {
     for (const h of held) if (key(e.path) === h.path && h.calls.includes(++h.seen)) await h.gate
     return { value: disk.get(key(e.path)) ?? '' }
@@ -37,9 +42,9 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
     disk.set(key(e.path), e.text)
     return { value: undefined }
   })
-  on('agent.spawn', (_$: unknown, e: { subagentType: string; resume?: { agentId: string } }) => {
+  on('agent.spawn', (_$: unknown, e: { subagentType: string; cwd?: string; resume?: { agentId: string } }) => {
     const id = e.resume?.agentId ?? `g${++n}`
-    agents.push({ id, status: 'running', type: e.subagentType })
+    agents.push({ id, status: 'running', type: e.subagentType, cwd: e.cwd })
     began()
     return { model: 'claude-haiku-5-5', agentId: id }
   })
@@ -248,5 +253,81 @@ test('a subagent cannot write .claude/rthk.json, the lead can', async ($, on) =>
 
   const lead = await $.tool.call(write as never)
   expect((lead as { deny?: string }).deny).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+const writers = [
+  { id: '1', title: 'a', agent: 'developer', state: 'pending' },
+  { id: '2', title: 'b', agent: 'developer', state: 'pending' },
+  { id: '3', title: 'c', agent: 'docs', state: 'pending' },
+]
+const recordPath = (id: string) => `.rethinking/plan/tarefa-${id}.wt.json`
+const worktree = (id: string, goal = 'g') => ({ id, goal, files: [`src/${id}.js`], base: 'abc1234', branch: 'feature/x', at: NOW })
+
+test('a task with a worktree of this mission runs in it, a leftover of another mission is ignored', async ($, on) => {
+  const w = world(on, { [M]: mission({ tasks: writers }), [recordPath('2')]: worktree('2'), [recordPath('3')]: worktree('3', 'missão anterior') })
+  await spawn($, '#3 c', 'rthk:docs')
+  expect(w.agents[0]!.cwd).toBe(undefined)
+  w.finish('g1')
+  await spawn($, '#2 b')
+  expect(w.agents[1]!.cwd).toBe('/proj/.rethinking/wt/2')
+})
+
+test('an agent in a worktree cannot write outside it', async ($, on) => {
+  const w = world(on)
+  w.agents.push({ id: 'd1', status: 'running', type: 'rthk:developer', cwd: '/proj/.rethinking/wt/1' })
+  const call = async (tool: string, file_path: string) => ((await $.tool.call({ tool, agentId: 'd1', file_path, content: 'x' } as never)) as { deny?: string }).deny
+
+  for (const tool of ['Edit', 'Write']) {
+    expect(await call(tool, '/proj/src/a.js')).toBeTruthy()
+    expect(await call(tool, '/proj/.rethinking/wt/2/src/a.js')).toBeTruthy()
+  }
+  expect(w.toolCalls()).toBe(0)
+  expect(await call('Write', '/proj/.rethinking/wt/1/src/a.js')).toBe(undefined)
+  expect(await call('Write', '/tmp/rascunho.txt')).toBe(undefined)
+  expect(w.toolCalls()).toBe(2)
+})
+
+test('an rthk agent cannot be dispatched with the native worktree isolation', async ($, on) => {
+  const w = world(on)
+  const call = async (subagent_type: string) => ((await $.tool.call({ tool: 'Agent', subagent_type, isolation: 'worktree', description: 'a', prompt: 'go' } as never)) as { deny?: string }).deny
+
+  expect(await call('rthk:developer')).toContain('criar')
+  expect(w.toolCalls()).toBe(0)
+  expect(await call('Explore')).toBe(undefined)
+})
+
+test('with a writer alive in a worktree, a writer without one is refused', async ($, on) => {
+  const w = world(on, { [M]: mission({ tasks: writers }), [recordPath('1')]: worktree('1') })
+  await spawn($, '#1 a')
+  expect(await spawn($, '#2 b')).toContain('"deny"')
+  expect(w.started()).toBe(1)
+  expect(await spawn($, 'revisar', 'rthk:reviewer')).toContain('agentId')
+})
+
+test('a writer with a worktree is refused while a writer without one is alive', async ($, on) => {
+  const w = world(on, { [M]: mission({ tasks: writers }), [recordPath('2')]: worktree('2') })
+  await spawn($, '#1 a')
+  expect(await spawn($, '#2 b')).toContain('"deny"')
+  expect(w.started()).toBe(1)
+})
+
+test('two writers with their own worktrees run together', async ($, on) => {
+  const w = world(on, { [M]: mission({ tasks: writers }), [recordPath('1')]: worktree('1'), [recordPath('3')]: worktree('3') })
+  await spawn($, '#1 a')
+  await spawn($, '#3 c', 'rthk:docs')
+  expect(w.started()).toBe(2)
+})
+
+test('a task with a pending worktree cannot be written as done', async ($, on) => {
+  const w = world(on, { [recordPath('1')]: worktree('1') })
+  const write = async (first: string, second: string) => {
+    const content = JSON.stringify(mission({ tasks: [{ ...writers[0], state: first }, { ...writers[1], state: second }] }))
+    return ((await $.tool.call({ tool: 'Write', file_path: `/proj/${M}`, content } as never)) as { deny?: string }).deny
+  }
+
+  expect(await write('done', 'pending')).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+  expect(await write('running', 'done')).toBe(undefined)
   expect(w.toolCalls()).toBe(1)
 })

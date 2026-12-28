@@ -30,3 +30,14 @@ test('a full plan window stops new agents until it resets', async () => {
 test('agents of other plugins are left alone', async () => {
   expect(deny({ type: 'Explore', model: 'opus', live: 9 })).toBe(undefined)
 })
+
+test('from 90% of the 5h window, one rthk agent at a time', async () => {
+  const limits = [{ kind: 'five_hour', percentUsed: 90, resetsAt: new Date(1000).toISOString() }]
+  const approvals = [{ id: 'paralelo', action: 'a', reason: '', impact: '', recommendation: '', decision: 'approved' as const }]
+  expect(deny({ limits })).toBe(undefined)
+  expect(deny({ limits, live: 1 })).toContain('máximo 1')
+  expect(deny({ limits, live: 1, approvals })).toContain('máximo 1')
+  expect(deny({ limits, live: 1, nowMs: 2000 })).toBe(undefined)
+  expect(deny({ limits: [{ kind: 'five_hour', percentUsed: 89 }], live: 1 })).toBe(undefined)
+  expect(deny({ limits: [{ kind: 'seven_day', percentUsed: 90 }], live: 1 })).toBe(undefined)
+})

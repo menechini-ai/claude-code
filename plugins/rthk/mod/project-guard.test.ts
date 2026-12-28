@@ -104,3 +104,20 @@ test('a subagent may read the policy and write other .claude files, and the lead
   expect(projectDenial(undefined, 'Write', { file_path: '/proj/.claude/rthk.json' })).toBe(undefined)
   expect(projectDenial(undefined, 'Bash', { command: `${SCRIPT} delegar` })).toBe(undefined)
 })
+
+test('a subagent cannot create, collect or integrate a task, only the lead', async () => {
+  const script = 'node /plugins/rthk/scripts/integrate.mjs'
+  const write = [
+    `${script} criar 1 --arquivos src/a.js`,
+    `${script} coletar 1`,
+    `${script} integrar 1 --verificar "npm test" --mensagem "feat: a"`,
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/integrate.mjs" integrar 1',
+  ]
+  for (const command of write) {
+    expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+    expect([command, projectDenial(undefined, 'Bash', { command })]).toEqual([command, undefined])
+  }
+  for (const command of [`${script} fila`, 'grep criar /plugins/rthk/scripts/integrate.mjs']) {
+    expect([command, projectDenial('a1', 'Bash', { command })]).toEqual([command, undefined])
+  }
+})

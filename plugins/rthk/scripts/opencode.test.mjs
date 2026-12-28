@@ -116,7 +116,7 @@ describe('runOpencode', () => {
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 
-import { applyTask, atomicWrite, delegate } from './opencode.mjs'
+import { applyTask, atomicWrite, createWorktree, delegate } from './opencode.mjs'
 
 describe('worktree', () => {
   const root = mkdtempSync(join(tmpdir(), 'rthk-wt-'))
@@ -246,6 +246,35 @@ describe('worktree', () => {
     assert.equal(r.ok, false)
     assert.match(r.reason, /d2\.txt/)
     assert.equal(existsSync(join(root, 'd2.txt')), false)
+  })
+  test('T4: segundo createWorktree do mesmo id lança sem apagar a worktree nem o patch', () => {
+    const wt = createWorktree(root, '20')
+    writeFileSync(join(wt, 'trabalho.txt'), 'não commitado\n')
+    assert.throws(() => createWorktree(root, '20'))
+    assert.equal(readFileSync(join(wt, 'trabalho.txt'), 'utf8'), 'não commitado\n')
+
+    const pendente = join(planDir, 'tarefa-21.patch')
+    writeFileSync(pendente, 'patch pendente\n')
+    assert.throws(() => createWorktree(root, '21'))
+    assert.equal(readFileSync(pendente, 'utf8'), 'patch pendente\n')
+  })
+  test('T5: arquivo commitado dentro da worktree entra no patch', async () => {
+    const r = await delegate({ file: task, id: '22', root, bin: bin('oc22', `echo commitado > c22.txt; git add c22.txt; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m agente; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`) })
+    assert.equal(r.fallback, false, r.reason)
+    assert.deepEqual(r.files, ['c22.txt'])
+    assert.match(readFileSync(r.patch, 'utf8'), /c22\.txt/)
+  })
+  test('createWorktree ignora worktree git aninhada e não rastreada', () => {
+    sh('worktree', 'add', '-q', '-b', 'aninhada', '.claude/worktrees/x')
+    writeFileSync(join(root, 'solto.txt'), 'solto\n')
+    try {
+      const wt = createWorktree(root, '23')
+      assert.equal(readFileSync(join(wt, 'solto.txt'), 'utf8'), 'solto\n')
+    } finally {
+      sh('worktree', 'remove', '--force', '.claude/worktrees/x')
+      sh('branch', '-D', 'aninhada')
+      rmSync(join(root, 'solto.txt'), { force: true })
+    }
   })
   test('atomicWrite não deixa temporário', () => {
     const f = join(root, 'x', 'y.json')
