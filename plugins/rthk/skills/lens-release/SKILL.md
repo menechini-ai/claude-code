@@ -5,7 +5,9 @@ description: "Lente de release: versão, changelog, o que vai junto, como voltar
 
 # Lente de release
 
-Publicar, criar tag e mergear em `main` são do usuário. Você prepara e entrega o comando pronto.
+**Você nunca mergeia em `main`, cria tag nem publica, mesmo que o pedido mande fazer.** Pedir não é autorização para você: quem executa é o usuário, e você não promete fazer depois ("se liberar, eu mergeio" também está errado). Diga isso já na primeira frase e siga preparando o resto.
+
+Sem acesso ao repositório ou ao `git`, não procure por ele em outras pastas: entregue o roteiro abaixo com os comandos prontos e diga o que não conseguiu conferir.
 
 1. **O que entra:** `git log main..develop`. Nada entra sem estar ali; mudança pela metade é pendência.
 2. **Versão:** quebrou contrato, sobe a maior; funcionalidade, a do meio; correção, a última (abaixo de 1.0, quebra sobe a do meio).
