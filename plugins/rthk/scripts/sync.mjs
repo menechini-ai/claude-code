@@ -59,7 +59,7 @@ function updateState(dir, fn) {
 function projectContext(dir) {
   try {
     const digest = projectDigest(dir)
-    return digest && `\nrthk: há um projeto. Não despache agente antes de o usuário decidir.\n${digest}`
+    return digest && `\nrthk: há um projeto. Antes de despachar agente para retomar trabalho do projeto, confirme com o usuário o que retomar; pedidos novos seguem normais.\n${digest}`
   } catch {
     // O motivo fica fora do contexto: a mensagem de erro pode repetir o conteúdo do arquivo.
     return '\nrthk: projeto ilegível; rode node "${CLAUDE_PLUGIN_ROOT}/scripts/project.mjs" mostrar para ver o motivo.'

@@ -79,6 +79,14 @@ describe('SessionStart com projeto', () => {
     })
   }
 
+  test('com projeto, a confirmação vale só para retomada e pedidos novos seguem normais', () => {
+    const cwd = project()
+    projectCmd(cwd, 'init', '--nome', 'x')
+    const out = start(cwd)
+    assert.match(out, /Antes de despachar agente para retomar trabalho do projeto, confirme com o usuário o que retomar; pedidos novos seguem normais\./)
+    assert.doesNotMatch(out, /Não despache agente antes de o usuário decidir/)
+  })
+
   test('T11: sem projeto a saída não muda (guarda)', () => assert.equal(start(project()), SEM_PROJETO))
   test('com missão ativa e sem projeto o contexto não cita projeto', () => assert.doesNotMatch(start(project(mission())), /projeto/i))
 })

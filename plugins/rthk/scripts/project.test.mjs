@@ -295,6 +295,20 @@ describe('project.mjs', () => {
     })
   }
 
+  test('reimportar missão com mission.json ilegível mantém o goal anterior', () => {
+    const d = novoProjeto()
+    missao(d, MISSAO_VALIDA, 'objetivo que fica', 'running')
+    ok(d, 'init', '--importar')
+    writeFileSync(join(dot(d), 'missions', MISSAO_VALIDA, 'mission.json'), '{')
+
+    ok(d, 'init', '--importar')
+
+    const esperado = [{ id: MISSAO_VALIDA, goal: 'objetivo que fica', state: 'desconhecido' }]
+    assert.deepEqual(mostrar(d).missions, esperado)
+    assert.deepEqual(readJson(join(projects(d), projectId(d), 'project.json')).missions, esperado)
+    assert.match(ok(d, 'init', '--importar'), /missões importadas: 0/)
+  })
+
   test('resumo lê o estado das missões ao vivo e reimportar atualiza sem duplicar', async () => {
     const d = novoProjeto()
     missao(d, MISSAO_VALIDA, 'missão viva', 'running')

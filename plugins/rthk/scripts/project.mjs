@@ -188,13 +188,19 @@ function readMissions(dir) {
       id,
       goal: typeof m?.goal === 'string' ? m.goal : '',
       state: typeof m?.status === 'string' ? m.status : 'desconhecido',
+      quebrada: !m,
     }
   })
 }
 
 /** As missões em disco que o projeto ainda não tem, ou tem com outro objetivo ou estado. */
 const aImportar = (dir, projeto) =>
-  readMissions(dir).filter((m) => !projeto?.missions.some((p) => p.id === m.id && p.goal === m.goal && p.state === m.state))
+  readMissions(dir).flatMap(({ quebrada, ...m }) => {
+    const antes = projeto?.missions.find((p) => p.id === m.id)
+    // Arquivo ilegível não apaga o objetivo já conhecido.
+    if (quebrada && antes) m.goal = antes.goal
+    return antes?.goal === m.goal && antes.state === m.state ? [] : [m]
+  })
 
 function importar(dir) {
   let total = 0

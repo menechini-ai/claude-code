@@ -46,6 +46,26 @@ test('only the script run by node counts, with either slash', async () => {
   for (const command of write) expect(typeof projectDenial('a1', 'Bash', { command })).toBe('string')
 })
 
+test('only writing subcommands are refused, or a bare run of the plugin script', async () => {
+  const writers = ['init', 'objetivo', 'objetivo-estado', 'foco', 'risco', 'risco-estado', 'decisao', 'entrega']
+  const write = [
+    ...writers.map((name) => `node scripts/project.mjs ${name}`),
+    SCRIPT,
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/project.mjs"',
+    `${SCRIPT} "$CMD"`,
+    'node /plugins/rthk/scripts//project.mjs objetivo a',
+    'node /plugins/rthk/scripts/./project.mjs',
+    'echo x > .rethinking/./projects/current.json',
+    'echo x > .rethinking//projects/current.json',
+  ]
+  const read = ['node scripts/project.mjs build', 'node scripts/project.mjs', `${SCRIPT} mostrar`]
+  for (const command of write) expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+  for (const command of read) expect([command, projectDenial('a1', 'Bash', { command })]).toEqual([command, undefined])
+  for (const file_path of ['/proj/.rethinking/./projects/current.json', '/proj/.rethinking//projects/current.json']) {
+    expect(typeof projectDenial('a1', 'Write', { file_path })).toBe('string')
+  }
+})
+
 test('the lead is never refused', async () => {
   for (const [tool, input] of [...refused, ...allowed]) expect(projectDenial(undefined, tool, input)).toBe(undefined)
 })
