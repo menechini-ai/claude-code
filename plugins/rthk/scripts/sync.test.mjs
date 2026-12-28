@@ -87,6 +87,27 @@ describe('SessionStart com projeto', () => {
     assert.doesNotMatch(out, /Não despache agente antes de o usuário decidir/)
   })
 
+  test('T8: o resumo cita a delegação aberta, o estado e a missão importada', () => {
+    const cwd = project()
+    projectCmd(cwd, 'init', '--nome', 'x')
+    projectCmd(cwd, 'objetivo', 'pedidos pela API', '--pronto', 'c')
+    projectCmd(cwd, 'delegar', 'o1', '--owner', 'backend', '--resultado', 'rota de pedidos', '--criterio', 'lista', '--prova', 'node --test')
+    const spec = join('.rethinking', 'plan', 'spec-202601010900.md')
+    mkdirSync(join(cwd, '.rethinking', 'plan'))
+    writeFileSync(join(cwd, spec), '- Status: confirmada\n- Delegação: d1\n\n## Tarefas\n- [ ] 1. Rota. — arquivos: src/api/a.js — depende de: nada — entrega: rota\n')
+    const r = spawnSync(process.execPath, [SCRIPT, 'delegacao-missao', 'd1', '--spec', spec], { cwd, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    const id = '20260103090000'
+    mkdirSync(join(cwd, '.rethinking', 'missions', id), { recursive: true })
+    for (const file of [['mission.json'], ['missions', id, 'mission.json']]) writeFileSync(join(cwd, '.rethinking', ...file), r.stdout)
+    projectCmd(cwd, 'init', '--importar')
+
+    const out = start(cwd)
+
+    assert.match(out, /\bd1\b[^\n]*\bactive\b/)
+    assert.ok(out.includes(id), out)
+  })
+
   test('T11: sem projeto a saída não muda (guarda)', () => assert.equal(start(project()), SEM_PROJETO))
   test('com missão ativa e sem projeto o contexto não cita projeto', () => assert.doesNotMatch(start(project(mission())), /projeto/i))
 })

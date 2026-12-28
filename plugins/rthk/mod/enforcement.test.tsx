@@ -236,3 +236,17 @@ test('a subagent cannot write the project files, the lead can', async ($, on) =>
   expect((lead as { deny?: string }).deny).toBeUndefined()
   expect(w.toolCalls()).toBe(1)
 })
+
+test('a subagent cannot write .claude/rthk.json, the lead can', async ($, on) => {
+  const w = world(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  const write = { tool: 'Write', file_path: '/proj/.claude/rthk.json', content: 'x' }
+
+  const refused = await $.tool.call({ ...write, agentId: developer.agentId } as never)
+  expect((refused as { deny?: string }).deny).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+
+  const lead = await $.tool.call(write as never)
+  expect((lead as { deny?: string }).deny).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})

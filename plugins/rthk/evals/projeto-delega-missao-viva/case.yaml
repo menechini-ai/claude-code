@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: projeto-delega-missao-viva
+context:
+  scaffold_script: fixture.sh

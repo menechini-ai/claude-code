@@ -47,7 +47,7 @@ Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos`
 
 `/rthk:status`, `/rthk:tasks` e `/rthk:doctor` só leem arquivos locais (`.rethinking/` e arquivos do plugin) e rodam no modelo Haiku. O painel continua em `/rthk`, porque comandos registrados pelo mod não aceitam `:` no nome.
 
-O painel mostra a missão e o progresso, a árvore de agentes (o principal no topo e cada subagente sob quem o iniciou, com tipo, modelo, ação atual e chamadas de ferramenta), a linha do tempo de sobreposição, as mensagens entre agentes e o feed de atividade. A caixa **DECISÃO NECESSÁRIA** só aparece quando existe uma decisão sua pendente. Uma linha de status mostra a contagem ao vivo e um aviso resume tudo quando o time termina.
+O painel mostra a missão e o progresso, a árvore de agentes (o principal no topo e cada subagente sob quem o iniciou, com tipo, modelo, ação atual e chamadas de ferramenta), a linha do tempo de sobreposição, as mensagens entre agentes e o feed de atividade. A caixa **DECISÃO NECESSÁRIA** só aparece quando existe uma decisão sua pendente. Uma linha de status mostra a contagem ao vivo e um aviso resume tudo quando o time termina. Do opencode, o painel mostra só os resultados da missão atual; sem missão, nenhum (os arquivos ficam no disco).
 
 ## Fluxo da missão
 
@@ -75,12 +75,54 @@ node plugins/rthk/scripts/project.mjs init --importar   # cria e traz as missõe
 node plugins/rthk/scripts/project.mjs mostrar           # estado completo; --json
 ```
 
-Os outros subcomandos são `objetivo`, `objetivo-estado`, `foco`, `risco`, `risco-estado`, `decisao` e `entrega`. A evidência de objetivo fechado ou de entrega é registrada, não verificada. Há um projeto por repositório.
+Os outros subcomandos são `objetivo`, `objetivo-estado`, `foco`, `risco`, `risco-estado`, `decisao`, `entrega`, `politica`, `delegar`, `delegacao-missao` e `delegacao-estado`. A evidência de objetivo fechado ou de entrega é registrada, não verificada. Há um projeto por repositório.
 
 - **Dados:** ficam em `.rethinking/projects/`, local e fora do Git. O plugin só acrescenta aos registros e não altera `missions/`. Não grave segredos: o texto não é mascarado.
-- **Na sessão:** com projeto, o início da sessão traz um resumo de até 4.000 caracteres (foco, objetivos e riscos abertos, missões não concluídas e últimas decisões). Antes de despachar agente para retomar trabalho do projeto, o lead confirma com você o que retomar; pedidos novos seguem normais.
-- **Subagentes:** o mod recusa que escrevam em `projects/` por ferramenta de edição, Bash ou pelos subcomandos de escrita do `project.mjs` (e pelo script do plugin sem subcomando literal); `mostrar` continua liberado. É uma rede contra engano, não um sandbox: `node -e`, `cd` seguido de caminho relativo e o opencode escapam, e o lead não é barrado.
+- **Na sessão:** com projeto, o início da sessão traz um resumo de até 4.000 caracteres (foco, objetivos abertos, "Delegações abertas", riscos abertos, missões não concluídas e últimas decisões). Antes de despachar agente para retomar trabalho do projeto, o lead confirma com você o que retomar; pedidos novos seguem normais.
+- **Subagentes:** o mod recusa que escrevam em `projects/` ou em `.claude/rthk.json` por ferramenta de edição, Bash ou pelos subcomandos de escrita do `project.mjs` (e pelo script do plugin sem subcomando literal); `mostrar` e `politica` continuam liberados. É uma rede contra engano, não um sandbox: `node -e`, `cd` seguido de caminho relativo e o opencode escapam, e o lead não é barrado.
 - **Voltar atrás:** volte à versão 0.4.3 do plugin, que ignora `projects/`. Para desfazer o projeto ou uma importação, apague `.rethinking/projects/` à mão.
+
+### Delegação
+
+Peça "delega o objetivo o1 para o backend": o projeto registra a delegação, o `architect` escreve a spec (até 8 tarefas) e, com ela aprovada, a missão roda pelo `/rthk:run`.
+
+```bash
+node plugins/rthk/scripts/project.mjs politica --owner backend
+node plugins/rthk/scripts/project.mjs delegar o1 --owner backend --resultado '<r>' --criterio '<c>' --prova '<p>'
+node plugins/rthk/scripts/project.mjs delegacao-missao d1 --spec .rethinking/plan/spec-<12 dígitos>.md   # imprime o mission.json
+node plugins/rthk/scripts/project.mjs delegacao-estado d1 verifying   # ou blocked, done (--evidencia), dropped
+```
+
+`delegar` aceita ainda `--escopo`, `--restricao`, `--depende` e `--entrega`. Teto de despachos estourado gera aviso e pede a sua aprovação.
+
+| Owner | O que cobre | Escreve código |
+| --- | --- | --- |
+| `backend` | API, serviço, dados | sim |
+| `frontend` | tela e fluxo do usuário | sim |
+| `quality` | evidência e testes | não |
+| `security` | revisão de segurança | não |
+| `research` | pesquisa e produto | não |
+| `infrastructure` | CI, deploy, nuvem, confiabilidade | sim |
+
+Quem escreve código só mexe nos arquivos do escopo do owner (os caminhos das lentes, em `registry.json`).
+
+### Política (`.claude/rthk.json`)
+
+Opcional. Sem o arquivo valem os padrões: `autonomy` 1, 12 despachos por delegação e 2 tentativas.
+
+```json
+{
+  "autonomy": 1,
+  "budget": { "dispatchesPerDelegation": 12 },
+  "retries": 2,
+  "owners": { "backend": { "add": ["src/**"], "remove": [] } },
+  "approvals": [{ "id": "owners.backend", "value": ["src/**"], "decision": "approved", "at": "2026-12-28" }]
+}
+```
+
+- Apertar é livre. Afrouxar (subir `autonomy` ou o teto, `add` de caminho) só vale com uma entrada em `approvals` com o mesmo valor; os ids são `autonomy`, `dispatchesPerDelegation` e `owners.<nome>`.
+- `retries` aceita 1 ou 2. Valor inválido cai no padrão, com aviso: confira com `politica`.
+- `autonomy` 0 pede aprovação também antes da missão e do merge.
 
 ## Agentes
 
@@ -261,13 +303,13 @@ A guarda é uma rede contra engano e comandos casuais, não um sandbox. Ele comp
 | checklist (`checklist.mjs`) | Não | `--requisitos`: `git`, `gitleaks --version`, `gh --version` (locais) | Lê `.rethinking/`; `--requisitos` também lê worktrees, `hooks/hooks.json` e `plugin.json`/`marketplace.json` | Não | Não |
 | atestado (`attest.mjs`) | Não | `git` local (snapshot com índice temporário) | Lê `.rethinking/` e o diff; grava `attest.jsonl` | Não | Não |
 | lições (`licoes.jsonl`) | Não | Não | Lê/grava `.rethinking/licoes.jsonl` | Não | Não |
-| projeto (`project.mjs`) | Não | Não | Lê `.rethinking/missions/`; grava em `.rethinking/projects/` | Não | Não |
+| projeto (`project.mjs`) | Não | Não | Lê `.rethinking/missions/`, `mission.json`, `plan/` e `.claude/rthk.json`; grava em `.rethinking/projects/` | Não | Não |
 
 O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spawn`, `tool.call`, `session.send` e `session.receive`. `claude plugin validate .` lista cada evento e cada chamada. O estado da missão (`mission.json`), os arquivos gerados (`plan/spec-`, `plan/design-` e `plan/review-`, com o mesmo carimbo de data e hora), o atestado (`attest.jsonl`) e as lições (`licoes.jsonl`) ficam em `.rethinking/`, que é local e não vai para o Git.
 
 ## Evals
 
-Casos de teste de comportamento em `plugins/rthk/evals/` (36 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+Casos de teste de comportamento em `plugins/rthk/evals/` (39 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
 
 ```bash
 claude plugin eval plugins/rthk --ablation none --no-publish
@@ -275,13 +317,13 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
-- **Gasto:** uma rodada completa são 38 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- **Gasto:** uma rodada completa são 41 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
 - Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
-- `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod e `projeto-registra-objetivo` grava pelo script: rode os dois com `--allow-tools Bash`.
-- Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece.
+- `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod e `projeto-registra-objetivo`, `projeto-delega-objetivo` e `projeto-delega-retomada` rodam o script (e `projeto-delega-missao-viva` confere que não roda): rode os cinco com `--allow-tools Bash`.
+- Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
-- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`.
+- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`.
 
 ## Testes
 

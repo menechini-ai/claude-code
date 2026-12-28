@@ -76,6 +76,8 @@ Mantenha `.rethinking/mission.json` na pasta do projeto, **sempre reescrevendo o
 
 Atualize ao criar o plano, a cada mudança de estado de tarefa, de `phase` ou de `status`, sempre que um subagente terminar (o hook `scripts/sync.mjs` cobra e roda o checklist depois do Write), ao pedir e ao receber uma decisão, e no fim. Sem `decision`, a aprovação aparece destacada no painel. Se `.rethinking/` não estiver no `.gitignore`, avise (não commite esse arquivo).
 
+Missão com `delegationId` (`rthk:project`): mantenha `projectId` e `delegationId` ao reescrever o `mission.json`; ao retomar, veja o estado em `node "${CLAUDE_PLUGIN_ROOT}/scripts/project.mjs" mostrar` e, se a delegação está `proposed` ou `blocked` e a spec confirmada, rode antes `project.mjs delegacao-missao <d> --spec <arquivo>` e grave a saída no `mission.json`, preservando `approvals` e `rulings`; se a missão travar, rode `project.mjs delegacao-estado <d> blocked`; ao validar, rode `project.mjs delegacao-estado <d> verifying` e, ao fechar `done`, `project.mjs delegacao-estado <d> done --evidencia '<e>'`; com `autonomy` 0 (`project.mjs politica`), o merge é APPROVAL.
+
 ## Risco
 `baixo | medio | alto | critico` (definições em `references/ficha.md`). Vale o maior entre a ficha e os sinais. `medio` ou mais: despache o `qa` na validação. `alto` ou mais: `security`. `critico` (apagar ou reescrever dado, produção, sem volta): é APPROVAL **antes da ação**, registrada com id `critico`; não tem dispensa.
 

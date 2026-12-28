@@ -11,6 +11,9 @@ export type Event = { type: string } & Record<string, unknown>
 
 const stamp = (ms: number): string => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 14)
 
+/** When a mission started: its id (`stamp`, UTC) back in milliseconds. */
+export const startOf = (id: string): number => Date.parse(id.replace(/^(....)(..)(..)(..)(..)(..)$/, '$1-$2-$3T$4:$5:$6Z'))
+
 export const parseCurrent = (text: unknown): Current | null => {
   if (typeof text !== 'string') return null
   try {
