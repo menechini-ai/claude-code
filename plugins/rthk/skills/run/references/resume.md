@@ -10,7 +10,7 @@ Quando: o passo 0 achou `.rethinking/mission.json` com `status` `running` ou `bl
 2. Confira o estado real: `git status --short --branch` e `git log --oneline -5`. Se a branch for outra, ou o diff não bate com as tarefas `done`, diga isso.
 3. Mostre ao usuário, em até 6 linhas: objetivo, tarefas `done`, a próxima `pending`, decisão pendente (se houver) e o que mudou desde a última escrita.
 4. Pergunte se retoma, recomeça ou descarta (AskUserQuestion, com recomendação). Silêncio não é resposta: sem decisão, não despache agente.
-5. Retomando, não refaça tarefa `done`; ponha em `pending` só a que estava `running` (ela ficou incompleta). A retomada preserva `done`: `project.mjs delegacao-missao` mantém `done` de mesmo id e título, `approvals` e `rulings`; título diferente volta a `pending` com aviso no stderr. Tarefa `done` com registro de worktree pendente é recusada pelo mod: integre antes (`references/paralelo.md`). A spec aprovada continua valendo; mudar a spec exige nova aprovação.
+5. Retomando, não refaça tarefa `done`; ponha em `pending` só a que estava `running` (ela ficou incompleta). A retomada preserva `done`: `project.mjs delegacao-missao` mantém `done` de mesmo id e título, `rulings` e, se nenhuma tarefa mudou, `approvals`; título diferente volta a `pending` com aviso no stderr. Tarefa `done` com registro de worktree pendente é recusada pelo mod: integre antes (`references/paralelo.md`). A spec aprovada continua valendo; mudar a spec exige nova aprovação.
 6. Se o limite do plano ainda estiver acima de 90%, siga as regras de custo do `SKILL.md` antes de despachar.
 
 Missão `done` ou `partial` não se retoma: começa uma nova, citando a anterior em uma frase.

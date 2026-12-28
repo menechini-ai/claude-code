@@ -94,7 +94,7 @@ node plugins/rthk/scripts/project.mjs delegacao-missao d1 --spec .rethinking/pla
 node plugins/rthk/scripts/project.mjs delegacao-estado d1 verifying   # ou blocked, done (--evidencia), dropped
 ```
 
-`delegar` aceita ainda `--escopo`, `--restricao`, `--depende` e `--entrega`. Teto de despachos estourado gera aviso e pede a sua aprovação. `verification`, `tools` e `deliverables` (`--entrega`) ficam registrados na delegação, mas nenhum código os lê. Retomar com `delegacao-missao` preserva tarefa `done` de mesmo id e título, `approvals` e `rulings`; título diferente volta a `pending` com aviso no stderr.
+`delegar` aceita ainda `--escopo`, `--restricao`, `--depende` e `--entrega`. Teto de despachos estourado gera aviso e pede a sua aprovação. `verification`, `tools` e `deliverables` (`--entrega`) ficam registrados na delegação, mas nenhum código os lê. Retomar com `delegacao-missao` preserva tarefa `done` de mesmo id e título, `rulings` e, se nenhuma tarefa mudou, `approvals`; título diferente volta a `pending` com aviso no stderr.
 
 | Owner | O que cobre | Escreve código |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ Além do fluxo da missão, ele:
 - **monta a ficha e a frase da missão** antes da spec (até 5 perguntas, com a resposta provável proposta);
 - **mede antes de entregar**: o checklist (abaixo) dá a nota de cada rodada, e uma volta que não sobe a nota para e pede decisão;
 - **mapeia os pedidos** do usuário e **entrega a pendência com o comando pronto**;
-- **retoma** uma missão `running` ou `blocked` (por exemplo, parada pelo limite do plano) em vez de recomeçar: lê o `mission.json` e o `plan/` mais recente, confere o Git e pergunta se retoma, recomeça ou descarta (`references/resume.md`); a retomada preserva tarefas `done`, `approvals` e `rulings`;
+- **retoma** uma missão `running` ou `blocked` (por exemplo, parada pelo limite do plano) em vez de recomeçar: lê o `mission.json` e o `plan/` mais recente, confere o Git e pergunta se retoma, recomeça ou descarta (`references/resume.md`); a retomada preserva tarefas `done`, `rulings` e, se nenhuma tarefa mudou, `approvals`;
 - **mostra o custo** antes do portão da spec: `Despachos previstos: N (a Sonnet, b Haiku)`, para você aprovar sabendo o tamanho;
 - **só paraleliza** tarefas com arquivos que não se sobrepõem, passa contexto por caminho de arquivo e nunca diz ao `reviewer` o que achar; com 2 ou mais escritores prontos, usa o ciclo de worktree (`references/paralelo.md`);
 - **registra as decisões que tomou sozinho** (`rulings` no `mission.json`, ignorado pelo painel) e as mostra no resultado, na linha "Decisões que tomei".

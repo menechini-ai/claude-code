@@ -32,7 +32,7 @@ Antes de delegar ou retomar, leia `.rethinking/mission.json` com `Read` (sem o a
 1. Rode `delegar` (pergunte antes só o que faltar: objetivo, owner, resultado, critério e prova). Ele responde o id `<d>`.
 2. Rode `politica --owner <nome>` e despache o `rthk:architect` com esse contrato, a delegação e o caminho das lentes e skills dele (`${CLAUDE_PLUGIN_ROOT}/skills/<nome>/SKILL.md`; lente é `lens-<lente>`). A spec leva a linha `- Delegação: <d>` e de 1 a 8 tarefas, cada uma com os arquivos.
 3. Grave a spec em `.rethinking/plan/spec-<12 dígitos>.md` e o `.rethinking/mission.json` (formato do `rthk:run`, `goal` `<d>: <resultado>` com até 160 caracteres, `delegationId`); peça a aprovação da spec.
-4. Aprovada (`Status: confirmada pelo usuário`), rode `delegacao-missao`, grave a saída no `mission.json` com `Write`, preservando `approvals` e `rulings`, e siga pelo `rthk:run`.
+4. Aprovada (`Status: confirmada pelo usuário`), rode `delegacao-missao`, grave a saída no `mission.json` com `Write`, preservando as `approvals` e `rulings` que a saída trouxer (plano mudado vem sem `approvals`: peça a aprovação de novo), e siga pelo `rthk:run`.
 5. Ao validar, `delegacao-estado <d> verifying`; ao fechar, `done` com a evidência (ou `blocked`, `dropped`). De `blocked` se volta pelo passo 4.
 
 Aviso "acima do teto" pede aprovação do usuário (id `orcamento`). Com `autonomy` 0, peça aprovação também antes de gerar a missão e antes do merge. Comando recusado: mostre a mensagem, não contorne.

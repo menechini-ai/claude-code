@@ -92,11 +92,31 @@ const isLeadOnly = (text: unknown): boolean => {
   return path.includes(PROJECTS) || path.includes(POLICY)
 }
 
+const TEXT_SPLIT = /[\s;|&(){}'"`]+/
+
+const textWrites = (command: string): boolean => {
+  if (!/\bnode\b/i.test(command)) return false
+  const tokens = command.split(TEXT_SPLIT).filter(Boolean)
+  for (let i = 0; i < tokens.length; i++) {
+    const name = baseOf(tokens[i]!.replace(/^[<>]+|[<>]+$/g, '')).toLowerCase()
+    const next = tokens[i + 1]?.toLowerCase()
+    const prev = tokens[i - 1]?.toLowerCase()
+    if (name === 'integrate.mjs' || name === 'opencode.mjs') {
+      if (prev === '--check') continue
+      if (next !== (name === 'integrate.mjs' ? 'fila' : '--status')) return true
+    } else if (name === 'project.mjs' && next !== undefined && WRITERS.has(next)) {
+      return true
+    }
+  }
+  return false
+}
+
 const writes = (tool: string, input: Record<string, unknown>): boolean => {
   if (TOOLS.has(tool)) return isLeadOnly(input.file_path ?? input.notebook_path)
   const command = input.command
   if (tool !== 'Bash' || typeof command !== 'string') return false
   if (isLeadOnly(command) && writeIn(command)) return true
+  if (textWrites(command)) return true
   for (const tokens of segments(collapse(command))) {
     const call = nodeCall(tokens)
     if (!call || call.flags.some(f => f === '-c' || f === '--check')) continue
