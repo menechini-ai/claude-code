@@ -116,7 +116,7 @@ describe('runOpencode', () => {
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 
-import { applyTask, atomicWrite, delegate } from './opencode.mjs'
+import { applyTask, atomicWrite, createWorktree, delegate } from './opencode.mjs'
 
 describe('worktree', () => {
   const root = mkdtempSync(join(tmpdir(), 'rthk-wt-'))
@@ -246,6 +246,35 @@ describe('worktree', () => {
     assert.equal(r.ok, false)
     assert.match(r.reason, /d2\.txt/)
     assert.equal(existsSync(join(root, 'd2.txt')), false)
+  })
+  test('T4: segundo createWorktree do mesmo id lança sem apagar a worktree nem o patch', () => {
+    const wt = createWorktree(root, '20')
+    writeFileSync(join(wt, 'trabalho.txt'), 'não commitado\n')
+    assert.throws(() => createWorktree(root, '20'))
+    assert.equal(readFileSync(join(wt, 'trabalho.txt'), 'utf8'), 'não commitado\n')
+
+    const pendente = join(planDir, 'tarefa-21.patch')
+    writeFileSync(pendente, 'patch pendente\n')
+    assert.throws(() => createWorktree(root, '21'))
+    assert.equal(readFileSync(pendente, 'utf8'), 'patch pendente\n')
+  })
+  test('T5: arquivo commitado dentro da worktree entra no patch', async () => {
+    const r = await delegate({ file: task, id: '22', root, bin: bin('oc22', `echo commitado > c22.txt; git add c22.txt; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m agente; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`) })
+    assert.equal(r.fallback, false, r.reason)
+    assert.deepEqual(r.files, ['c22.txt'])
+    assert.match(readFileSync(r.patch, 'utf8'), /c22\.txt/)
+  })
+  test('createWorktree ignora worktree git aninhada e não rastreada', () => {
+    sh('worktree', 'add', '-q', '-b', 'aninhada', '.claude/worktrees/x')
+    writeFileSync(join(root, 'solto.txt'), 'solto\n')
+    try {
+      const wt = createWorktree(root, '23')
+      assert.equal(readFileSync(join(wt, 'solto.txt'), 'utf8'), 'solto\n')
+    } finally {
+      sh('worktree', 'remove', '--force', '.claude/worktrees/x')
+      sh('branch', '-D', 'aninhada')
+      rmSync(join(root, 'solto.txt'), { force: true })
+    }
   })
   test('atomicWrite não deixa temporário', () => {
     const f = join(root, 'x', 'y.json')
@@ -378,5 +407,171 @@ describe('arquivos permitidos', () => {
     assert.deepEqual(opencode.outsideAllowed(['src/x/y.js'], ['src/**']), [])
     assert.deepEqual(opencode.outsideAllowed(['a.js', 'b/a.js'], ['a.js']), ['b/a.js'])
     assert.deepEqual(opencode.outsideAllowed(['a.js'], []), ['a.js'])
+  })
+})
+
+describe('T18: log do que o opencode fez', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  test('registra ferramenta e arquivo ou comando, mascara segredo e aceita campo ausente', () => {
+    const stdout = [
+      toolEv('read', { path: '/tmp/a.txt' }),
+      toolEv('shell', { command: 'curl -H "Authorization: Bearer abc123" https://x' }),
+      toolEv('shell', { command: 'echo token=segredo; echo ghp_abcdefghijklmnop' }),
+      ev({ type: 'tool_use', part: { tool: 'read', state: { input: {} } } }),
+      textEv('feito'),
+    ].join('')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    assert.deepEqual(r.log, [
+      'read /tmp/a.txt',
+      'shell curl -H "Authorization: ***" https://x',
+      'shell echo token=*** echo ***',
+      'read',
+    ])
+  })
+  test('guarda as últimas 30 linhas e limita cada uma a 120 caracteres', () => {
+    const many = Array.from({ length: 35 }, (_, i) => toolEv('read', { path: `f${i}.txt` })).join('')
+    const r = classify({ code: 0, stdout: `${many}${textEv('ok')}`, stderr: '' })
+    assert.deepEqual(r.log, Array.from({ length: 30 }, (_, i) => `read f${i + 5}.txt`))
+    const long = classify({ code: 0, stdout: `${toolEv('shell', { command: 'x'.repeat(300) })}${textEv('ok')}`, stderr: '' })
+    assert.equal(long.log[0].length, 120)
+  })
+  test('log existe também nos fallbacks', () => {
+    const r = classify({ code: 0, stdout: toolEv('read', { path: 'a.txt' }), stderr: '' })
+    assert.equal(r.fallback, true)
+    assert.deepEqual(r.log, ['read a.txt'])
+    const spawn = classify({ code: 1, stdout: '', stderr: '', spawnError: Object.assign(new Error('x'), { code: 'ENOENT' }) })
+    assert.deepEqual(spawn.log, [])
+  })
+})
+
+describe('T18: máscara de segredos com sufixo, flags e URLs', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  test('cobre sufixo, --password, -u, userinfo, JSON, Basic/Bearer e github_pat_', () => {
+    const shell = (command) => toolEv('shell', { command })
+    const stdout = [
+      shell('AWS_SECRET_ACCESS_KEY=abc123def env'),
+      shell('app --password hunter2'),
+      shell('curl -u bob:hunter2 https://x'),
+      shell('psql postgres://bob:hunter2@h'),
+      shell('echo {"token":"abc123"}'),
+      shell('curl -H "Authorization: Basic dXNlcjpwYXNz" https://x'),
+      shell('echo Bearer tok123456'),
+      shell('echo github_pat_abcdefghijklmnop'),
+      textEv('feito'),
+    ].join('')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    const log = r.log.join('\n')
+    for (const segredo of ['abc123def', 'hunter2', 'abc123', 'dXNlcjpwYXNz', 'tok123456', 'github_pat_abcdefghijklmnop']) {
+      assert.doesNotMatch(log, new RegExp(segredo))
+    }
+    assert.match(log, /AWS_SECRET_ACCESS_KEY=\*\*\*/)
+    assert.match(log, /--password \*\*\*/)
+    assert.match(log, /-u \*\*\*/)
+    assert.match(log, /bob:\*\*\*@h/)
+    assert.match(log, /\{"token":\*\*\*"/)
+    assert.match(log, /Authorization: \*\*\*/)
+    assert.match(log, /shell echo \*\*\*/)
+  })
+})
+
+describe('T18: máscara cobre flags longas, aspas, variáveis, mysql, cookie e URL com @', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  const shell = (command) => toolEv('shell', { command })
+  test('cobre os casos pedidos e corta a linha antes das regex', { timeout: 5000 }, () => {
+    const casos = [
+      ['app --client-secret segredo1', 'segredo1'],
+      ['app --access-token segredo2', 'segredo2'],
+      ['app --auth-token segredo3', 'segredo3'],
+      ['app --password "a b"', 'a b'],
+      ['PASSWORD="a b" env', 'a b'],
+      ['DB_PASS=segredo4 env', 'segredo4'],
+      ['MYSQL_PWD=segredo5 env', 'segredo5'],
+      ['curl -ubob:senha https://x', 'senha'],
+      ['mysql -pSenha db', 'Senha'],
+      ['curl -H "Cookie: session=segredo6" https://x', 'segredo6'],
+      ['psql postgres://bob:p@ss@h', 'p@ss'],
+    ]
+    const stdout = casos.map(([command]) => shell(command)).join('') + textEv('ok')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    const log = r.log.join('\n')
+    for (const [command, segredo] of casos) {
+      const escapado = segredo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      assert.doesNotMatch(log, new RegExp(escapado), command)
+      assert.match(log, /\*\*\*/, command)
+    }
+
+    const inicio = Date.now()
+    const long = classify({ code: 0, stdout: `${toolEv('shell', { command: 'x'.repeat(50000) })}${textEv('ok')}`, stderr: '' })
+    assert.equal(long.log[0].length, 120)
+    assert.ok(Date.now() - inicio < 2000, `demorou ${Date.now() - inicio}ms`)
+  })
+})
+
+describe('T18: máscara cobre Authorization com qualquer esquema e limita quantificadores', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  const shell = (command) => toolEv('shell', { command })
+  test('mascara o valor inteiro até a aspa e corta a linha antes das regex', { timeout: 5000 }, () => {
+    const stdout = [
+      shell('curl -H "Authorization: Token 9944b09199c62bcf" https://x'),
+      shell('curl -H "Proxy-Authorization: ApiKey abc123" https://x'),
+    ].join('') + textEv('ok')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    assert.deepEqual(r.log, [
+      'shell curl -H "Authorization: ***" https://x',
+      'shell curl -H "Proxy-Authorization: ***" https://x',
+    ])
+
+    const inicio = Date.now()
+    const long = classify({ code: 0, stdout: `${shell('key'.repeat(700))}${textEv('ok')}`, stderr: '' })
+    assert.equal(long.log[0].length, 120)
+    assert.ok(Date.now() - inicio < 1000, `demorou ${Date.now() - inicio}ms`)
+  })
+})
+
+describe('--discard arquiva o patch em plan/arquivo', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rthk-arq-'))
+  after(() => rmSync(root, { recursive: true, force: true }))
+  const sh = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' })
+  sh('init', '-q', '-b', 'feature/x')
+  writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
+  writeFileSync(join(root, 'a.txt'), 'um\n')
+  sh('add', '.')
+  sh('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'i')
+  mkdirSync(join(root, '.rethinking', 'plan'), { recursive: true })
+  const task = join(root, '.rethinking', 'plan', 'tarefa-30.md')
+  writeFileSync(task, 'faça x\n')
+  const bin = join(root, 'oc-arq')
+  writeFileSync(bin, '#!/bin/sh\necho novo > b30.txt\necho \'{"type":"tool_use"}\'\necho \'{"type":"text","part":{"text":"feito"}}\'\n')
+  chmodSync(bin, 0o755)
+  const discard = (id) => {
+    const p = spawnSync(process.execPath, [join(import.meta.dirname, 'opencode.mjs'), '--discard', id], { cwd: root, encoding: 'utf8' })
+    assert.equal(p.status, 0, p.stderr)
+    return JSON.parse(p.stdout.trim())
+  }
+
+  test('move o patch para plan/arquivo sem apagar e usa sufixo com a data se já existir', async () => {
+    const plan = join(root, '.rethinking', 'plan')
+    const orig = join(plan, 'tarefa-30.patch')
+    const arquivo = join(plan, 'arquivo', 'tarefa-30.patch')
+
+    const r = await delegate({ file: task, id: '30', root, bin })
+    assert.equal(r.fallback, false, r.reason)
+    const conteudo = readFileSync(orig, 'utf8')
+    assert.equal(discard('30').ok, true)
+    assert.equal(existsSync(orig), false)
+    assert.equal(readFileSync(arquivo, 'utf8'), conteudo)
+
+    const r2 = await delegate({ file: task, id: '30', root, bin })
+    assert.equal(r2.fallback, false, r2.reason)
+    assert.equal(discard('30').ok, true)
+    assert.equal(existsSync(orig), false)
+    assert.equal(readFileSync(arquivo, 'utf8'), conteudo)
+    const extras = readdirSync(join(plan, 'arquivo')).filter((f) => /^tarefa-30-.+\.patch$/.test(f))
+    assert.equal(extras.length, 1, extras.join(', '))
+    assert.match(extras[0], new RegExp(String(new Date().getFullYear())))
   })
 })

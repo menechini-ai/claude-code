@@ -20,8 +20,9 @@ A worktree do opencode não tem o plugin: com lente, copie o corpo da skill (sem
 2. Rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" .rethinking/plan/tarefa-<id>.md` **com `run_in_background: true`**: o Bash corta em 2 minutos por padrão (10 no máximo) e o opencode costuma demorar mais. Espere o aviso de término; não rode o opencode de novo nem passe ao `rthk:developer` enquanto ele roda. O resultado também fica em `.rethinking/plan/tarefa-<id>.resultado.json`. O opencode trabalha numa git worktree (`.rethinking/wt/<id>`, branch `rthk/tarefa-<id>`), nunca na árvore principal.
 3. Leia o JSON de saída:
    - `fallback: false`: veja `files`. Só os arquivos permitidos? Rode `... opencode.mjs --apply <id>` (aplica o patch) e depois o tester. Fora do escopo: `--discard <id>`.
-   - `fallback: true` (429, limite, erro, timeout, resposta vazia, resposta sem uso de ferramenta) ou `--apply` com `ok: false`: passe a mesma tarefa ao `rthk:developer`, sem pedir ao usuário, e anote um ruling com o motivo.
+   - `fallback: true` (429, limite, erro, timeout, resposta vazia, resposta sem uso de ferramenta) ou `--apply` com `ok: false`: passe a mesma tarefa ao `rthk:developer`, sem pedir ao usuário, e anote um ruling com o motivo. Antes do fallback, rode `... opencode.mjs --discard <id>` (também quando o status for `perdido`/`ilegivel` ou o fallback disser que worktree, branch ou patch já existe): o patch fica guardado em `.rethinking/plan/arquivo/`.
    - `--apply` com `aviso` (tarefa sem a linha `arquivos:`, ou sobra de worktree ou branch): o patch foi aplicado; confira o `git diff`.
+   - `--discard` com `ok: true`: worktree e branch removidos; o patch é movido para `.rethinking/plan/arquivo/tarefa-<id>.patch` (com sufixo de data se já existir).
    - `--discard` com `ok: false`: sobrou worktree ou branch (`leftovers`); o patch fica guardado.
 4. O opencode não conta nos 2 subagentes em paralelo, mas dois no mesmo arquivo nunca rodam juntos. Ele não passa pelo guarda de gitflow: o prompt proíbe commit, push e apagar arquivos, e o `git diff` do passo 7 confere.
 5. O hook `scripts/sync.mjs` lembra de tudo isso depois de cada chamada e cobra a atualização do `mission.json`.
@@ -31,7 +32,7 @@ A worktree do opencode não tem o plugin: com lente, copie o corpo da skill (sem
 Rode `... opencode.mjs --status <id>` antes de qualquer outra coisa:
 - `running`: ainda trabalha. Espere.
 - `done` com `fallback: false`: siga o passo 3 normalmente (`files`, `--apply`).
-- `done` com `fallback: true`, `perdido` (o processo morreu sem gravar) ou `ilegivel`: passe a tarefa ao `rthk:developer` e anote o ruling.
+- `done` com `fallback: true`, `perdido` (o processo morreu sem gravar) ou `ilegivel`: rode `... opencode.mjs --discard <id>` (o patch fica guardado em `.rethinking/plan/arquivo/`), passe a tarefa ao `rthk:developer` e anote o ruling.
 - `none`: não rodou.
 
 Se o Bash cortar o comando, o script mata o opencode, descarta a worktree e grava `fallback: true` ("interrompido").

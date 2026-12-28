@@ -288,3 +288,24 @@ describe('opencode: comando em várias linhas e heredoc', () => {
     assert.match(ctx(run('node x/scripts/opencode.mjs \\\n  --apply 1')), aplicado)
   })
 })
+
+describe('opencode: --discard antes do fallback ao developer', () => {
+  const run = (command, stdout) => ctx(handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout }, cwd: project(mission()) }))
+  const antesDoDeveloper = (out) => {
+    assert.match(out, /--discard 1/)
+    assert.match(out, /plan\/arquivo/)
+    assert.match(out, /rthk:developer/)
+    assert.ok(out.indexOf('--discard 1') < out.indexOf('rthk:developer'), out)
+  }
+  test('apply com ok:false manda rodar --discard antes do developer', () => {
+    antesDoDeveloper(run('node x/scripts/opencode.mjs --apply 1', JSON.stringify({ ok: false, id: '1', reason: 'não aplica' })))
+  })
+  test('status perdido ou ilegível manda rodar --discard antes do developer', () => {
+    for (const st of ['perdido', 'ilegivel']) {
+      antesDoDeveloper(run('node x/scripts/opencode.mjs --status 1', JSON.stringify({ status: st, id: '1', fallback: true, reason: 'x' })))
+    }
+  })
+  test('fallback com "já existe" manda rodar --discard antes do developer', () => {
+    antesDoDeveloper(run('node x/scripts/opencode.mjs .rethinking/plan/tarefa-1.md', JSON.stringify({ ok: false, fallback: true, id: '1', reason: 'worktree da tarefa 1 já existe' })))
+  })
+})

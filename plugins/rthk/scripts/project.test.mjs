@@ -844,6 +844,53 @@ describe('project.mjs: delegação', () => {
     ])
   })
 
+  /** Missão da d1 com a tarefa 1 `done`, uma aprovação e uma decisão. */
+  const missaoAndada = (d) => ({
+    ...gerarMissao(d),
+    approvals: [{ id: 'paralelo', action: 'rodar em paralelo', decision: 'approved' }],
+    rulings: [{ id: 'r1', text: 'usar a rota antiga' }],
+  })
+  const comTarefaDone = () => {
+    const d = comDelegacao()
+    spec(d)
+    const m = missaoAndada(d)
+    m.tasks[0].state = 'done'
+    m.tasks[1].state = 'running'
+    return [d, m]
+  }
+  const preservada = (nova, antiga) => {
+    assert.deepEqual(nova.tasks.map((t) => t.state), ['done', 'pending'])
+    assert.deepEqual(nova.approvals, antiga.approvals)
+    assert.deepEqual(nova.rulings, antiga.rulings)
+  }
+
+  test('T15: retomar mantém done de mesmo id e título, approvals e rulings', () => {
+    const [d, m] = comTarefaDone()
+    writeFileSync(missionFile(d), JSON.stringify(m))
+
+    preservada(gerarMissao(d), m)
+  })
+
+  test('T15: retomar lê a missão da delegação em missions/ quando mission.json não existe', () => {
+    const [d, m] = comTarefaDone()
+    missaoEmDisco(d, JSON.stringify(m))
+
+    preservada(gerarMissao(d), m)
+  })
+
+  test('T15: tarefa done com título diferente volta a pending e avisa no stderr', () => {
+    const [d, m] = comTarefaDone()
+    writeFileSync(missionFile(d), JSON.stringify(m))
+    const file = join(d, SPEC)
+    writeFileSync(file, readFileSync(file, 'utf8').replace('Passo 1.', 'Passo trocado.'))
+
+    const r = pedirMissao(d)
+
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout).tasks.map((t) => t.state), ['pending', 'pending'])
+    assert.match(r.stderr, /tarefa 1\b/i)
+  })
+
   test('lista numerada antes de "## Tarefas" não burla a conferência de escopo', () => {
     const d = comDelegacao()
     const file = spec(d, { tasks: [{ files: 'docs/nota.md' }] })
@@ -897,5 +944,41 @@ describe('project.mjs: delegação', () => {
 
     assert.deepEqual(retrato(d).map(([nome]) => nome), antes)
     assert.deepEqual(delegacao(d), original)
+  })
+
+  test('título com prefixo [lente] mantém done e approvals quando o resto é igual', () => {
+    const [d, m] = comTarefaDone()
+    writeFileSync(missionFile(d), JSON.stringify(m))
+    const file = join(d, SPEC)
+    writeFileSync(file, readFileSync(file, 'utf8').replace('1. Passo 1.', '1. [backend] Passo 1.'))
+
+    const nova = gerarMissao(d)
+
+    assert.equal(nova.tasks[0].state, 'done')
+    assert.deepEqual(nova.approvals, m.approvals)
+  })
+
+  test('tarefa removida do plano descarta approvals anteriores', () => {
+    const d = comDelegacao()
+    spec(d, { tasks: tarefas(3) })
+    const m = missaoAndada(d)
+    writeFileSync(missionFile(d), JSON.stringify(m))
+    spec(d, { tasks: tarefas(2) })
+
+    assert.deepEqual(gerarMissao(d).approvals, [])
+  })
+
+  test('título trocado ou tarefa nova descarta approvals anteriores', () => {
+    for (const caso of ['nova', 'título']) {
+      const [d, m] = comTarefaDone()
+      writeFileSync(missionFile(d), JSON.stringify(m))
+      const file = join(d, SPEC)
+      let texto = readFileSync(file, 'utf8')
+      if (caso === 'nova') texto += '- [ ] 3. Passo 3. — arquivos: src/api/pedidos3.js — depende de: nada — entrega: passo\n'
+      else texto = texto.replace('Passo 1.', 'Passo trocado.')
+      writeFileSync(file, texto)
+
+      assert.deepEqual(gerarMissao(d).approvals, [], caso)
+    }
   })
 })

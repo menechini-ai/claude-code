@@ -49,6 +49,20 @@ describe('checkWorktrees', () => {
     writeResult(cwd, '9', { status: 'running', pid: 999999999 })
     assert.equal(checkWorktrees(cwd).ok, false)
   })
+  test('T16: worktree com registro de integração pendente não é órfã', () => {
+    const cwd = tmp()
+    wt(cwd, '4')
+    mkdirSync(join(cwd, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(join(cwd, '.rethinking', 'plan', 'tarefa-4.wt.json'), JSON.stringify({ id: '4', goal: 'g', files: ['a.js'], base: 'abc', branch: 'feature/x', at: 1 }))
+    const so = checkWorktrees(cwd)
+    assert.equal(so.ok, true, so.detail)
+    assert.doesNotMatch(so.detail, /órfã/)
+
+    wt(cwd, '5')
+    const comOrfa = checkWorktrees(cwd)
+    assert.equal(comOrfa.ok, false)
+    assert.match(comOrfa.detail, /órfã\(s\): 5 /)
+  })
 })
 
 describe('checkMissionBranch', () => {

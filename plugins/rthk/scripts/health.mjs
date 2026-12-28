@@ -22,7 +22,7 @@ const jsonFile = (file) => {
   }
 }
 
-/** Worktrees em `.rethinking/wt/` sem tarefa viva (processo morto, resultado ausente ou já terminado). */
+/** Worktrees em `.rethinking/wt/` sem tarefa viva (processo morto, resultado ausente ou já terminado) e sem registro de integração pendente. */
 export function checkWorktrees(cwd, { isAlive = alive } = {}) {
   const wtDir = join(cwd, '.rethinking', 'wt')
   if (!existsSync(wtDir)) return { ok: true, detail: 'nenhuma worktree pendente' }
@@ -34,6 +34,7 @@ export function checkWorktrees(cwd, { isAlive = alive } = {}) {
   }
   if (!entries.length) return { ok: true, detail: 'nenhuma worktree pendente' }
   const active = []
+  const pending = []
   const orphans = []
   for (const id of entries) {
     const resultFile = join(cwd, '.rethinking', 'plan', `tarefa-${id}.resultado.json`)
@@ -43,7 +44,9 @@ export function checkWorktrees(cwd, { isAlive = alive } = {}) {
         result = JSON.parse(readFileSync(resultFile, 'utf8'))
       } catch {}
     }
+    const recordFile = join(cwd, '.rethinking', 'plan', `tarefa-${id}.wt.json`)
     if (result?.status === 'running' && isAlive(result.pid)) active.push(id)
+    else if (existsSync(recordFile)) pending.push(id)
     else orphans.push(id)
   }
   if (orphans.length) {
@@ -52,7 +55,10 @@ export function checkWorktrees(cwd, { isAlive = alive } = {}) {
       detail: `worktree(s) órfã(s): ${orphans.join(', ')} — descarte com opencode.mjs --discard <id> e git worktree prune`,
     }
   }
-  return { ok: true, detail: `worktree(s) ativa(s): ${active.join(', ')}` }
+  const partes = []
+  if (active.length) partes.push(`worktree(s) ativa(s): ${active.join(', ')}`)
+  if (pending.length) partes.push(`worktree(s) com integração pendente: ${pending.join(', ')}`)
+  return { ok: true, detail: partes.join('; ') }
 }
 
 /** Compara a branch da spec mais nova com a branch atual. */

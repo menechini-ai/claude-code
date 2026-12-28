@@ -104,3 +104,109 @@ test('a subagent may read the policy and write other .claude files, and the lead
   expect(projectDenial(undefined, 'Write', { file_path: '/proj/.claude/rthk.json' })).toBe(undefined)
   expect(projectDenial(undefined, 'Bash', { command: `${SCRIPT} delegar` })).toBe(undefined)
 })
+
+test('a subagent cannot create, collect or integrate a task, only the lead', async () => {
+  const script = 'node /plugins/rthk/scripts/integrate.mjs'
+  const write = [
+    `${script} criar 1 --arquivos src/a.js`,
+    `${script} coletar 1`,
+    `${script} integrar 1 --verificar "npm test" --mensagem "feat: a"`,
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/integrate.mjs" integrar 1',
+  ]
+  for (const command of write) {
+    expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+    expect([command, projectDenial(undefined, 'Bash', { command })]).toEqual([command, undefined])
+  }
+  for (const command of [`${script} fila`, 'grep criar /plugins/rthk/scripts/integrate.mjs']) {
+    expect([command, projectDenial('a1', 'Bash', { command })]).toEqual([command, undefined])
+  }
+})
+
+test('a subagent cannot run integrate or opencode through cd, quotes or a variable subcommand', async () => {
+  const scripts = '/plugins/rthk/scripts'
+  const write = [
+    `cd ${scripts} && node integrate.mjs criar 1 --arquivos src/a.js`,
+    `node ${scripts}/integrate.mjs "int"egrar 1`,
+    `node ${scripts}/integrate.mjs 'coletar' 1`,
+    'S=integrar; node /plugins/rthk/scripts/integrate.mjs $S 1',
+    `cd ${scripts} && node opencode.mjs --apply 1`,
+    `node ${scripts}/opencode.mjs --discard 1`,
+    `node ${scripts}/opencode.mjs "--""discard" 1`,
+    'F=--discard; node /plugins/rthk/scripts/opencode.mjs $F 1',
+  ]
+  const free = [
+    `cd ${scripts} && node integrate.mjs fila`,
+    `cd ${scripts} && node opencode.mjs --status 1`,
+    `grep --apply /plugins/rthk/scripts/opencode.mjs`,
+  ]
+  for (const command of write) {
+    expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+    expect([command, projectDenial(undefined, 'Bash', { command })]).toEqual([command, undefined])
+  }
+  for (const command of free) {
+    expect([command, projectDenial('a1', 'Bash', { command })]).toEqual([command, undefined])
+  }
+})
+
+test('a subagent cannot hide a node write behind a shell wrapper or metacharacter', async () => {
+  const scripts = '/plugins/rthk/scripts'
+  const wrappers: ((cmd: string) => string)[] = [
+    (cmd) => `bash -c '${cmd}'`,
+    (cmd) => `eval "${cmd}"`,
+    (cmd) => `timeout 60 ${cmd}`,
+    (cmd) => `nice -n 5 ${cmd}`,
+    (cmd) => `sudo -u bob ${cmd}`,
+    (cmd) => `if true; then ${cmd}; fi`,
+    (cmd) => `{ ${cmd}; }`,
+    (cmd) => `! ${cmd}`,
+    (cmd) => `\`${cmd}\``,
+    (cmd) => `>/tmp/o ${cmd}`,
+    (cmd) => `2>&1 ${cmd}`,
+  ]
+  const writes = [
+    `node ${scripts}/integrate.mjs integrar 1`,
+    `node ${scripts}/opencode.mjs --apply 1`,
+    `node ${scripts}/project.mjs init --nome x`,
+  ]
+  for (const wrap of wrappers) {
+    for (const write of writes) {
+      const command = wrap(write)
+      expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+      expect([command, projectDenial(undefined, 'Bash', { command })]).toEqual([command, undefined])
+    }
+  }
+})
+
+test('the conservative text rule frees only fila, --status, check and test', async () => {
+  const scripts = '/plugins/rthk/scripts'
+  const refused = [
+    `node ${scripts}/integrate.mjs --status 1`,
+    `bash -c 'node ${scripts}/integrate.mjs criar 1'`,
+    `eval "node ${scripts}/integrate.mjs integrar 1"`,
+    `node ${scripts}/opencode.mjs --discard 1`,
+    `node ${scripts}/opencode.mjs --apply=1`,
+    `node ${scripts}/opencode.mjs`,
+    `node ${scripts}/project.mjs init --nome x`,
+    `node ${scripts}/project.mjs delegar 1`,
+    `bash -c 'node ${scripts}/project.mjs objetivo x'`,
+  ]
+  const free = [
+    `cd ${scripts} && node integrate.mjs fila`,
+    `bash -c 'node ${scripts}/integrate.mjs fila'`,
+    `eval "node ${scripts}/opencode.mjs --status 1"`,
+    `timeout 60 node ${scripts}/project.mjs mostrar`,
+    `node --check ${scripts}/integrate.mjs`,
+    `node --check ${scripts}/opencode.mjs`,
+    `node --check ${scripts}/project.mjs`,
+    `node --test ${scripts}/integrate.test.mjs`,
+    `node --test ${scripts}/opencode.test.mjs`,
+    `node --test ${scripts}/project.test.mjs`,
+  ]
+  for (const command of refused) {
+    expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+    expect([command, projectDenial(undefined, 'Bash', { command })]).toEqual([command, undefined])
+  }
+  for (const command of free) {
+    expect([command, projectDenial('a1', 'Bash', { command })]).toEqual([command, undefined])
+  }
+})

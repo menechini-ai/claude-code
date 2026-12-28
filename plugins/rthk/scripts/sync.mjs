@@ -135,6 +135,7 @@ function jsonLines(response) {
 /** Frase sobre o resultado `r` de uma invocação; `pending` diz se o lead precisa atualizar a missão. */
 function reportOpencode({ mode, id }, r, background) {
   const status = `node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --status ${id}`
+  const descartar = `Rode node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --discard ${id} antes de passar a tarefa ao rthk:developer; o patch fica guardado em .rethinking/plan/arquivo/.`
   const aviso = r?.aviso ? ` Aviso: ${r.aviso}.` : ''
   // Em segundo plano o Bash devolve só "iniciado": o opencode ainda roda, então não há resultado nem pendência.
   if (mode === 'run' && background) {
@@ -144,19 +145,22 @@ function reportOpencode({ mode, id }, r, background) {
     const st = r?.status
     if (st === 'running') return { text: `o opencode ainda está rodando a tarefa ${id}. Espere; não passe ao rthk:developer.` }
     if (st === 'none') return { text: `não há resultado do opencode para a tarefa ${id}. Ele não rodou: rode opencode.mjs ou passe ao rthk:developer.` }
-    if (r?.fallback) return { text: `o opencode não entregou a tarefa ${id} (${r.reason ?? st}). Passe agora ao rthk:developer, registre o ruling e atualize o mission.json.` }
+    if (r?.fallback) return { text: `o opencode não entregou a tarefa ${id} (${r.reason ?? st}). ${descartar} Registre o ruling e atualize o mission.json.` }
   }
   if (!r && mode !== 'run' && mode !== 'status') {
     return { pending: true, text: `não há resultado legível do --${mode} da tarefa ${id}: confira o git diff e rode ${status}.` }
   }
   if (mode === 'apply') {
-    return { pending: true, text: r.ok ? `tarefa ${id}: O patch foi aplicado na árvore principal: rode o tester e confira o git diff.${aviso}` : `tarefa ${id}: O apply falhou (${r.reason ?? 'saída ilegível'}): passe a tarefa ao rthk:developer.${aviso}` }
+    return { pending: true, text: r.ok ? `tarefa ${id}: O patch foi aplicado na árvore principal: rode o tester e confira o git diff.${aviso}` : `tarefa ${id}: O apply falhou (${r.reason ?? 'saída ilegível'}): ${descartar}${aviso}` }
   }
   if (mode === 'discard') {
     return { pending: true, text: r.ok ? `tarefa ${id}: worktree e patch descartados.${aviso}` : `tarefa ${id}: O --discard falhou (${r.reason ?? 'saída ilegível'}).${aviso}` }
   }
   if (!r) return { pending: true, text: `a saída do opencode não é o JSON esperado (provável corte pelo timeout do Bash). Antes de refazer, rode ${status}: se ele ainda roda, espere; se terminou, use o resultado; só com "fallback: true" ou "perdido" passe a tarefa ao rthk:developer.` }
-  if (r.fallback) return { pending: true, text: `o opencode falhou (${r.reason}). Passe esta tarefa agora ao agente rthk:developer (Claude), com o mesmo arquivo de tarefa, e registre o ruling "opencode falhou: ${r.reason}".` }
+  if (r.fallback) {
+    const antes = /já existe/i.test(String(r.reason ?? '')) ? ` ${descartar}` : ''
+    return { pending: true, text: `o opencode falhou (${r.reason}).${antes} Passe esta tarefa agora ao agente rthk:developer (Claude), com o mesmo arquivo de tarefa, e registre o ruling "opencode falhou: ${r.reason}".` }
+  }
   return { pending: true, text: `o opencode terminou a tarefa ${r.id} numa worktree (${(r.files ?? []).join(', ') || 'nenhum arquivo'}). Confira se são só os arquivos permitidos; se estiver certo, rode node "\${CLAUDE_PLUGIN_ROOT}/scripts/opencode.mjs" --apply ${r.id}, senão --discard ${r.id} e passe a tarefa ao rthk:developer.${aviso}` }
 }
 const subagentType = (input) => String(input.tool_input?.subagent_type ?? '')
