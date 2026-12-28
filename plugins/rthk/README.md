@@ -104,7 +104,7 @@ node plugins/rthk/scripts/project.mjs delegacao-estado d1 verifying   # ou block
 | `research` | pesquisa e produto | não |
 | `infrastructure` | CI, deploy, nuvem, confiabilidade | sim |
 
-Para o owner que escreve código, o arquivo em `arquivos:` precisa estar nas lentes do owner em `registry.json` e, se a delegação tiver `--escopo`, também no `--escopo`. O escopo é conferido só nos `arquivos:` declarados na spec, ao gerar a missão; a escrita em si não é conferida. `arquivos:` separa por vírgula. O `missionId` da delegação só é preenchido por `init --importar` (vale a missão mais nova). Uma nova tentativa da mesma delegação gera o mesmo `goal`, então o painel pode mostrar resultados do opencode da tentativa anterior (limitação conhecida).
+Para o owner que escreve código, o arquivo em `arquivos:` precisa estar nas lentes do owner em `registry.json` e, se a delegação tiver `--escopo`, também no `--escopo`. Os caminhos das lentes em `registry.json` são ajustados por `owners.<nome>.add` e `owners.<nome>.remove` do `.claude/rthk.json` (`add` só vale com aprovação). O escopo é conferido só nos `arquivos:` declarados na spec, ao gerar a missão; a escrita em si não é conferida. `arquivos:` separa por vírgula; um caminho com espaço (ou um item com `;`) é recusado. O `missionId` da delegação só é preenchido por `init --importar` (vale a missão mais nova). Uma nova tentativa da mesma delegação gera o mesmo `goal`, então o painel pode mostrar resultados do opencode da tentativa anterior (limitação conhecida).
 
 ### Política (`.claude/rthk.json`)
 
