@@ -60,3 +60,16 @@ describe('schedule', () => {
     assert.deepEqual(agendar(tasks).ready, ['3', '2', '10'])
   })
 })
+
+describe('schedule: normalização de caminhos', () => {
+  test('trata ./, // e \\ como o mesmo arquivo na interseção e no registro', () => {
+    const r = agendar([tarefa('1', ['./src/a.js']), tarefa('2', ['src//a.js']), tarefa('3', ['src\\a.js'])])
+    assert.deepEqual(r.ready, ['1'])
+    assert.match(motivo(r, '2'), /arquivo.*comum/i)
+    assert.match(motivo(r, '3'), /arquivo.*comum/i)
+
+    const comRegistro = agendar([tarefa('1', ['./src/a.js'])], { records: [{ id: '9', files: ['src/a.js'] }] })
+    assert.deepEqual(comRegistro.ready, [])
+    assert.match(motivo(comRegistro, '1'), /arquivo.*comum/i)
+  })
+})

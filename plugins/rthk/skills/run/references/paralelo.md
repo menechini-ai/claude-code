@@ -45,6 +45,8 @@ Devolve `{ ok, id, files, patch }`. O patch é o diff contra a base da worktree 
 node "${CLAUDE_PLUGIN_ROOT}/scripts/integrate.mjs" integrar <id> --verificar "<cmd>" [--verificar "<cmd>"] --mensagem "<m>"
 ```
 
+Rode esse comando com `timeout: 600000` no Bash: o padrão de 120 s corta a verificação, que tem teto de 600 s.
+
 Sob trava `.rethinking/integracao`, uma integração por vez. O script:
 
 1. Confere a branch (a mesma do registro) e que ela não é protegida; confere os arquivos permitidos (do registro; sem ele, da linha `arquivos:` de `tarefa-<id>.md`; sem lista, recusa) e que estão sem mudança local.
@@ -62,6 +64,6 @@ Só depois de `integrar` com `ok: true`. O mod recusa `mission.json` com tarefa 
 ## Fila e recusas
 
 - `node "${CLAUDE_PLUGIN_ROOT}/scripts/integrate.mjs" fila` lista os registros pendentes com `patch: true|false`. O `/rthk:integrate` mostra a fila e integra uma tarefa por vez.
-- Falha ou recusa preserva worktree e patch; mostre o motivo e o próximo comando (o `patch` devolvido serve para `git apply` ou para tentar `integrar` de novo).
+- Falha ou recusa preserva worktree e patch; mostre o motivo e o `proximo` devolvido (traz `git apply -R <patch>` quando o patch já está aplicado e como descartar com `opencode.mjs --discard <id>`).
 - Worktree com registro pendente não é órfã para `checklist.mjs --requisitos` nem para o `/rthk:doctor`.
 - `integrate.mjs` não está em `allowed-tools`: o pedido de permissão mostra o comando de verificação.

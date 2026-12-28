@@ -42,8 +42,12 @@ const safeLine = (line) =>
   line
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/((?:token|secret|password|passwd|api[_-]?key|authorization)\s*[=:]\s*)(?:bearer\s+)?["']?[^\s"']+/gi, '$1***')
-    .replace(/\b(?:gh[pousr]_|sk-|AKIA)[A-Za-z0-9_-]{12,}/g, '***')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/@]+/gi, '$1***')
+    .replace(/(^|\s)((?:-u|--user)(?:\s+|=))[^\s:@]+:[^\s]+/gi, '$1$2***')
+    .replace(/([A-Za-z0-9_.-]*(?:secret|token|password|passwd|key|authorization)[A-Za-z0-9_.-]*\s*["']?\s*[=:]\s*)(?:(?:bearer|basic)\s+)?["']?[^\s"']+/gi, '$1***')
+    .replace(/((?:^|\s)--?(?:password|passwd|token|secret|api[_-]?key|key)[ \t]+)["']?[^\s"']+/gi, '$1***')
+    .replace(/\b(?:bearer|basic)\s+[^\s"']+/gi, '***')
+    .replace(/\b(?:github_pat_|gh[pousr]_|sk-|AKIA)[A-Za-z0-9_-]{12,}/g, '***')
     .slice(0, 120)
 
 function toolLine(ev) {
@@ -248,11 +252,19 @@ const FILES_LINE = /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?arquivos(?:[ \t]+permitidos)
 // `**` de negrito em volta da entrada; o de glob (`src/**`, `**/a.js`) fica.
 const BOLD = /^\*\*(?=[^/*])|(?<=[^/*])\*\*$/g
 
+/** Caminho comparável: barras normais, sem `./` inicial, sem `//` nem `\`. */
+export const normalizePath = (p) =>
+  String(p)
+    .replace(/\\/g, '/')
+    .replace(/\/{2,}/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\/\.\//g, '/')
+
 /** Arquivos da linha `arquivos:` da tarefa. Sem a linha, null; linha vazia, []. */
 export function allowedFiles(text) {
   const line = FILES_LINE.exec(text)
   if (!line) return null
-  return line[1].split(',').map((f) => f.replaceAll('`', '').trim().replace(BOLD, '').replace(/^\.\//, '')).filter(Boolean)
+  return line[1].split(',').map((f) => normalizePath(f.replaceAll('`', '').trim().replace(BOLD, ''))).filter(Boolean)
 }
 
 /** Os arquivos fora da lista. Só entrada com `*` é glob; as outras exigem o caminho exato. */
@@ -314,14 +326,22 @@ export function pickAgent(text, flag) {
   return listAgents().includes(name) ? name : DEFAULT_AGENT
 }
 
+const missionGoal = (root) => {
+  try {
+    return JSON.parse(readFileSync(join(root, '.rethinking', 'mission.json'), 'utf8')).goal ?? ''
+  } catch {
+    return ''
+  }
+}
+
 export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode' }) {
+  const task = readFileSync(file, 'utf8')
   let wt
   try {
-    wt = createWorktree(root, id)
+    wt = createWorktree(root, id, { goal: missionGoal(root), files: allowedFiles(task) ?? [] })
   } catch (e) {
     return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id, log: [] }
   }
-  const task = readFileSync(file, 'utf8')
   let name
   try {
     name = pickAgent(task, agent)

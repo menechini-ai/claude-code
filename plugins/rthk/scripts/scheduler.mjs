@@ -9,9 +9,14 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import { globToRegex, specTasks } from './dispatch.mjs'
+import { normalizePath } from './opencode.mjs'
 import { rethinkingDir } from './root.mjs'
 
-const covers = (glob, file) => glob === file || (glob.includes('*') && globToRegex(glob).test(file))
+const covers = (glob, file) => {
+  const g = normalizePath(glob)
+  const f = normalizePath(file)
+  return g === f || (g.includes('*') && globToRegex(g).test(f))
+}
 const overlap = (a, b) => a.some((x) => b.some((y) => covers(x, y) || covers(y, x)))
 
 /** Tamanho da maior cadeia de tarefas que dependem, direta ou indiretamente, de `id`. */

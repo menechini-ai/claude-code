@@ -945,4 +945,30 @@ describe('project.mjs: delegação', () => {
     assert.deepEqual(retrato(d).map(([nome]) => nome), antes)
     assert.deepEqual(delegacao(d), original)
   })
+
+  test('título com prefixo [lente] mantém done e approvals quando o resto é igual', () => {
+    const [d, m] = comTarefaDone()
+    writeFileSync(missionFile(d), JSON.stringify(m))
+    const file = join(d, SPEC)
+    writeFileSync(file, readFileSync(file, 'utf8').replace('1. Passo 1.', '1. [backend] Passo 1.'))
+
+    const nova = gerarMissao(d)
+
+    assert.equal(nova.tasks[0].state, 'done')
+    assert.deepEqual(nova.approvals, m.approvals)
+  })
+
+  test('título trocado ou tarefa nova descarta approvals anteriores', () => {
+    for (const caso of ['nova', 'título']) {
+      const [d, m] = comTarefaDone()
+      writeFileSync(missionFile(d), JSON.stringify(m))
+      const file = join(d, SPEC)
+      let texto = readFileSync(file, 'utf8')
+      if (caso === 'nova') texto += '- [ ] 3. Passo 3. — arquivos: src/api/pedidos3.js — depende de: nada — entrega: passo\n'
+      else texto = texto.replace('Passo 1.', 'Passo trocado.')
+      writeFileSync(file, texto)
+
+      assert.deepEqual(gerarMissao(d).approvals, [], caso)
+    }
+  })
 })

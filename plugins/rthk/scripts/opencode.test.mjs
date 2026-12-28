@@ -444,3 +444,34 @@ describe('T18: log do que o opencode fez', () => {
     assert.deepEqual(spawn.log, [])
   })
 })
+
+describe('T18: máscara de segredos com sufixo, flags e URLs', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  test('cobre sufixo, --password, -u, userinfo, JSON, Basic/Bearer e github_pat_', () => {
+    const shell = (command) => toolEv('shell', { command })
+    const stdout = [
+      shell('AWS_SECRET_ACCESS_KEY=abc123def env'),
+      shell('app --password hunter2'),
+      shell('curl -u bob:hunter2 https://x'),
+      shell('psql postgres://bob:hunter2@h'),
+      shell('echo {"token":"abc123"}'),
+      shell('curl -H "Authorization: Basic dXNlcjpwYXNz" https://x'),
+      shell('echo Bearer tok123456'),
+      shell('echo github_pat_abcdefghijklmnop'),
+      textEv('feito'),
+    ].join('')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    const log = r.log.join('\n')
+    for (const segredo of ['abc123def', 'hunter2', 'abc123', 'dXNlcjpwYXNz', 'tok123456', 'github_pat_abcdefghijklmnop']) {
+      assert.doesNotMatch(log, new RegExp(segredo))
+    }
+    assert.match(log, /AWS_SECRET_ACCESS_KEY=\*\*\*/)
+    assert.match(log, /--password \*\*\*/)
+    assert.match(log, /-u \*\*\*/)
+    assert.match(log, /bob:\*\*\*@h/)
+    assert.match(log, /\{"token":\*\*\*"/)
+    assert.match(log, /Authorization: \*\*\*/)
+    assert.match(log, /shell echo \*\*\*/)
+  })
+})

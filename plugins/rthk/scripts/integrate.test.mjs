@@ -227,3 +227,110 @@ describe('integrate.mjs integrar', () => {
     intacto(d, antes)
   })
 })
+
+import { chmodSync } from 'node:fs'
+import { delegate } from './opencode.mjs'
+
+describe('integrate.mjs: correções de revisão', () => {
+  const pronta = (escritas = { 'a.txt': 'mudou\n' }) => {
+    const d = repo()
+    coletada(d, '1', 'a.txt', escritas)
+    return [d, git(d, 'rev-parse', 'HEAD')]
+  }
+  const intacto = (d, antes) => {
+    assert.equal(git(d, 'rev-parse', 'HEAD'), antes)
+    assert.equal(ler(d, 'a.txt'), 'um\n')
+    assert.equal(existsSync(patch(d, '1')), true)
+    assert.equal(existsSync(wt(d, '1')), true)
+  }
+  test('T-R5: recusa se a verificação trocar a branch ou mudar o HEAD, sem commitar', () => {
+    const [d, antes] = pronta()
+    const r = integrar(d, '1', 'git checkout -q -b outra')
+    assert.equal(r.ok, false)
+    assert.equal(git(d, 'rev-parse', '--abbrev-ref', 'HEAD'), 'outra')
+    assert.equal(git(d, 'rev-parse', 'HEAD'), antes)
+
+    const [d2, antes2] = pronta()
+    const r2 = integrar(d2, '1', 'git commit -q -am desvio')
+    assert.equal(r2.ok, false)
+    assert.equal(git(d2, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feature/x')
+    assert.notEqual(git(d2, 'rev-parse', 'HEAD'), antes2)
+    assert.equal(git(d2, 'log', '-1', '--format=%s'), 'desvio')
+  })
+
+  test('recusa git push com opções antes do subcomando (tokenizador)', () => {
+    for (const cmd of ['git -C . push origin HEAD', 'git -c a.b=c push origin HEAD']) {
+      const [d, antes] = pronta()
+      const r = integrar(d, '1', `touch rodou.txt && ${cmd}`)
+      assert.equal(r.ok, false, cmd)
+      assert.match(r.reason, /push/)
+      assert.equal(existsSync(join(d, 'rodou.txt')), false, cmd)
+      intacto(d, antes)
+    }
+  })
+
+  test('normaliza ./ // e \\ em criar, na interseção e nos arquivos sem commit', () => {
+    const d = repo()
+    mkdirSync(join(d, 'src'))
+    gravar(d, 'src/c.js', 'c\n')
+    commitar(d, 'src')
+    const r = criar(d, '1', './src\\c.js')
+    assert.equal(r.ok, true, r.reason)
+    assert.deepEqual(JSON.parse(readFileSync(registro(d, '1'), 'utf8')).files, ['src/c.js'])
+    const r2 = criar(d, '2', 'src//c.js')
+    assert.equal(r2.ok, false)
+    assert.match(r2.reason, /comum/)
+
+    const d2 = repo()
+    gravar(d2, 'a.txt', 'sem commit\n')
+    const r3 = criar(d2, '1', './a.txt')
+    assert.equal(r3.ok, false)
+    assert.match(r3.reason, /sem commit/)
+  })
+
+  test('recusa arquivo sem commit com acento (sujos com -z)', () => {
+    const d = repo()
+    git(d, 'config', 'core.quotepath', 'true')
+    gravar(d, 'novoç.txt', 'sem commit\n')
+    const r = criar(d, '1', 'novoç.txt')
+    assert.equal(r.ok, false)
+    assert.match(r.reason, /sem commit/)
+  })
+
+  test('delegate passa goal e arquivos ao registro e integrar funciona', async () => {
+    const d = repo()
+    const task = join(d, '.rethinking', 'plan', 'tarefa-9.md')
+    gravar(d, '.rethinking/plan/tarefa-9.md', 'faça x\narquivos: a.txt\n')
+    const bin = join(d, 'oc-fake')
+    writeFileSync(bin, '#!/bin/sh\necho mudou > a.txt\necho \'{"type":"tool_use"}\'\necho \'{"type":"text","part":{"text":"feito"}}\'\n')
+    chmodSync(bin, 0o755)
+
+    const del = await delegate({ file: task, id: '9', root: d, bin })
+    assert.equal(del.fallback, false, del.reason)
+    const rec = JSON.parse(readFileSync(registro(d, '9'), 'utf8'))
+    assert.equal(rec.goal, GOAL)
+    assert.deepEqual(rec.files, ['a.txt'])
+
+    const r = integrar(d, '9')
+    assert.equal(r.ok, true, r.reason)
+    assert.equal(ler(d, 'a.txt'), 'mudou\n')
+  })
+
+  test('recusas trazem proximo com git apply -R quando aplicado e --discard', () => {
+    const [d, antes] = pronta()
+    git(d, 'apply', '--binary', patch(d, '1'))
+    const r = integrar(d, '1')
+    assert.equal(r.ok, false)
+    assert.match(r.reason, /mudança local/)
+    assert.match(r.proximo, /git apply -R/)
+    assert.ok(r.proximo.includes(patch(d, '1')))
+    assert.match(r.proximo, /opencode\.mjs.*--discard 1/)
+    assert.equal(git(d, 'rev-parse', 'HEAD'), antes)
+
+    const [d2] = pronta()
+    git(d2, 'checkout', '-q', '-b', 'develop')
+    const r2 = integrar(d2, '1')
+    assert.equal(r2.ok, false)
+    assert.match(r2.proximo, /opencode\.mjs.*--discard 1/)
+  })
+})

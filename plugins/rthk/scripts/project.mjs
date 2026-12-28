@@ -518,11 +518,15 @@ function delegacaoMissao(dir, id, arquivo) {
     const agent = owner.writes ? 'developer' : owner.agents[0]
     const anterior = missaoAnterior(dir, id)
     const tarefasAnteriores = new Map((anterior?.tasks ?? []).map((t) => [t.id, t]))
+    const semPrefixo = (title) => title.replace(/^\[[^\]]*\]\s*/, '').trim()
+    let mudou = false
     const tarefasNovas = tasks.map((t) => {
       const antes = tarefasAnteriores.get(t.id)
       let state = 'pending'
+      if (!antes) mudou = true
+      else if (semPrefixo(antes.title) !== semPrefixo(t.title)) mudou = true
       if (antes?.state === 'done') {
-        if (antes.title === t.title) state = 'done'
+        if (semPrefixo(antes.title) === semPrefixo(t.title)) state = 'done'
         else console.error(`rthk: tarefa ${t.id} estava done com outro título: volta para pending`)
       }
       return { id: t.id, title: t.title, agent, state, depends: t.depends }
@@ -532,7 +536,7 @@ function delegacaoMissao(dir, id, arquivo) {
       status: 'running',
       phase: 'vermelho',
       tasks: tarefasNovas,
-      approvals: anterior?.approvals ?? [],
+      approvals: mudou ? [] : (anterior?.approvals ?? []),
       ...(anterior?.rulings && { rulings: anterior.rulings }),
       projectId: currentId(dir),
       delegationId: id,
