@@ -73,3 +73,88 @@ test('the docs agent cannot write outside Markdown and .env.example', async ($, 
   // README.md and .env.example (docs agent) plus src/a.ts (lead, no agentId): the two refusals never reached the tool.
   expect(reached).toBe(3)
 })
+
+// The limit is enforced by the mod, and what happened is kept per mission on disk.
+test('a third rthk agent is refused and the mission history records it', async ($, on) => {
+  const disk = new Map<string, string>()
+  const key = (path: string) => path.slice(path.indexOf('.rethinking'))
+  let started = 0
+  baseline(on as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: Array.from({ length: started }, (_, i) => ({ id: `a${i}`, description: 'w', type: 'rthk:developer', status: 'running' })) }) as never)
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: `a${started++}` }) as never)
+  on('tool.call', () => ({ result: 'ok', text: 'ok' }) as never)
+  on('turn.complete', () => ({ text: '' }) as never)
+  // An empty answer stands for a missing file: the mod reads it as "nothing there yet".
+  on('fs.read', ((_: unknown, e: { path: string }) => ({ value: disk.get(key(e.path)) ?? '' })) as never)
+  on('fs.write', ((_: unknown, e: { path: string; text: string }) => {
+    disk.set(key(e.path), e.text)
+    return { value: undefined }
+  }) as never)
+
+  const mission = { goal: 'Missão A', status: 'running', tasks: [], approvals: [] }
+  await $.tool.call({ tool: 'Write', file_path: '/p/.rethinking/mission.json', content: JSON.stringify(mission) } as never)
+  const spawn = () => $.agent.spawn({ prompt: 'go', description: 'Work', subagentType: 'rthk:developer', tool_use_id: 'tu' } as never)
+  await spawn()
+  await spawn()
+  const third = await spawn()
+  expect(JSON.stringify(third)).toContain('máximo 2')
+  expect(started).toBe(2)
+
+  const log = () => [...disk].find(([path]) => path.endsWith('events.jsonl'))![1].trim().split('\n').map(l => JSON.parse(l))
+  expect(log().map(e => e.type)).toEqual(['mission', 'spawn', 'spawn', 'deny'])
+
+  // What the agent ran and what it reported are both kept, for result-check.mjs to compare.
+  await $.tool.call({ tool: 'Bash', agentId: 'a0', command: 'node --test' } as never)
+  await $.turn.complete({ agentId: 'a0', answer: 'feito\n```json\n{"status":"done","files":[],"tests":[],"unverified":[]}\n```' } as never)
+  expect(log().find(e => e.type === 'command')).toMatchObject({ id: 'a0', command: 'node --test', ok: true })
+  const saved = JSON.parse([...disk].find(([path]) => path.endsWith('resultados/a0.json'))![1])
+  expect(saved.agent).toBe('rthk:developer')
+  expect(saved.result.status).toBe('done')
+})
+
+test('a task waits for its dependency and the mission stops at its budget', async ($, on) => {
+  const disk = new Map<string, string>([
+    ['.rethinking/mission.json', JSON.stringify({ goal: 'g', status: 'running', tasks: [{ id: '1', state: 'running' }, { id: '2', state: 'pending', depends: ['1'] }] })],
+    ['.rethinking/budget.json', JSON.stringify({ goal: 'g', despachos: 1, teto: 1 })],
+    ['.rethinking/missions/current.json', JSON.stringify({ id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] })],
+  ])
+  const key = (path: string) => path.slice(path.indexOf('.rethinking'))
+  let started = 0
+  baseline(on as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('fs.read', (($: unknown, e: { path: string }) => ({ value: disk.get(key(e.path)) ?? '' })) as never)
+  on('fs.write', (($: unknown, e: { path: string; text: string }) => {
+    disk.set(key(e.path), e.text)
+    return { value: undefined }
+  }) as never)
+  on('agent.spawn', (() => ({ model: 'claude-haiku-5-5', agentId: `x${++started}` })) as never)
+
+  const spawn = (description: string) => $.agent.spawn({ prompt: 'go', description, subagentType: 'rthk:developer', tool_use_id: description } as never)
+  expect(JSON.stringify(await spawn('#2 depois'))).toContain('depende de #1')
+  await spawn('#1 primeiro')
+  expect(JSON.stringify(await spawn('#1 de novo'))).toContain('orçamento da missão estourado')
+  expect(started).toBe(1)
+})
+
+test('a read-only agent cannot write through Bash', async ($, on) => {
+  let reached = 0
+  baseline(on as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 't1' }) as never)
+  on('tool.call', () => {
+    reached++
+    return { result: 'ok', text: 'ok' }
+  })
+
+  await $.agent.spawn({ prompt: 'go', description: 'Test', subagentType: 'rthk:tester', tool_use_id: 'tu2' } as never)
+  const refused = await $.tool.call({ tool: 'Bash', agentId: 't1', command: 'echo x > a.js' } as never)
+  expect(JSON.stringify(refused)).toContain('só lê')
+  await $.tool.call({ tool: 'Bash', agentId: 't1', command: 'node --test' } as never)
+  expect(reached).toBe(1)
+})

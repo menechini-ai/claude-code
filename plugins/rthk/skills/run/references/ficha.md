@@ -37,7 +37,7 @@ Arquivos, PRs ou exemplos que mostram o nível esperado. É o que o teste do ní
 
 ## Perfil da missão
 - Tipo: feature | fix | docs | refactor | prompt
-- Risco: baixo | alto
+- Risco: baixo | medio | alto | critico
 ```
 
 ## Perfil da missão (calculado, não opinião)
@@ -45,7 +45,7 @@ Arquivos, PRs ou exemplos que mostram o nível esperado. É o que o teste do ní
 O perfil vira regras que o `checklist.mjs` confere. Preencha só com estes valores:
 
 - **Tipo:** `feature` (comportamento novo), `fix` (corrige defeito: a spec exige um teste `T` que reproduz o defeito antes da correção), `refactor` (muda a forma, não o comportamento), `docs` (só texto) ou `prompt` (agente, skill ou comando: sem código testável). `docs` e `prompt` não exigem `verificacoes`.
-- **Risco:** `alto` se a mudança toca segredo, rede, comando de shell, permissão, dado persistido ou CI. Risco alto exige uma tarefa do agente `security` e soma um despacho Sonnet ao custo. Na dúvida, `alto`.
+- **Risco:** o maior que se aplicar. `baixo`: texto, ajuste local, sem efeito fora do arquivo. `medio`: comportamento novo, interface pública ou dado persistido (chama o `qa`). `alto`: segredo, rede, comando de shell, permissão ou CI (chama também o `security`). `critico`: apaga ou reescreve dado, mexe em produção ou não tem volta (pede aprovação do usuário com id `critico` antes da ação). Na dúvida, o nível de cima. Os sinais do diff podem subir o nível, nunca baixar.
 
 O custo (`Despachos previstos`) sai das tarefas da spec e do risco: rode `checklist.mjs --custo`.
 

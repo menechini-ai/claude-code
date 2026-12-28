@@ -41,8 +41,28 @@ No portão da spec, antes de pedir "Aprovar", inclua a linha de custo que o scri
 
 `Despachos previstos: <N> (<a> Sonnet, <b> Haiku); em paralelo: até 2; voltas de correção: até 2.`
 
-A conta do script: Sonnet = 1 `architect` + 1 `developer` por tarefa + 1 `reviewer` (+ 1 `security` se o risco é `alto`); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. `search` não entra (só se faltar contexto). Acima de 8 despachos o script já acrescenta "recomende dividir a missão". Não é orçamento exato: serve para o usuário aprovar sabendo o tamanho.
+A conta do script: Sonnet = 1 `architect` + 2 `developer` por tarefa (testes vermelhos e código) + 1 `reviewer` (+ 1 `qa` com risco `medio` ou mais, + 1 `security` com `alto` ou mais); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. Missão `docs` ou `prompt` não tem fase vermelha (1 `developer` por tarefa). `search` não entra (só se faltar contexto). Acima de 8 despachos (sem contar os testes vermelhos) o script já acrescenta "recomende dividir a missão". O `teto` soma aos previstos as duas voltas de correção, cada uma com `developer`, `tester`, `reviewer` e os portões do risco. O `--custo` grava `.rethinking/budget.json` e o mod recusa o despacho que passar do teto, até o usuário aprovar `orcamento` em `approvals`.
+
+## Lições entre missões (`licoes.jsonl`)
+
+Missão fechada (`done` ou `partial`) deixa lições em `.rethinking/licoes.jsonl`, gravadas pelo hook `sync.mjs`: decisões (`rulings`), pendências, achados `[GRAVIDADE|confiança]` da revisão mais nova e a nota final. O `SessionStart` mostra as três mais recentes. Antes de decidir algo parecido (ou no passo 0b), consulte o ledger:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --licoes [termo...]
+```
+
+O ledger é local, sem rede e sem modelo, e deduplica por tipo e texto. Lição é histórico, não ordem: cite a que for útil no ruling ou na decisão, mas confira contra o código e a spec atuais.
 
 ## Verificações (`verificacoes`)
 
 Campo opcional do `mission.json`: lista de `{ "comando", "resultado" }`, um item por comando da seção "Verificação" do projeto que cobre os arquivos tocados (`checklist.mjs --verificacoes` lista os comandos). `resultado` é `ok` ou `falhou`, com o que o comando de fato devolveu, nunca "deve passar". Missão `done` de tipo diferente de `docs` e `prompt` exige a lista, toda em `ok`. É o equivalente de medir no pior caso: o mesmo que o CI vai rodar, antes de entregar.
+
+## Atestado da entrega (`attest.jsonl`)
+
+Com a missão `done`, a revisão `PASS` e o checklist sem falhas, rode antes de entregar:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/attest.mjs"
+```
+
+Ele grava em `.rethinking/attest.jsonl` um hash do snapshot do diff (sem `.rethinking/`), da revisão, das verificações e dos itens do checklist. O checklist passa a reprovar `missao-valida` se qualquer um mudar (diff editado, revisão mexida, verificação ou checklist alterado). Com o diff diferente e a mesma revisão, o `attest.mjs` recusa: peça revisão nova ao `reviewer` antes de atestar. Mudança do `docs` depois do atestado também muda o diff: revise e ateste de novo. Commit do mesmo conteúdo não muda o snapshot.

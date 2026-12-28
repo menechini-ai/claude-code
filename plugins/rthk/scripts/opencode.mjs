@@ -97,7 +97,8 @@ export function runOpencode({ prompt, model, agent, timeoutS = DEFAULT_TIMEOUT_S
 
 const git = (cwd, args, input) => execFileSync('git', args, { cwd, encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] })
 const GIT_ID = ['-c', 'user.name=rthk', '-c', 'user.email=rthk@localhost']
-const safeId = (id) => /^[\w.-]+$/.test(id ?? '')
+// Rejeita '.', '..', barras e ids longos: o id vira caminho em .rethinking/wt/<id>.
+export const safeId = (id) => typeof id === 'string' && /^[A-Za-z0-9][\w.-]{0,63}$/.test(id) && !id.includes('..')
 const paths = (root, id) => ({ wt: join(root, '.rethinking', 'wt', id), branch: `rthk/tarefa-${id}`, patch: join(root, '.rethinking', 'plan', `tarefa-${id}.patch`) })
 
 const resultFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.resultado.json`)

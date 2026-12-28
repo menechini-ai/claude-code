@@ -2,14 +2,21 @@
 // Checklist da missão: confere, sem chamar modelo, o que dá para medir nos
 // arquivos de `.rethinking/` (mission.json, plan/spec-*.md, plan/review-*.md).
 // Uso: node checklist.mjs [pasta=.rethinking] [--json]
-//      node checklist.mjs --requisitos   (confere o ambiente antes de começar a missão)
+//      node checklist.mjs --requisitos   (confere o ambiente e a higiene antes de começar a missão)
 //      node checklist.mjs --custo [pasta]   (despachos previstos, calculados das tarefas da spec)
 //      node checklist.mjs --verificacoes [CLAUDE.md]   (comandos da seção "Verificação" do projeto)
+//      node checklist.mjs --licoes [termo...] [--json]   (lições das missões anteriores)
 // Saída 0 se todo item aplicável passou, 1 se algum falhou, 2 se o uso estiver errado.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { checkEvidence, isProjectMissionDir } from './evidence.mjs'
+import { gateProblems } from './dispatch.mjs'
+import { checkHooks, checkMissionBranch, checkPlugin, checkWorktrees } from './health.mjs'
+import { isValidated, lessonId, readLessons, searchLessons, validateLesson } from './lessons.mjs'
+import { rethinkingDir } from './root.mjs'
 
 const MISSION_STATUS = ['running', 'done', 'partial', 'blocked']
 const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
@@ -140,7 +147,7 @@ export function checkMission(m, perfil = null) {
     rule(filled(a?.id) && filled(a?.action), `aprovação ${a?.id ?? '?'} sem id ou action`)
     rule(a?.decision === undefined || DECISIONS.includes(a.decision), `aprovação ${a?.id}: decision inválida (${a?.decision})`)
   }
-  if (perfil?.risco === 'alto') rule(tasks.some((t) => t?.agent === 'security'), 'risco alto exige uma tarefa do agente security')
+  if (riskRank(perfil?.risco) >= riskRank('alto')) rule(tasks.some((t) => t?.agent === 'security'), 'risco alto exige uma tarefa do agente security')
   if (m.verificacoes !== undefined) {
     const list = Array.isArray(m.verificacoes) ? m.verificacoes : []
     rule(Array.isArray(m.verificacoes), 'verificacoes deve ser uma lista')
@@ -203,7 +210,9 @@ export function checkSeams(spec) {
 
 const FICHA_SECTIONS = ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências', 'Perfil da missão']
 const TIPOS = ['feature', 'fix', 'docs', 'refactor', 'prompt']
-const RISCOS = ['baixo', 'alto']
+export const RISCOS = ['baixo', 'medio', 'alto', 'critico']
+/** Posição do nível na escala; valor desconhecido conta como baixo. */
+export const riskRank = (risco) => Math.max(0, RISCOS.indexOf(risco))
 // Missão cujo resultado não é código executável: não exige verificações de comando.
 const SEM_CODIGO = ['docs', 'prompt']
 
@@ -211,7 +220,8 @@ const SEM_CODIGO = ['docs', 'prompt']
 export function parsePerfil(text) {
   const body = section(text, 'Perfil da missão')
   const pick = (name) => new RegExp(`^- ${name}:\\s*(\\S+)`, 'mi').exec(body)?.[1].toLowerCase() ?? ''
-  return { tipo: pick('Tipo'), risco: pick('Risco') }
+  // "médio" e "crítico" valem com ou sem acento.
+  return { tipo: pick('Tipo'), risco: pick('Risco').normalize('NFD').replace(/\p{M}/gu, '') }
 }
 
 export function checkFicha(text) {
@@ -221,7 +231,7 @@ export function checkFicha(text) {
   }
   const perfil = parsePerfil(text)
   if (!TIPOS.includes(perfil.tipo)) problems.push(`Perfil da missão: Tipo deve ser ${TIPOS.join(', ')} (veio "${perfil.tipo}")`)
-  if (!RISCOS.includes(perfil.risco)) problems.push(`Perfil da missão: Risco deve ser ${RISCOS.join(' ou ')} (veio "${perfil.risco}")`)
+  if (!RISCOS.includes(perfil.risco)) problems.push(`Perfil da missão: Risco deve ser um de ${RISCOS.join(', ')} (veio "${perfil.risco}")`)
   return result(FICHA_SECTIONS.length + 2, problems)
 }
 
@@ -256,7 +266,7 @@ const readJson = (file) => {
 }
 
 /** Itens do checklist. `points` somam 100; item sem material para conferir fica fora da nota. */
-export function run(dir) {
+export function run(dir, { evidence = true } = {}) {
   const items = []
   const add = (id, points, na, res) => items.push({ id, points, ...(na ? { na } : { total: res.total, problems: res.problems }) })
 
@@ -276,16 +286,35 @@ export function run(dir) {
   const missionFile = join(dir, 'mission.json')
   const mission = existsSync(missionFile) ? readJson(missionFile) : null
   const m = mission?.value
-  if (!mission) add('missao-valida', 15, 'sem mission.json', null)
-  else if (mission.error) add('missao-valida', 15, null, result(1, [`mission.json não é JSON válido: ${mission.error}`]))
-  else add('missao-valida', 15, null, checkMission(m, perfil))
+  let missionItem
+  if (!mission) missionItem = { id: 'missao-valida', points: 15, na: 'sem mission.json' }
+  else if (mission.error) missionItem = { id: 'missao-valida', points: 15, total: 1, problems: [`mission.json não é JSON válido: ${mission.error}`] }
+  else missionItem = { id: 'missao-valida', points: 15, ...checkMission(m, perfil) }
+  items.push(missionItem)
 
   const reviewFile = specStamp && join(plan, `review-${specStamp}.md`)
   const hasReview = reviewFile && existsSync(reviewFile)
   add('revisao-evidencia', 25, spec && hasReview ? null : 'sem revisão com o carimbo da spec', spec && hasReview ? checkReview(spec, parseReview(readFileSync(reviewFile, 'utf8'))) : null)
 
+  // Os sinais do diff valem mais que o risco que a própria missão declarou.
+  if (m?.status === 'done' && isProjectMissionDir(dir)) {
+    const problems = gateProblems(dir, m)
+    missionItem.total += 1 + problems.length
+    missionItem.problems.push(...problems)
+  }
+
   const finished = m && ['done', 'partial'].includes(m.status)
   add('pedidos-mapeados', 20, finished ? null : 'missão ainda não terminou', finished ? checkRequests(m) : null)
+
+  // O atestado entra em `missao-valida` (o digest é calculado sobre os itens sem ele).
+  if (evidence) {
+    const coreItems = items.map((i) => ({ ...i, ...(i.problems ? { problems: [...i.problems] } : {}) }))
+    const ev = checkEvidence(dir, m, coreItems)
+    if (!ev.na && missionItem.total !== undefined) {
+      missionItem.total += ev.total
+      missionItem.problems.push(...ev.problems)
+    }
+  }
 
   const applicable = items.filter((i) => !i.na)
   const earned = applicable.reduce((s, i) => s + i.points * ((i.total - i.problems.length) / i.total), 0)
@@ -300,16 +329,39 @@ export function run(dir) {
 
 /**
  * Custo previsto de uma missão, calculado das tarefas da spec (não digitado):
- * Sonnet = architect + 1 developer por tarefa + reviewer (+ security se o risco é alto);
- * Haiku = 1 tester por tarefa (fase vermelha) + 1 tester de validação.
+ * Sonnet = architect + developer (2 por tarefa de código: testes vermelhos e depois o código) + reviewer
+ * (+ qa com risco medio ou mais, + security com alto ou mais);
+ * Haiku = 1 tester por tarefa de código (fase vermelha) + 1 tester de validação.
+ * Missão `docs` ou `prompt` não tem fase vermelha. O teto soma a folga das 2 voltas de correção, cada uma com
+ * developer, tester, reviewer e os portões que o risco chama.
  */
 export function estimateCost(spec, perfil = null) {
   const tasks = spec.tasks.length
-  const sonnet = 1 + tasks + 1 + (perfil?.risco === 'alto' ? 1 : 0)
-  const haiku = tasks + 1
+  const red = ['docs', 'prompt'].includes(perfil?.tipo) ? 0 : tasks
+  const rank = riskRank(perfil?.risco)
+  const gates = (rank >= riskRank('medio') ? 1 : 0) + (rank >= riskRank('alto') ? 1 : 0)
+  const sonnet = 1 + tasks + red + 1 + gates
+  const haiku = red + 1
   const total = sonnet + haiku
-  const aviso = total > 8 ? ' Passa de 8 despachos: recomende dividir a missão.' : ''
-  return { total, sonnet, haiku, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); em paralelo: até 2; voltas de correção: até 2.${aviso}` }
+  const teto = total + CORRECTION_ROUNDS * (3 + gates)
+  // O aviso olha o tamanho da missão, como antes: a fase vermelha do developer não a torna maior.
+  const aviso = total - red > 8 ? ' Passa de 8 despachos sem contar os testes vermelhos: recomende dividir a missão.' : ''
+  return { total, sonnet, haiku, teto, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); teto: ${teto}; em paralelo: até 2; voltas de correção: até ${CORRECTION_ROUNDS}.${aviso}` }
+}
+
+const CORRECTION_ROUNDS = 2
+
+/** O teto que o mod cobra: fica fora do mission.json para não depender de o lead copiar o número. */
+export function saveBudget(dir, cost) {
+  let goal
+  try {
+    goal = JSON.parse(readFileSync(join(dir, 'mission.json'), 'utf8')).goal
+  } catch {
+    return false
+  }
+  if (typeof goal !== 'string') return false
+  writeFileSync(join(dir, 'budget.json'), JSON.stringify({ goal, despachos: cost.total, teto: cost.teto }))
+  return true
 }
 
 /** Comandos entre crases da seção "Verificação" de um CLAUDE.md ou README. */
@@ -323,16 +375,17 @@ export function listVerifications(text) {
 }
 
 const TESTED_NODE = 22
+const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const defaultExec = (cmd, args) => {
   const r = spawnSync(cmd, args, { encoding: 'utf8' })
   return { status: r.error ? 127 : r.status, stdout: (r.stdout ?? '').trim() }
 }
 
 /**
- * Requisitos de ambiente. `required`: se falhar, a missão não deve começar.
+ * Requisitos de ambiente e higiene. `required`: se falhar, a missão não deve começar.
  * Os demais são avisos: a missão segue, mas com a limitação dita em `detail`.
  */
-export function checkRequirements({ nodeVersion = process.versions.node, exec = defaultExec } = {}) {
+export function checkRequirements({ nodeVersion = process.versions.node, exec = defaultExec, cwd = process.cwd(), pluginRoot = PLUGIN_ROOT } = {}) {
   const items = []
   const add = (id, required, ok, detail) => items.push({ id, required, ok, detail })
   const major = Number(nodeVersion.split('.')[0])
@@ -350,6 +403,14 @@ export function checkRequirements({ nodeVersion = process.versions.node, exec = 
   add('gitleaks', false, leaks.status === 0, leaks.status === 0 ? `gitleaks ${leaks.stdout}` : 'gitleaks ausente: o agente security marca "não verificado: segredos"')
   const gh = exec('gh', ['--version'])
   add('gh', false, gh.status === 0, gh.status === 0 ? gh.stdout.split('\n')[0] : 'gh ausente: a missão funciona, mas o PR terá de ser aberto à mão')
+  const worktrees = checkWorktrees(cwd)
+  add('worktrees', false, worktrees.ok, worktrees.detail)
+  const missionBranch = checkMissionBranch(cwd, branch)
+  add('mission-branch', false, missionBranch.ok, missionBranch.detail)
+  const hooks = checkHooks(pluginRoot)
+  add('hooks', false, hooks.ok, hooks.detail)
+  const plugin = checkPlugin(pluginRoot)
+  add('plugin', false, plugin.ok, plugin.detail)
   return { items, ok: items.every((i) => i.ok || !i.required) }
 }
 
@@ -372,6 +433,31 @@ function format(r) {
 
 function main(argv) {
   const json = argv.includes('--json')
+  if (argv.includes('--validar')) {
+    const id = argv[argv.indexOf('--validar') + 1] ?? ''
+    const at = argv.indexOf('--evidencia')
+    const evidencia = at === -1 ? '' : (argv[at + 1] ?? '')
+    if (!/^[0-9a-f]{8}$/.test(id) || !CONCRETE.test(evidencia)) {
+      process.stderr.write('uso: node checklist.mjs --validar <id> --evidencia "<arquivo:linha, `comando`, teste T ou nome de arquivo>"\n')
+      return 2
+    }
+    const hit = validateLesson(rethinkingDir(), id, evidencia)
+    process.stdout.write(hit ? `validada: ${hit.texto}\n` : `nenhuma lição com id ${id}\n`)
+    return hit ? 0 : 1
+  }
+  if (argv.includes('--licoes')) {
+    const query = argv.filter((a) => a !== '--licoes' && a !== '--json').join(' ')
+    const all = readLessons(rethinkingDir())
+    const hits = searchLessons(all, query)
+    if (json) process.stdout.write(`${JSON.stringify(hits, null, 2)}\n`)
+    else if (!all.length) process.stdout.write('nenhuma lição registrada ainda em .rethinking/licoes.jsonl\n')
+    else if (!hits.length) process.stdout.write(`nenhuma lição encontrada para "${query}"\n`)
+    else {
+      const lines = hits.map((l) => `[${l.tipo ?? 'licao'}] ${l.texto}${l.missao ? ` (missão: ${l.missao})` : ''} · ${isValidated(l) ? `validada: ${l.evidencia}` : 'candidata'} ${lessonId(l)}`)
+      process.stdout.write(`${lines.join('\n')}\n`)
+    }
+    return hits.length ? 0 : 1
+  }
   if (argv.includes('--verificacoes')) {
     const file = argv.find((a) => !a.startsWith('-')) ?? 'CLAUDE.md'
     if (!existsSync(file)) {
@@ -383,7 +469,7 @@ function main(argv) {
     return cmds.length ? 0 : 1
   }
   if (argv.includes('--custo')) {
-    const dir = argv.find((a) => !a.startsWith('-')) ?? '.rethinking'
+    const dir = argv.find((a) => !a.startsWith('-')) ?? rethinkingDir()
     const specStamp = stamps(join(dir, 'plan'), 'spec')[0]
     if (!specStamp) {
       process.stderr.write(`sem spec em ${join(dir, 'plan')}: o custo vem das tarefas da spec\n`)
@@ -393,6 +479,13 @@ function main(argv) {
     const perfil = fichaStamp ? parsePerfil(readFileSync(join(dir, 'plan', `ficha-${fichaStamp}.md`), 'utf8')) : null
     const cost = estimateCost(parseSpec(readFileSync(join(dir, 'plan', `spec-${specStamp}.md`), 'utf8')), perfil)
     process.stdout.write(`${json ? JSON.stringify(cost, null, 2) : cost.linha}\n`)
+    try {
+      if (!saveBudget(dir, cost)) process.stderr.write('teto não salvo: sem mission.json com objetivo. O mod não vai cobrar o orçamento.\n')
+    } catch (error) {
+      // A linha já saiu; a falha em gravar é dita e o comando falha, porque o teto não vai valer.
+      process.stderr.write(`teto NÃO salvo (${error.code ?? error.message}): o mod não vai cobrar o orçamento. Grave em ${join(dir, 'budget.json')} antes de despachar.\n`)
+      return 1
+    }
     return 0
   }
   if (argv.includes('--requisitos')) {
@@ -405,7 +498,7 @@ function main(argv) {
     process.stderr.write('uso: node checklist.mjs [pasta=.rethinking] [--json]\n')
     return 2
   }
-  const dir = args[0] ?? '.rethinking'
+  const dir = args[0] ?? rethinkingDir()
   if (!existsSync(dir)) {
     process.stderr.write(`pasta não encontrada: ${dir}\n`)
     return 2
