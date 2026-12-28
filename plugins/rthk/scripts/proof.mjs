@@ -1,0 +1,284 @@
+#!/usr/bin/env node
+// Provas da missão: lê a seção `## Provas` da spec, registra evidência vista
+// pelo mod em `missions/<id>/evidence.jsonl` e confere o que falta.
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { validApprovals } from './approval.mjs'
+import { parseReview, parseSpec } from './checklist.mjs'
+import { isProjectMissionDir, sha256Text, snapshot } from './evidence.mjs'
+import { withLock } from './lock.mjs'
+import { appendEvent } from './project.mjs'
+import { rethinkingDir } from './root.mjs'
+
+const section = (text, title) => {
+  const lines = String(text).split(/\r?\n/)
+  const start = lines.findIndex((l) => l.startsWith('## ') && l.slice(3).trim().toLowerCase().startsWith(title.toLowerCase()))
+  if (start === -1) return ''
+  const rest = lines.slice(start + 1)
+  const end = rest.findIndex((l) => l.startsWith('## '))
+  return (end === -1 ? rest : rest.slice(0, end)).join('\n')
+}
+
+const normalizarComando = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()
+
+/** Provas declaradas em `## Provas`: uma entrada por `CA`. */
+export function parseProofs(text) {
+  const out = []
+  for (const raw of section(text, 'Provas').split('\n')) {
+    const line = raw.trim()
+    const m = /^- (CA\d+)\s*(?:\[([^\]]+)\])?\s*:?\s*(.*)$/.exec(line)
+    if (!m) continue
+    const id = m[1]
+    const tipo = (m[2] ?? '').trim().toLowerCase()
+    const body = m[3].trim()
+    const comandos = [...body.matchAll(/`([^`]+)`/g)].map((x) => x[1].trim())
+    const nao = /^não verificado(?:\s*:\s*(.*))?$/i.exec(body)
+    const naoVerificado = nao ? nao[1]?.trim() || 'não verificado' : undefined
+    const revisao = !naoVerificado && (tipo === 'revisao' || (!comandos.length && /revis/i.test(body)))
+    out.push({
+      id,
+      tipo,
+      comandos,
+      ...(naoVerificado ? { naoVerificado } : {}),
+      ...(revisao ? { revisao: true } : {}),
+      chave: sha256Text(line),
+    })
+  }
+  return out
+}
+
+const latestSpec = (dir) => {
+  const plan = join(dir, 'plan')
+  if (!existsSync(plan)) return null
+  const stamp = readdirSync(plan)
+    .map((f) => /^spec-(\d{12,14})\.md$/.exec(f)?.[1])
+    .filter(Boolean)
+    .sort()
+    .pop()
+  if (!stamp) return null
+  return readFileSync(join(plan, `spec-${stamp}.md`), 'utf8')
+}
+
+const contexto = (dir, missionGoal) => {
+  let current
+  try {
+    current = JSON.parse(readFileSync(join(dir, 'missions', 'current.json'), 'utf8'))
+  } catch {
+    return null
+  }
+  if (!current || typeof current.id !== 'string' || !/^\d{14}$/.test(current.id)) return null
+  let rootGoal
+  try {
+    rootGoal = JSON.parse(readFileSync(join(dir, 'mission.json'), 'utf8'))?.goal
+  } catch {}
+  const active =
+    (typeof rootGoal !== 'string' || rootGoal === current.goal) &&
+    (missionGoal === undefined || missionGoal === current.goal)
+  return { id: current.id, goal: current.goal, active }
+}
+
+const evidenceFile = (dir, id) => join(dir, 'missions', id, 'evidence.jsonl')
+
+/** Lê o ledger ignorando linha cortada. */
+const lerEvidencia = (dir, ctx) => {
+  if (!ctx?.active) return []
+  const file = evidenceFile(dir, ctx.id)
+  if (!existsSync(file)) return []
+  const out = []
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const obj = JSON.parse(line)
+      if (obj && typeof obj.criterio === 'string') out.push(obj)
+    } catch {}
+  }
+  return out
+}
+
+const acrescentarEvidencia = (dir, ctx, linhas) => {
+  if (!ctx?.active || !linhas.length) return
+  const file = evidenceFile(dir, ctx.id)
+  withLock(file, () => {
+    mkdirSync(dirname(file), { recursive: true })
+    let text = ''
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {}
+    const prefixo = text && !text.endsWith('\n') ? '\n' : ''
+    appendFileSync(file, `${prefixo}${linhas.map((l) => JSON.stringify(l)).join('\n')}\n`)
+  })
+}
+
+const estadoDe = (ca, proof, evidencias, snap) => {
+  if (!proof) return 'sem prova declarada'
+  if (proof.naoVerificado) return 'não verificado'
+  const relevantes = evidencias.filter((e) => e.criterio === ca.id && (!proof.chave || !e.chave || e.chave === proof.chave))
+  if (!relevantes.length) return 'sem evidência'
+  const last = relevantes[relevantes.length - 1]
+  if (last.snapshot !== snap) return 'vencida'
+  return last.resultado === 'ok' ? 'provado' : 'falhou'
+}
+
+const estados = (dir, ctx, specText) => {
+  const spec = parseSpec(specText)
+  const proofs = new Map(parseProofs(specText).map((p) => [p.id, p]))
+  const evidencias = lerEvidencia(dir, ctx)
+  const snap = snapshot(dir)?.tree ?? ''
+  return spec.cas.map((ca) => {
+    const proof = proofs.get(ca.id)
+    return { ca, proof, estado: estadoDe(ca, proof, evidencias, snap) }
+  })
+}
+
+/** Os `CA` ainda não provados e não dispensados por aprovação válida. */
+export function proofProblems(dir, mission) {
+  const specText = latestSpec(dir)
+  if (!specText) return []
+  const ctx = contexto(dir, mission?.goal)
+  const linhas = estados(dir, ctx, specText)
+  const dispensados = new Set(
+    validApprovals(mission, Date.now())
+      .filter((a) => a?.decision === 'approved')
+      .map((a) => /^dispensa-evidencia-(CA\d+)$/.exec(a.id)?.[1])
+      .filter(Boolean),
+  )
+  return linhas
+    .filter(({ ca, estado }) => estado !== 'provado' && !dispensados.has(ca.id))
+    .map(({ ca, estado }) => `${ca.id}: ${estado}`)
+}
+
+const registrar = (dir, payload) => {
+  const ctx = contexto(dir)
+  if (payload?.kind === 'command') {
+    if (!ctx?.active) return 0
+    const specText = latestSpec(dir)
+    if (!specText) return 0
+    const alvo = normalizarComando(payload.command)
+    const snap = snapshot(dir)?.tree ?? ''
+    const quando = new Date().toISOString()
+    const linhas = []
+    for (const proof of parseProofs(specText)) {
+      if (!proof.comandos.some((c) => normalizarComando(c) === alvo)) continue
+      linhas.push({
+        criterio: proof.id,
+        tipo: proof.tipo,
+        comando: alvo,
+        resultado: payload.ok ? 'ok' : 'falhou',
+        snapshot: snap,
+        quando,
+        origem: payload.origin ?? 'desconhecido',
+        chave: proof.chave,
+      })
+    }
+    acrescentarEvidencia(dir, ctx, linhas)
+    return 0
+  }
+  if (payload?.kind === 'review') {
+    if (!ctx?.active) return 0
+    const specText = latestSpec(dir)
+    if (!specText) return 0
+    const proofs = parseProofs(specText).filter((p) => p.revisao)
+    const rows = new Map(parseReview(String(payload.answer ?? '')).rows.map((r) => [r.id, r]))
+    const snap = snapshot(dir)?.tree ?? ''
+    const quando = new Date().toISOString()
+    const linhas = []
+    for (const proof of proofs) {
+      const row = rows.get(proof.id)
+      if (!row) continue
+      linhas.push({
+        criterio: proof.id,
+        tipo: 'revisao',
+        comando: '',
+        resultado: row.attended === 'sim' ? 'ok' : 'falhou',
+        snapshot: snap,
+        quando,
+        origem: 'review',
+        chave: proof.chave,
+      })
+    }
+    acrescentarEvidencia(dir, ctx, linhas)
+    return 0
+  }
+  if (payload?.kind === 'security') {
+    const achados = []
+    for (const raw of String(payload.answer ?? '').split(/\r?\n/)) {
+      const m = /^\s*\[(CRITICO|IMPORTANTE)\|([^\]]+)\]\s*(.*)$/i.exec(raw)
+      if (!m) continue
+      const sev = m[1].toUpperCase()
+      const conf = m[2].trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+      if (!['alta', 'media'].includes(conf)) continue
+      const text = m[3].trim()
+      if (!text) continue
+      achados.push({ text, level: sev === 'CRITICO' ? 'critico' : 'alto' })
+    }
+    if (!achados.length) return 0
+    appendEvent(dir, (p) => {
+      const vistos = new Set(p.risks.map((r) => r.text))
+      let n = Math.max(0, ...p.risks.map((r) => Number(String(r.id).slice(1)) || 0))
+      const novos = []
+      for (const a of achados) {
+        if (vistos.has(a.text)) continue
+        vistos.add(a.text)
+        novos.push({ type: 'risco', id: `r${++n}`, text: a.text, level: a.level })
+      }
+      return novos
+    })
+    return 0
+  }
+  return 2
+}
+
+const status = (dir) => {
+  const specText = latestSpec(dir)
+  if (!specText) {
+    process.stderr.write('sem spec em plan/\n')
+    return 2
+  }
+  const ctx = contexto(dir)
+  const linhas = estados(dir, ctx, specText)
+  const out = []
+  const pendentes = []
+  for (const { ca, proof, estado } of linhas) {
+    out.push(`${ca.id}: ${estado}`)
+    if (estado !== 'provado' && proof?.comandos?.length) {
+      for (const cmd of proof.comandos) pendentes.push(`${ca.id}: ${cmd}`)
+    }
+  }
+  if (pendentes.length) out.push('Comandos pendentes:', ...pendentes.map((c) => `  ${c}`))
+  process.stdout.write(`${out.join('\n')}\n`)
+  return linhas.every(({ estado }) => estado === 'provado') ? 0 : 1
+}
+
+const conferir = (dir, mission) => {
+  if (!isProjectMissionDir(dir)) return 0
+  const problems = proofProblems(dir, mission)
+  if (problems.length) {
+    process.stdout.write(`${problems.join('\n')}\n`)
+    return 1
+  }
+  return 0
+}
+
+const main = ([cmd = 'status']) => {
+  const dir = rethinkingDir()
+  try {
+    if (cmd === 'status') return status(dir)
+    if (cmd === 'registrar') {
+      const payload = JSON.parse(readFileSync(0, 'utf8'))
+      return registrar(dir, payload)
+    }
+    if (cmd === 'conferir') {
+      const mission = JSON.parse(readFileSync(0, 'utf8'))
+      return conferir(dir, mission)
+    }
+    process.stderr.write('uso: proof.mjs [status|registrar|conferir]\n')
+    return 2
+  } catch (err) {
+    process.stderr.write(`rthk: ${err.message}\n`)
+    return 1
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main(process.argv.slice(2))
