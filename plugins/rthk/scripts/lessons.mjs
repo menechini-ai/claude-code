@@ -1,6 +1,7 @@
 // Memória entre missões: ledger local em `.rethinking/licoes.jsonl`.
 // Regista decisões (rulings), pendências, achados do reviewer e a nota final de
 // cada missão fechada. Sem modelo, sem rede e sem dependência externa.
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -31,6 +32,21 @@ export function readLessons(dir) {
     } catch {}
   }
   return out
+}
+
+/** Id curto e estável de uma lição, para validá-la pela linha de comando. */
+export const lessonId = (l) => createHash('sha256').update(`${l.tipo ?? ''}\u0000${l.texto}`).digest('hex').slice(0, 8)
+
+export const isValidated = (l) => l.estado === 'validada'
+
+/** Promove uma lição candidata: só com a evidência de quem conferiu. Devolve a lição, ou null se o id não existe. */
+export function validateLesson(dir, id, evidencia, { at = new Date().toISOString() } = {}) {
+  const all = readLessons(dir)
+  const hit = all.find((l) => lessonId(l) === id)
+  if (!hit) return null
+  Object.assign(hit, { estado: 'validada', evidencia: clip(evidencia), validadaEm: at })
+  atomicWrite(lessonsPath(dir), `${all.map((l) => JSON.stringify(l)).join('\n')}\n`)
+  return hit
 }
 
 /** Filtra por termos (todos precisam aparecer em texto, missão ou tipo). */

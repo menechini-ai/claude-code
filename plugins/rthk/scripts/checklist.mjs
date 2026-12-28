@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { checkEvidence, isProjectMissionDir } from './evidence.mjs'
 import { gateProblems } from './dispatch.mjs'
 import { checkHooks, checkMissionBranch, checkPlugin, checkWorktrees } from './health.mjs'
-import { readLessons, searchLessons } from './lessons.mjs'
+import { isValidated, lessonId, readLessons, searchLessons, validateLesson } from './lessons.mjs'
 
 const MISSION_STATUS = ['running', 'done', 'partial', 'blocked']
 const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
@@ -406,6 +406,18 @@ function format(r) {
 
 function main(argv) {
   const json = argv.includes('--json')
+  if (argv.includes('--validar')) {
+    const id = argv[argv.indexOf('--validar') + 1] ?? ''
+    const at = argv.indexOf('--evidencia')
+    const evidencia = at === -1 ? '' : (argv[at + 1] ?? '')
+    if (!/^[0-9a-f]{8}$/.test(id) || !CONCRETE.test(evidencia)) {
+      process.stderr.write('uso: node checklist.mjs --validar <id> --evidencia "<arquivo:linha, `comando`, teste T ou nome de arquivo>"\n')
+      return 2
+    }
+    const hit = validateLesson(join(process.cwd(), '.rethinking'), id, evidencia)
+    process.stdout.write(hit ? `validada: ${hit.texto}\n` : `nenhuma lição com id ${id}\n`)
+    return hit ? 0 : 1
+  }
   if (argv.includes('--licoes')) {
     const query = argv.filter((a) => a !== '--licoes' && a !== '--json').join(' ')
     const all = readLessons(join(process.cwd(), '.rethinking'))
@@ -414,7 +426,7 @@ function main(argv) {
     else if (!all.length) process.stdout.write('nenhuma lição registrada ainda em .rethinking/licoes.jsonl\n')
     else if (!hits.length) process.stdout.write(`nenhuma lição encontrada para "${query}"\n`)
     else {
-      const lines = hits.map((l) => `[${l.tipo ?? 'licao'}] ${l.texto}${l.missao ? ` (missão: ${l.missao})` : ''}`)
+      const lines = hits.map((l) => `[${l.tipo ?? 'licao'}] ${l.texto}${l.missao ? ` (missão: ${l.missao})` : ''} · ${isValidated(l) ? `validada: ${l.evidencia}` : 'candidata'} ${lessonId(l)}`)
       process.stdout.write(`${lines.join('\n')}\n`)
     }
     return hits.length ? 0 : 1

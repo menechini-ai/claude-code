@@ -41,6 +41,7 @@ Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos`
 | `/rthk:run <tarefa>` | Roda uma missão completa (veja o fluxo abaixo). |
 | `/rthk:status` | Resumo da missão atual: objetivo, status, tarefas por estado e decisão pendente. |
 | `/rthk:tasks` | Lista as tarefas da missão (agente, estado, dependências) e as da spec mais recente. |
+| `/rthk:report` | Relatório da missão: agentes, duração, tokens por modelo, recusas e por que cada agente entrou. `--todas` compara as missões. |
 | `/rthk:doctor` | Confere branch, pastas locais, missão, worktrees, hooks e versão/entrada do plugin no marketplace. |
 
 `/rthk:status`, `/rthk:tasks` e `/rthk:doctor` só leem arquivos locais (`.rethinking/` e arquivos do plugin) e rodam no modelo Haiku. O painel continua em `/rthk`, porque comandos registrados pelo mod não aceitam `:` no nome.
@@ -155,7 +156,7 @@ O atestado só é criado se a missão estiver `done`, a revisão tiver veredito 
 
 ## Memória entre missões (`licoes.jsonl`)
 
-Quando a missão fecha (`done` ou `partial`), o hook `sync.mjs` grava em `.rethinking/licoes.jsonl` as decisões (`rulings`), as pendências, os achados da revisão e a nota final, com o objetivo da missão e a branch, sem duplicar. O `SessionStart` injeta as três lições mais recentes no contexto, e o orquestrador consulta o ledger antes de repetir escolhas:
+Quando a missão fecha (`done` ou `partial`), o hook `sync.mjs` grava em `.rethinking/licoes.jsonl` as decisões (`rulings`), as pendências, os achados da revisão e a nota final, com o objetivo da missão e a branch, sem duplicar. O `SessionStart` injeta as três lições validadas mais recentes no contexto, e o orquestrador consulta o ledger antes de repetir escolhas. Toda lição nasce `candidata` e não entra no contexto; só entra depois de validada com evidência (`checklist.mjs --validar <id> --evidencia "arquivo:linha"`):
 
 ```bash
 node plugins/rthk/scripts/checklist.mjs --licoes [termo...] [--json]

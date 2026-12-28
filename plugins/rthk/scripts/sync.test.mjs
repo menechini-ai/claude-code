@@ -6,6 +6,7 @@ import { after, describe, test } from 'node:test'
 
 import { diff, handle, snapshot } from './sync.mjs'
 
+import { lessonId, validateLesson } from './lessons.mjs'
 const dirs = []
 const project = (mission) => {
   const cwd = mkdtempSync(join(tmpdir(), 'rthk-sync-'))
@@ -85,8 +86,13 @@ describe('lições de missões anteriores', () => {
     const stored = readFileSync(join(cwd, '.rethinking', 'licoes.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
     assert.deepEqual(stored.map((l) => l.tipo).sort(), ['achado', 'decisao', 'resultado'])
     assert.equal(stored[0].branch, 'feature/x')
+    const before = ctx(handle({ hook_event_name: 'SessionStart', cwd }))
+    assert.match(before, /3 lição\(ões\) candidata/)
+    assert.doesNotMatch(before, /Decisão X/)
+    const decision = stored.find((l) => l.tipo === 'decisao')
+    assert.ok(validateLesson(join(cwd, '.rethinking'), lessonId(decision), 'a.mjs:1'))
     const start = ctx(handle({ hook_event_name: 'SessionStart', cwd }))
-    assert.match(start, /Lições de missões anteriores/)
+    assert.match(start, /Lições validadas de missões anteriores/)
     assert.match(start, /Decisão X — motivo Y/)
     assert.match(start, /--licoes/)
     // regravar o mission.json não duplica lições

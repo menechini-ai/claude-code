@@ -118,6 +118,12 @@ describe('checklist.mjs --licoes', () => {
     const all = spawnSync('node', [SCRIPT, '--licoes'], { cwd: d, encoding: 'utf8' })
     assert.equal(all.status, 0)
     assert.match(all.stdout, /\[decisao\] usar parser existente \(missão: m1\)/)
+    const id = /candidata ([0-9a-f]{8})/.exec(all.stdout)[1]
+    const vago = spawnSync('node', [SCRIPT, '--validar', id, '--evidencia', 'funcionou'], { cwd: d, encoding: 'utf8' })
+    assert.equal(vago.status, 2)
+    const ok = spawnSync('node', [SCRIPT, '--validar', id, '--evidencia', 'parser.mjs:10'], { cwd: d, encoding: 'utf8' })
+    assert.equal(ok.status, 0)
+    assert.match(spawnSync('node', [SCRIPT, '--licoes', 'parser'], { cwd: d, encoding: 'utf8' }).stdout, /validada: parser\.mjs:10/)
     const filt = spawnSync('node', [SCRIPT, '--licoes', 'teste'], { cwd: d, encoding: 'utf8' })
     assert.equal(filt.status, 0)
     assert.match(filt.stdout, /faltou teste/)

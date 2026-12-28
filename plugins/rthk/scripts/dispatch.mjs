@@ -174,6 +174,15 @@ export function gateProblems(dir, mission) {
     .map((gate) => `portão ${gate} exigido (${because(gate)}): ${how[gate]}, ou aprovação do usuário com id "${WAIVER}${gate}"`)
 }
 
+function readCurrent(dir) {
+  try {
+    const { id } = JSON.parse(readFileSync(join(dir, 'missions', 'current.json'), 'utf8'))
+    return /^\d{14}$/.test(id) && existsSync(join(dir, 'missions', id)) ? id : null
+  } catch {
+    return null
+  }
+}
+
 function format(p) {
   const row = (s) => `- ${s.agent}${s.task ? ` (tarefa ${s.task})` : ''}${s.lenses?.length ? ` [${s.lenses.join(', ')}]` : ''}: ${s.why}`
   return [
@@ -210,7 +219,13 @@ function main(argv) {
     process.stderr.write('nada para analisar: passe --arquivos, --diff ou tenha uma spec com "arquivos:" nas tarefas\n')
     return 1
   }
-  if (existsSync(dir)) atomicWrite(join(dir, 'dispatch.json'), `${JSON.stringify(p, null, 2)}\n`)
+  if (existsSync(dir)) {
+    const text = `${JSON.stringify(p, null, 2)}\n`
+    atomicWrite(join(dir, 'dispatch.json'), text)
+    // A cópia na pasta da missão é o registro de por que cada agente entrou ou ficou de fora.
+    const id = readCurrent(dir)
+    if (id) atomicWrite(join(dir, 'missions', id, 'dispatch.json'), text)
+  }
   process.stdout.write(`${json ? JSON.stringify(p, null, 2) : format(p)}\n`)
   return 0
 }

@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { atomicWrite } from './atomic.mjs'
 import { run } from './checklist.mjs'
 import { gateProblems } from './dispatch.mjs'
-import { lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
+import { isValidated, lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
 
 export const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
 const MISSION_PATH = /(^|[\\/])\.rethinking[\\/]mission\.json$/
@@ -160,7 +160,13 @@ export function handle(input) {
   const context = (text) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: text } })
   const withLessons = (text) => {
     const lessons = readLessons(dir)
-    return lessons.length ? `${text} Lições de missões anteriores (consulta: checklist.mjs --licoes [termo]): ${lessonsDigest(lessons)}.` : text
+    const valid = lessons.filter(isValidated)
+    const waiting = lessons.length - valid.length
+    const notes = [
+      valid.length ? `Lições validadas de missões anteriores (consulta: checklist.mjs --licoes [termo]): ${lessonsDigest(valid)}.` : '',
+      waiting ? `${waiting} lição(ões) candidata(s), sem validação: veja com checklist.mjs --licoes; só o usuário decide validar.` : '',
+    ].filter(Boolean)
+    return [text, ...notes].join(' ')
   }
 
   if (event === 'SessionStart') {
