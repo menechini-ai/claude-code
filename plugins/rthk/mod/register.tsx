@@ -83,16 +83,22 @@ const inTurn = (work: () => Promise<void>): Promise<void> => {
   return run
 }
 
+/** A project path as the engine must read it: from the session root, which a shell `cd` does not move. */
+const inProject = async ($: EngineInterface, path: string): Promise<string> => {
+  const root = await $.session.root().catch(() => '')
+  return root ? `${root}/${path}` : path
+}
+
 const appendTo = async ($: EngineInterface, id: string, events: Event[]) => {
   const file = `${MISSIONS_DIR}/${id}/events.jsonl`
-  const before = await $.fs.read(file).catch(() => '')
-  await $.fs.write(file, appendEvents(typeof before === 'string' ? before : '', events, await $.clock.now()))
+  const before = await $.fs.read(await inProject($, file)).catch(() => '')
+  await $.fs.write(await inProject($, file), appendEvents(typeof before === 'string' ? before : '', events, await $.clock.now()))
 }
 
 /** One fact about the current mission. Without a mission on disk, nothing is written. */
 const record = ($: EngineInterface, event: Event) =>
   inTurn(async () => {
-    const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+    const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
     if (current && (current.status === 'running' || current.status === 'blocked')) await appendTo($, current.id, [event])
   })
 
@@ -102,7 +108,7 @@ const record = ($: EngineInterface, event: Event) =>
  */
 const admit = ($: EngineInterface, e: { subagentType: string; description: string; model?: string; parentModel: string }) =>
   oneAtATime(async (): Promise<{ refused: string } | { slot: { id?: string } }> => {
-    const text = await $.fs.read(MISSION_PATH).catch(() => null)
+    const text = await $.fs.read(await inProject($, MISSION_PATH)).catch(() => null)
     const mission = parseFlow(text)
     if (typeof text === 'string' && text.trim() && !mission) return { refused: 'rthk: mission.json inválido, então não dá para conferir dependência nem orçamento. Reescreva o arquivo inteiro com Write.' }
     const waiting = dependencyDenial(e.subagentType, e.description, mission)
@@ -110,9 +116,9 @@ const admit = ($: EngineInterface, e: { subagentType: string; description: strin
     // Bring the history up to date first: without it there is nowhere to count, or record, this dispatch.
     const m = typeof text === 'string' ? parseMission(text) : null
     if (m) await keep($, text as string, m)
-    const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
-    const events = current && current.goal === mission?.goal ? await $.fs.read(`${MISSIONS_DIR}/${current.id}/events.jsonl`).catch(() => '') : ''
-    const spent = budgetDenial(e.subagentType, spawnCount(events) + unrecorded, parseBudget(await $.fs.read(BUDGET_FILE).catch(() => null)), mission)
+    const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
+    const events = current && current.goal === mission?.goal ? await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/events.jsonl`)).catch(() => '') : ''
+    const spent = budgetDenial(e.subagentType, spawnCount(events) + unrecorded, parseBudget(await $.fs.read(await inProject($, BUDGET_FILE)).catch(() => null)), mission)
     if (spent) return { refused: spent }
     const limits = await read($, limitsAtom)
     const at = await $.clock.now()
@@ -131,20 +137,20 @@ const admit = ($: EngineInterface, e: { subagentType: string; description: strin
 /** Saves the agent's structured result for `scripts/result-check.mjs`; a missing block is saved as null. */
 const report = ($: EngineInterface, id: string, agent: string, answer: string) =>
   inTurn(async () => {
-    const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+    const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
     if (!current || !/^[\w-]+$/.test(id)) return
-    await $.fs.write(`${MISSIONS_DIR}/${current.id}/resultados/${id}.json`, JSON.stringify({ id, agent, result: resultBlock(answer) }, null, 2))
+    await $.fs.write(await inProject($, `${MISSIONS_DIR}/${current.id}/resultados/${id}.json`), JSON.stringify({ id, agent, result: resultBlock(answer) }, null, 2))
   })
 
 /** Copies mission.json into the mission's own folder and records what changed. */
 const keep = ($: EngineInterface, text: string, m: Mission) =>
   inTurn(async () => {
-    const prev = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+    const prev = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
     const { current, events } = advance(prev, m, await $.clock.now())
     if (!events.length) return
-    await $.fs.write(`${MISSIONS_DIR}/${current.id}/mission.json`, text)
+    await $.fs.write(await inProject($, `${MISSIONS_DIR}/${current.id}/mission.json`), text)
     await appendTo($, current.id, events)
-    await $.fs.write(CURRENT_FILE, JSON.stringify(current))
+    await $.fs.write(await inProject($, CURRENT_FILE), JSON.stringify(current))
   })
 
 const beat = async ($: EngineInterface, who: string, kind: Beat['kind'], text: string) => {
@@ -179,7 +185,7 @@ const MISSION_PATH = '.rethinking/mission.json'
  * malformed file keeps the last good mission.
  */
 const syncMission = async ($: EngineInterface) => {
-  const text = await $.fs.read(MISSION_PATH).catch(() => null)
+  const text = await $.fs.read(await inProject($, MISSION_PATH)).catch(() => null)
   const m = typeof text === 'string' ? parseMission(text) : null
   if (!m) return
   await keep($, text as string, m)
@@ -195,12 +201,12 @@ const PLAN_DIR = '.rethinking/plan'
  * process behind `scripts/opencode.mjs`, so the engine does not list it: the script's result file is the source.
  */
 const syncOpencode = async ($: EngineInterface) => {
-  const entries = await $.fs.list(PLAN_DIR).catch(() => [])
+  const entries = await $.fs.list(await inProject($, PLAN_DIR)).catch(() => [])
   const now = await $.clock.now()
   const tasks = (await read($, missionAtom))?.tasks ?? []
   for (const e of entries) {
     if (!/^tarefa-[\w.-]+\.resultado\.json$/.test(e.name)) continue
-    const text = await $.fs.read(`${PLAN_DIR}/${e.name}`).catch(() => null)
+    const text = await $.fs.read(await inProject($, `${PLAN_DIR}/${e.name}`)).catch(() => null)
     let raw: OpencodeRun | null = null
     try {
       raw = typeof text === 'string' ? (JSON.parse(text) as OpencodeRun) : null

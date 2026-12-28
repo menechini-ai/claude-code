@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 
 import { gateProblems } from './dispatch.mjs'
 import { load } from './report.mjs'
+import { rethinkingDir } from './root.mjs'
 
 const list = (v) => (Array.isArray(v) ? v : [])
 const readJson = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null)
@@ -95,7 +96,7 @@ export function format(s) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const s = status(process.argv[2] ?? '.rethinking')
+    const s = status(process.argv[2] ?? rethinkingDir())
     process.stdout.write(`${s ? format(s) : 'Nenhuma missão em andamento. Use /rthk:run <tarefa>.'}\n`)
   } catch (error) {
     process.stdout.write(`mission.json inválido: ${String(error.message).split('\n')[0]}\n`)

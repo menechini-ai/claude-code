@@ -206,7 +206,7 @@ Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última có
 - **Orçamento:** o previsto conta 2 despachos de `developer` por tarefa de código, e o teto soma a folga das 2 voltas de correção (6, 8 ou 10 conforme o risco). Acima dele o mod recusa, até você aprovar `orcamento` (libera 4).
 - **O que o mod não alcança:** agentes que não são `rthk:*`, forks, o código delegado ao opencode e o que o próprio lead faz sem despachar. Missão sem `--custo` (caminho curto) não tem teto.
 - Se o mod não conseguir conferir uma regra (arquivo ilegível ou erro), o agente `rthk:*` é recusado com o motivo.
-- `node plugins/rthk/scripts/e2e-status.mjs` confere o `/rthk:status` numa sessão real (gasta o limite do plano).
+- `node plugins/rthk/scripts/e2e.mjs` confere numa sessão real o `/rthk:status` e as regras depois de um `cd` (gasta o limite do plano).
 
 ## Resultado conferido
 

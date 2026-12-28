@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { commandFailed } from './e2e-status.mjs'
+import { commandFailed } from './e2e.mjs'
 
 describe('falha de comando', () => {
   test('é falha mesmo quando a saída do script veio junto', () => {

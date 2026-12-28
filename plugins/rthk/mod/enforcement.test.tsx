@@ -160,3 +160,24 @@ test('a failure inside the gate refuses an rthk agent instead of letting it thro
   expect(await spawn($, 'a')).toContain('não foi possível conferir')
   expect(w.started()).toBe(0)
 })
+
+// Found in a real run: a shell `cd` moved the working directory and every relative read missed.
+test('the rules hold after the lead changes directory', async ($, on) => {
+  const read: string[] = []
+  const files = new Map([['/proj/.rethinking/mission.json', JSON.stringify(mission({ tasks: waiting }))]])
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('session.root', () => ({ value: '/proj' }) as never)
+  // Like the engine after `cd .rethinking/plan`: only the absolute path finds the file.
+  on('fs.read', ((_$: unknown, e: { path: string }) => {
+    read.push(e.path)
+    return { value: files.get(e.path) ?? '' }
+  }) as never)
+  on('fs.write', (() => ({ value: undefined })) as never)
+  on('agent.spawn', (() => ({ model: 'claude-haiku-5-5', agentId: 'z1' })) as never)
+  expect(await spawn($, '#2 b', 'rthk:tester')).toContain('depende de #1')
+  expect(read.every(p => p.startsWith('/proj/'))).toBe(true)
+})

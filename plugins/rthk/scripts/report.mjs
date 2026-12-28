@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { rethinkingDir } from './root.mjs'
 
 const readText = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '')
 const readJson = (file) => {
@@ -106,7 +107,7 @@ function main(argv) {
       return 2
     } else dir = a
   }
-  const list = load(dir ?? '.rethinking', id)
+  const list = load(dir ?? rethinkingDir(), id)
   if (!list.length) {
     process.stderr.write('nenhum histórico em .rethinking/missions/\n')
     return 1

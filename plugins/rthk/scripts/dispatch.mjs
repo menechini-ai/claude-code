@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
 import { parsePerfil, parseSpec, RISCOS, riskRank } from './checklist.mjs'
+import { rethinkingDir } from './root.mjs'
 
 export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SMALL = 2
@@ -227,7 +228,7 @@ function main(argv) {
     else if (a.startsWith('-') || dir) return usage()
     else dir = a
   }
-  dir ??= '.rethinking'
+  dir ??= rethinkingDir()
   const p = run(dir, { files, diff })
   if (!p) {
     process.stderr.write('nada para analisar: passe --arquivos, --diff ou tenha uma spec com "arquivos:" nas tarefas\n')

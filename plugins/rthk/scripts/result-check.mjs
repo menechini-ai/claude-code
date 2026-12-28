@@ -8,6 +8,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { changes } from './dispatch.mjs'
+import { rethinkingDir } from './root.mjs'
 
 const LISTS = ['files', 'tests', 'unverified']
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -86,7 +87,7 @@ function main(argv) {
       return 2
     } else dir = a
   }
-  const r = run(dir ?? '.rethinking', { agent, allowed })
+  const r = run(dir ?? rethinkingDir(), { agent, allowed })
   if (json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`)
   else if (r.error) process.stderr.write(`${r.error}\n`)
   else for (const a of r.agents) process.stdout.write(a.problems.length ? `${a.agent} ${a.id}: ${a.problems.join(' | ')}\n` : `${a.agent} ${a.id}: confere\n`)

@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { run } from './checklist.mjs'
+import { rethinkingDir } from './root.mjs'
 import {
   appendAttestation,
   digestItems,
@@ -73,7 +74,7 @@ function main(argv) {
     process.stderr.write('uso: node attest.mjs [pasta=.rethinking] [--json]\n')
     return 2
   }
-  const r = attest(args[0] ?? '.rethinking')
+  const r = attest(args[0] ?? rethinkingDir())
   if (json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`)
   else if (r.ok) process.stdout.write(`Atestado: diff ${r.snapshot.slice(0, 12)} · revisão ${r.review} · checklist ${r.nota}/100\n`)
   else process.stderr.write(`atestado recusado: ${r.reason}\n`)

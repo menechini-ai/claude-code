@@ -16,6 +16,7 @@ import { atomicWrite } from './atomic.mjs'
 import { run } from './checklist.mjs'
 import { gateProblems } from './dispatch.mjs'
 import { isValidated, lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
+import { rethinkingDir } from './root.mjs'
 
 export const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
 const MISSION_PATH = /(^|[\\/])\.rethinking[\\/]mission\.json$/
@@ -152,7 +153,7 @@ function onWrite(dir) {
  * Devolve o objeto a imprimir como JSON, ou null para não dizer nada.
  */
 export function handle(input) {
-  const dir = join(input.cwd ?? process.cwd(), '.rethinking')
+  const dir = rethinkingDir(input.cwd ?? process.cwd())
   const event = input.hook_event_name
   const read = readJson(join(dir, 'mission.json'))
   const mission = read?.value

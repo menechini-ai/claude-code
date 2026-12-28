@@ -10,6 +10,7 @@ Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O usuário �
 Tarefa pequena (até 2 arquivos, sem mudar interface pública, dados nem CI): faça direto, sem enxame, sem spec e sem portão.
 
 ## Requisitos (confira antes de despachar)
+- **Fique na raiz do projeto:** não use `cd` para dentro dele (use o caminho do arquivo no comando).
 - **Suas ferramentas:** `Agent`, `Write`, `Read`, `Bash` e `AskUserQuestion`. Faltou alguma, ou a permissão foi negada? Diga qual e pare; não improvise sem ela.
 - **O ambiente:** rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos`. `falhou` = não comece. `aviso` = siga e diga a limitação no resultado (worktree órfã, missão em outra branch, hook desconectado, plugin fora do marketplace entram aqui).
 - Tabela completa (ferramentas de cada agente, Node, `gitleaks`, `gh`, versão do Claude Code, plano): `references/requisitos.md`.
