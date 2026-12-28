@@ -38,11 +38,28 @@ export const PREAMBLE = [
 
 const RATE = /\b429\b|rate.?limit|too many requests|quota|overloaded|usage limit|insufficient_quota|capacity/i
 
+const safeLine = (line) =>
+  line
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/((?:token|secret|password|passwd|api[_-]?key|authorization)\s*[=:]\s*)(?:bearer\s+)?["']?[^\s"']+/gi, '$1***')
+    .replace(/\b(?:gh[pousr]_|sk-|AKIA)[A-Za-z0-9_-]{12,}/g, '***')
+    .slice(0, 120)
+
+function toolLine(ev) {
+  const part = ev?.part
+  const tool = part?.tool ?? ev?.tool
+  if (typeof tool !== 'string' || !tool) return ''
+  const input = part?.state?.input ?? part?.input ?? ev?.input
+  const campo = (keys) => (input && typeof input === 'object' && keys.map((k) => input[k]).find((v) => typeof v === 'string' && v.trim())) || ''
+  const alvo = campo(['command', 'cmd']) || campo(['path', 'filePath', 'file_path', 'file'])
+  return safeLine(alvo ? `${tool} ${alvo}` : tool)
+}
+
 /** Lê a saída `--format json` do opencode (um evento por linha) e diz se deu certo. */
 export function classify({ code, stdout, stderr, timedOut = false, spawnError = null }) {
-  if (spawnError) return { ok: false, fallback: true, reason: spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`, text: '' }
-  if (timedOut) return { ok: false, fallback: true, reason: 'timeout', text: '' }
   const texts = []
+  const logs = []
   let tools = 0
   let eventError = ''
   for (const line of stdout.split('\n')) {
@@ -53,21 +70,28 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
       continue
     }
     if (ev?.type === 'text' && typeof ev.part?.text === 'string') texts.push(ev.part.text)
-    if (ev?.type === 'tool_use') tools++
+    if (ev?.type === 'tool_use') {
+      tools++
+      const registro = toolLine(ev)
+      if (registro) logs.push(registro)
+    }
     if (ev?.type === 'error') eventError = JSON.stringify(ev.error ?? ev).slice(0, 300)
   }
+  const log = logs.slice(-30)
+  if (spawnError) return { ok: false, fallback: true, reason: spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`, text: '', log }
+  if (timedOut) return { ok: false, fallback: true, reason: 'timeout', text: '', log }
   const text = texts.join('\n').trim()
   const noise = `${eventError}\n${stderr}`
-  if (eventError) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`, text }
+  if (eventError) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`, text, log }
   if (code !== 0) {
     const tail = stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)
-    return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${tail}` : `saiu com código ${code}: ${tail}`, text }
+    return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${tail}` : `saiu com código ${code}: ${tail}`, text, log }
   }
-  if (!text) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia', text }
+  if (!text) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia', text, log }
   // Um 429 que o opencode relata como texto normal de resposta.
-  if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: `429/limite: ${text}`, text }
-  if (tools === 0) return { ok: false, fallback: true, reason: 'resposta sem uso de ferramenta', text }
-  return { ok: true, fallback: false, reason: '', text, tools }
+  if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: `429/limite: ${text}`, text, log }
+  if (tools === 0) return { ok: false, fallback: true, reason: 'resposta sem uso de ferramenta', text, log }
+  return { ok: true, fallback: false, reason: '', text, tools, ...(log.length ? { log } : {}) }
 }
 
 /** Mata o grupo de processos do filho (detached), caindo para o filho se o grupo não existir. */
@@ -295,7 +319,7 @@ export async function delegate({ file, id, root = process.cwd(), model, agent, t
   try {
     wt = createWorktree(root, id)
   } catch (e) {
-    return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id }
+    return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id, log: [] }
   }
   const task = readFileSync(file, 'utf8')
   let name
@@ -303,7 +327,7 @@ export async function delegate({ file, id, root = process.cwd(), model, agent, t
     name = pickAgent(task, agent)
     installAgents(wt)
   } catch (e) {
-    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui instalar os agentes: ${e.message}`), text: '', id }
+    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui instalar os agentes: ${e.message}`), text: '', id, log: [] }
   }
   const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${task}`, model, agent: `${AGENT_PREFIX}${name}`, timeoutS, cwd: wt, bin })
   if (r.fallback) {
@@ -312,7 +336,7 @@ export async function delegate({ file, id, root = process.cwd(), model, agent, t
   try {
     return { ...r, id, agent: name, ...collect(root, id) }
   } catch (e) {
-    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui coletar o diff: ${e.message}`), text: r.text, id }
+    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui coletar o diff: ${e.message}`), text: r.text, id, log: r.log ?? [] }
   }
 }
 
@@ -363,7 +387,7 @@ async function main(argv) {
     process.on(sig, () => {
       for (const c of children) killTree(c, 'SIGKILL')
       const reason = limparComMotivo(root, id, `interrompido (${sig}): passe a tarefa ao rthk:developer`)
-      const o = { ...meta, status: 'done', endedAt: Date.now(), ok: false, fallback: true, reason, text: '' }
+      const o = { ...meta, status: 'done', endedAt: Date.now(), ok: false, fallback: true, reason, text: '', log: [] }
       write(o)
       out(o)
       process.exit(0)

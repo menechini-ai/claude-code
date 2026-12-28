@@ -409,3 +409,38 @@ describe('arquivos permitidos', () => {
     assert.deepEqual(opencode.outsideAllowed(['a.js'], []), ['a.js'])
   })
 })
+
+describe('T18: log do que o opencode fez', () => {
+  const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
+  test('registra ferramenta e arquivo ou comando, mascara segredo e aceita campo ausente', () => {
+    const stdout = [
+      toolEv('read', { path: '/tmp/a.txt' }),
+      toolEv('shell', { command: 'curl -H "Authorization: Bearer abc123" https://x' }),
+      toolEv('shell', { command: 'echo token=segredo; echo ghp_abcdefghijklmnop' }),
+      ev({ type: 'tool_use', part: { tool: 'read', state: { input: {} } } }),
+      textEv('feito'),
+    ].join('')
+    const r = classify({ code: 0, stdout, stderr: '' })
+    assert.equal(r.ok, true)
+    assert.deepEqual(r.log, [
+      'read /tmp/a.txt',
+      'shell curl -H "Authorization: ***" https://x',
+      'shell echo token=*** echo ***',
+      'read',
+    ])
+  })
+  test('guarda as últimas 30 linhas e limita cada uma a 120 caracteres', () => {
+    const many = Array.from({ length: 35 }, (_, i) => toolEv('read', { path: `f${i}.txt` })).join('')
+    const r = classify({ code: 0, stdout: `${many}${textEv('ok')}`, stderr: '' })
+    assert.deepEqual(r.log, Array.from({ length: 30 }, (_, i) => `read f${i + 5}.txt`))
+    const long = classify({ code: 0, stdout: `${toolEv('shell', { command: 'x'.repeat(300) })}${textEv('ok')}`, stderr: '' })
+    assert.equal(long.log[0].length, 120)
+  })
+  test('log existe também nos fallbacks', () => {
+    const r = classify({ code: 0, stdout: toolEv('read', { path: 'a.txt' }), stderr: '' })
+    assert.equal(r.fallback, true)
+    assert.deepEqual(r.log, ['read a.txt'])
+    const spawn = classify({ code: 1, stdout: '', stderr: '', spawnError: Object.assign(new Error('x'), { code: 'ENOENT' }) })
+    assert.deepEqual(spawn.log, [])
+  })
+})
