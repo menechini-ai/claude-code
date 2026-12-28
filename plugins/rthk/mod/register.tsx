@@ -67,6 +67,8 @@ let wasLive = 0
 const reserved = new Set<{ id?: string }>()
 /** Admitted spawns not yet written to the history, so the budget sees them too. */
 let unrecorded = 0
+/** Agent type by id, so a failing tool hook can still enforce rules. */
+const agentTypes = new Map<string, string>()
 /** Checking the rules and taking the slot is one step: two spawns never count at the same time. */
 let admitting: Promise<unknown> = Promise.resolve()
 
@@ -316,6 +318,7 @@ export const register: Register = on => {
     }
     if (r.agentId) {
       const id = r.agentId
+      agentTypes.set(id, e.fork ? 'fork' : e.subagentType)
       await update($, agentsAtom, list =>
         upsert(list, id, now, {
           label: e.description,
@@ -396,7 +399,11 @@ export const register: Register = on => {
         }
       }
     }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    if (next.called || !e.agentId) return next(e)
+    const type = agentTypes.get(e.agentId) ?? (await $.agent.list().catch(() => [])).find(a => a.id === e.agentId)?.type
+    return type && isGoverned(type) ? ({ deny: 'rthk: não foi possível conferir as regras desta ferramenta. Tente de novo; se repetir, rode /rthk:doctor.' } as never) : next(e)
+  })
 
   // Messages between agents, as they leave.
   on('session.send', async ($, e, next) => {

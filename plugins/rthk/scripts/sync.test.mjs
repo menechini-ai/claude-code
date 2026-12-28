@@ -167,3 +167,51 @@ describe('agente em segundo plano', () => {
     assert.equal(handle({ hook_event_name: 'Stop', cwd }).decision, 'block')
   })
 })
+
+describe('trava do .sync.json', () => {
+  test('T14: trava de processo vivo faz o hook lançar "trava ocupada"', () => {
+    const cwd = project(mission())
+    writeFileSync(join(cwd, '.rethinking', '.sync.json.lock'), JSON.stringify({ pid: process.pid, until: Date.now() + 60000, token: 'outro' }))
+    assert.throws(() => agentDone(cwd), /trava ocupada/)
+  })
+  test('T15: keptPending mantém a pendência posterior ao início e descarta a anterior', async () => {
+    const { keptPending } = await import('./sync.mjs')
+    assert.deepEqual(keptPending({ at: 200 }, 100), { at: 200 })
+    assert.equal(keptPending({ at: 50 }, 100), null)
+  })
+})
+
+describe('opencode: --discard e vários comandos no mesmo Bash', () => {
+  const run = (command, stdout) => ctx(handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout }, cwd: project(mission()) }))
+  const discard = 'node x/scripts/opencode.mjs --discard 1'
+  const discarded = JSON.stringify({ ok: true, id: '1' })
+  test('T16a: --discard bem-sucedido é relatado como descartado', () => {
+    const out = run(discard, discarded)
+    assert.match(out, /descartad/)
+    assert.doesNotMatch(out, /aplicado/)
+  })
+  test('T16b: linha extra depois do JSON do --discard não vira "apply falhou"', () => assert.doesNotMatch(run(discard, `${discarded}\nOn branch x`), /apply falhou/))
+  test('T16c: --discard que falha é relatado com o motivo', () => assert.match(run(discard, JSON.stringify({ ok: false, id: '1', reason: 'sobrou branch' })), /--discard falhou \(sobrou branch\)/))
+  test('T17: dois --apply geram um relato por id, cada um com o próprio resultado', () => {
+    const out = run(
+      'node x/scripts/opencode.mjs --apply 1; node x/scripts/opencode.mjs --apply 2',
+      [{ ok: true, id: '1' }, { ok: false, id: '2', reason: 'não aplica' }].map((r) => JSON.stringify(r)).join('\n'),
+    )
+    assert.match(out, /tarefa 1\b(?:(?!tarefa \d).)*aplicado/)
+    assert.match(out, /tarefa 2\b(?:(?!tarefa \d).)*não aplica/)
+  })
+})
+
+describe('opencode: comando em várias linhas e heredoc', () => {
+  const run = (command) => handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: JSON.stringify({ ok: true, id: '1' }) }, cwd: project(mission()) })
+  const call = 'node x/scripts/opencode.mjs --apply 1'
+  const heredoc = `cat > notas.md <<'EOF'\n${call}\nEOF`
+  const aplicado = /tarefa 1: O patch foi aplicado/
+  test('chamada na segunda linha é reconhecida', () => assert.match(ctx(run(`cd x\n${call}`)), aplicado))
+  test('chamada citada no corpo de heredoc é ignorada', () => assert.equal(run(heredoc), null))
+  test('chamada real depois do heredoc é reconhecida', () => assert.match(ctx(run(`${heredoc}\n${call}`)), aplicado))
+  test('continuação com barra invertida é reconhecida', () => {
+    assert.match(ctx(run('node \\\n  x/scripts/opencode.mjs --apply 1')), aplicado)
+    assert.match(ctx(run('node x/scripts/opencode.mjs \\\n  --apply 1')), aplicado)
+  })
+})

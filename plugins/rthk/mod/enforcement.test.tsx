@@ -4,21 +4,30 @@ import { expect, test } from 'claude-code/testing'
 const NOW = Date.parse('2026-10-03T18:00:00Z')
 const HISTORY = '.rethinking/missions/20261003180000'
 
-type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void }
+type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void; failClock: () => void; toolCalls: () => number }
 
 const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ value: NOW })): World => {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
   const agents: World['agents'] = []
   const held: { path: string; calls: number[]; seen: number; gate: Promise<void> }[] = []
-  const key = (p: string) => p.slice(p.indexOf('.rethinking'))
+  const key = (p: string) => p.slice(p.lastIndexOf('.rethinking'))
   let n = 0
+  let calls = 0
+  let broken = false
   let began = () => {}
   const first = new Promise<void>(r => (began = r))
   on('clock.every', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
-  on('clock.now', clock)
+  on('clock.now', () => {
+    if (broken) throw new Error('clock failed')
+    return clock()
+  })
+  on('tool.call', () => {
+    calls++
+    return { result: 'ok', text: 'ok' }
+  })
   on('agent.list', () => ({ value: agents.map(a => ({ ...a, description: a.id, name: a.id })) }))
   on('fs.read', async (_$: unknown, e: { path: string }) => {
     for (const h of held) if (key(e.path) === h.path && h.calls.includes(++h.seen)) await h.gate
@@ -47,6 +56,10 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
     finish: id => {
       agents.find(a => a.id === id)!.status = 'completed'
     },
+    failClock: () => {
+      broken = true
+    },
+    toolCalls: () => calls,
   }
 }
 
@@ -180,4 +193,32 @@ test('the rules hold after the lead changes directory', async ($, on) => {
   on('agent.spawn', (() => ({ model: 'claude-haiku-5-5', agentId: 'z1' })) as never)
   expect(await spawn($, '#2 b', 'rthk:tester')).toContain('depende de #1')
   expect(read.every(p => p.startsWith('/proj/'))).toBe(true)
+})
+
+test('a failing tool hook refuses an rthk reviewer but lets the lead and an Explore agent through', async ($, on) => {
+  const w = world(on)
+  const reviewer = JSON.parse(await spawn($, 'revisar', 'rthk:reviewer'))
+  const explorer = JSON.parse(await spawn($, 'explorar', 'Explore'))
+  w.failClock()
+
+  const refused = await $.tool.call({ tool: 'Write', agentId: reviewer.agentId, file_path: '/p/README.md', content: 'x' } as never)
+  expect((refused as { deny?: string }).deny).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+
+  const lead = await $.tool.call({ tool: 'Write', file_path: '/p/README.md', content: 'x' } as never)
+  expect((lead as { deny?: string }).deny).toBeUndefined()
+  const other = await $.tool.call({ tool: 'Write', agentId: explorer.agentId, file_path: '/p/README.md', content: 'x' } as never)
+  expect((other as { deny?: string }).deny).toBeUndefined()
+  expect(w.toolCalls()).toBe(2)
+})
+
+test('a failing tool hook refuses an rthk tester already in the engine agent list', async ($, on) => {
+  const w = world(on)
+  w.agents.push({ id: 't1', status: 'running', type: 'rthk:tester' })
+  await $.command.run({ command: 'rthk', args: '' } as never)
+  w.failClock()
+
+  const refused = await $.tool.call({ tool: 'Write', agentId: 't1', file_path: '/p/README.md', content: 'x' } as never)
+  expect((refused as { deny?: string }).deny).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
 })

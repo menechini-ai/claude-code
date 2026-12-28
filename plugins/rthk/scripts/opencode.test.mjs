@@ -11,7 +11,7 @@ const ev = (o) => `${JSON.stringify(o)}\n`
 const textEv = (t) => ev({ type: 'text', part: { text: t } })
 
 describe('classify', () => {
-  test('sucesso devolve o texto', () => assert.deepEqual(classify({ code: 0, stdout: textEv('feito'), stderr: '' }), { ok: true, fallback: false, reason: '', text: 'feito', tools: 0 }))
+  test('sucesso devolve o texto', () => assert.deepEqual(classify({ code: 0, stdout: `${ev({ type: 'tool_use' })}${textEv('feito')}`, stderr: '' }), { ok: true, fallback: false, reason: '', text: 'feito', tools: 1 }))
   test('conta os eventos tool_use', () => assert.equal(classify({ code: 0, stdout: `${ev({ type: 'tool_use' })}${ev({ type: 'tool_use' })}${textEv('ok')}`, stderr: '' }).tools, 2))
   test('429 no stderr com código != 0 vira fallback', () => {
     const r = classify({ code: 1, stdout: '', stderr: 'Error: 429 Too Many Requests' })
@@ -25,8 +25,14 @@ describe('classify', () => {
   })
   test('outro erro vira fallback com o código', () => assert.match(classify({ code: 7, stdout: '', stderr: 'boom' }).reason, /código 7: boom/))
   test('resposta vazia vira fallback', () => assert.equal(classify({ code: 0, stdout: '', stderr: '' }).reason, 'resposta vazia'))
+  test('texto sem uso de ferramenta vira fallback', () => {
+    const r = classify({ code: 0, stdout: textEv('resposta qualquer'), stderr: '' })
+    assert.equal(r.ok, false)
+    assert.equal(r.fallback, true)
+    assert.match(r.reason, /resposta sem uso de ferramenta/)
+  })
   test('429 escrito como resposta curta vira fallback', () => assert.equal(classify({ code: 0, stdout: textEv('Error 429: rate limit'), stderr: '' }).fallback, true))
-  test('texto longo que cita "quota" não é 429', () => assert.equal(classify({ code: 0, stdout: textEv(`Ajustei o quota.ts. ${'x'.repeat(500)}`), stderr: '' }).ok, true))
+  test('texto longo que cita "quota" não é 429', () => assert.equal(classify({ code: 0, stdout: `${ev({ type: 'tool_use' })}${textEv(`Ajustei o quota.ts. ${'x'.repeat(500)}`)}`, stderr: '' }).ok, true))
   test('timeout e binário ausente', () => {
     assert.equal(classify({ code: 1, stdout: '', stderr: '', timedOut: true }).reason, 'timeout')
     assert.match(classify({ code: 1, stdout: '', stderr: '', spawnError: Object.assign(new Error('x'), { code: 'ENOENT' }) }).reason, /não encontrado/)
@@ -35,20 +41,75 @@ describe('classify', () => {
 
 describe('runOpencode', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rthk-oc-'))
-  after(() => rmSync(dir, { recursive: true, force: true }))
+  const pidFile = join(dir, 'neto.pid')
+  after(() => {
+    try {
+      const p = Number(readFileSync(pidFile, 'utf8').trim())
+      if (p) process.kill(p, 'SIGKILL')
+    } catch {}
+    rmSync(dir, { recursive: true, force: true })
+  })
   const fake = (name, body) => {
     const p = join(dir, name)
     writeFileSync(p, `#!/bin/sh\n${body}\n`)
     chmodSync(p, 0o755)
     return p
   }
-  test('binário falso com sucesso', async () => assert.equal((await runOpencode({ prompt: 'x', bin: fake('ok', `echo '{"type":"text","part":{"text":"pronto"}}'`) })).text, 'pronto'))
+  test('binário falso com sucesso', async () => assert.equal((await runOpencode({ prompt: 'x', bin: fake('ok', `echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"pronto"}}'`) })).text, 'pronto'))
   test('binário falso com 429', async () => {
     const r = await runOpencode({ prompt: 'x', bin: fake('429', 'echo "429 Too Many Requests" >&2; exit 1') })
     assert.equal(r.fallback, true)
     assert.match(r.reason, /^429/)
   })
   test('timeout mata o processo', async () => assert.equal((await runOpencode({ prompt: 'x', timeoutS: 0.2, bin: fake('slow', 'sleep 5') })).reason, 'timeout'))
+  test('timeout mata o processo neto', { timeout: 15000 }, async () => {
+    const bin = fake('kill-group', `trap '' TERM; sleep 30 & echo $! > "${pidFile}"; wait`)
+    let pid
+    try {
+      assert.equal((await runOpencode({ prompt: 'x', bin, timeoutS: 0.3 })).reason, 'timeout')
+      let morto = false
+      for (let i = 0; i < 30 && !morto; i++) {
+        try {
+          pid = Number(readFileSync(pidFile, 'utf8').trim())
+          process.kill(pid, 0)
+        } catch {
+          morto = Number.isInteger(pid) && pid > 0
+        }
+        if (!morto) await new Promise((r) => setTimeout(r, 100))
+      }
+      assert.equal(morto, true, 'processo neto continua vivo após o timeout')
+    } finally {
+      try {
+        const p = pid ?? Number(readFileSync(pidFile, 'utf8').trim())
+        if (p) process.kill(p, 'SIGKILL')
+      } catch {}
+    }
+  })
+  test('timeout mata o neto que ignora SIGTERM mesmo com o pai já fechado', { timeout: 15000 }, async () => {
+    const netoFile = join(dir, 'neto-solto.pid')
+    const bin = fake('kill-orfao', `(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $! > "${netoFile}"; wait`)
+    let pid
+    try {
+      assert.equal((await runOpencode({ prompt: 'x', bin, timeoutS: 0.3 })).reason, 'timeout')
+      pid = Number(readFileSync(netoFile, 'utf8').trim())
+      assert.ok(Number.isInteger(pid) && pid > 0)
+      const vivo = () => {
+        try {
+          process.kill(pid, 0)
+          return true
+        } catch {
+          return false
+        }
+      }
+      for (let i = 0; i < 30 && vivo(); i++) await new Promise((r) => setTimeout(r, 100))
+      assert.equal(vivo(), false, 'processo neto continua vivo após o timeout')
+    } finally {
+      try {
+        const p = pid ?? Number(readFileSync(netoFile, 'utf8').trim())
+        if (p) process.kill(p, 'SIGKILL')
+      } catch {}
+    }
+  })
   test('binário inexistente', async () => assert.match((await runOpencode({ prompt: 'x', bin: join(dir, 'nao-existe') })).reason, /não encontrado/))
 })
 
@@ -78,7 +139,7 @@ describe('worktree', () => {
 
   test('isola a edição, devolve o patch e só muda a árvore principal no apply', async () => {
     writeFileSync(join(root, 'sem-commit.txt'), 'teste vermelho\n') // vem junto para a worktree
-    const r = await delegate({ file: task, id: '1', root, bin: bin('oc', `test -f sem-commit.txt || exit 9; echo novo > b.txt; echo '{"type":"text","part":{"text":"feito"}}'`) })
+    const r = await delegate({ file: task, id: '1', root, bin: bin('oc', `test -f sem-commit.txt || exit 9; echo novo > b.txt; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`) })
     assert.equal(r.fallback, false, r.reason)
     assert.deepEqual(r.files, ['b.txt'])
     assert.equal(existsSync(join(root, 'b.txt')), false)
@@ -94,10 +155,97 @@ describe('worktree', () => {
     assert.equal(sh('branch', '--list', 'rthk/tarefa-2').trim(), '')
   })
   test('patch que não aplica é recusado', async () => {
-    const r = await delegate({ file: task, id: '3', root, bin: bin('oc3', `echo mudou > a.txt; echo '{"type":"text","part":{"text":"ok"}}'`) })
+    const r = await delegate({ file: task, id: '3', root, bin: bin('oc3', `echo mudou > a.txt; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"ok"}}'`) })
     assert.equal(r.fallback, false, r.reason)
     writeFileSync(join(root, 'a.txt'), 'conflito\n')
     assert.match(applyTask(root, '3').reason, /não aplica/)
+  })
+  test('discard com worktree travada reporta leftovers e preserva o patch', async () => {
+    const r = await delegate({
+      file: task,
+      id: '4',
+      root,
+      bin: bin('oc4', `echo novo4 > b4.txt; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`),
+    })
+    assert.equal(r.fallback, false, r.reason)
+    const solto = join(root, '.rethinking', 'wt', '4', 'nao-commitado.txt')
+    writeFileSync(solto, 'trabalho\n')
+    sh('worktree', 'lock', '.rethinking/wt/4')
+    try {
+      const p = spawnSync(process.execPath, [join(import.meta.dirname, 'opencode.mjs'), '--discard', '4'], { cwd: root, encoding: 'utf8' })
+      const out = JSON.parse(p.stdout.trim())
+      assert.equal(out.ok, false)
+      assert.ok(Array.isArray(out.leftovers))
+      assert.ok(out.leftovers.includes('rthk/tarefa-4'))
+      assert.ok(out.leftovers.some((l) => l.endsWith(join('.rethinking', 'wt', '4'))))
+      assert.equal(existsSync(solto), true)
+      assert.equal(existsSync(join(root, '.rethinking', 'plan', 'tarefa-4.patch')), true)
+    } finally {
+      try { sh('worktree', 'unlock', '.rethinking/wt/4') } catch {}
+      try { sh('worktree', 'remove', '--force', '.rethinking/wt/4') } catch {}
+      try { sh('branch', '-D', 'rthk/tarefa-4') } catch {}
+      try { rmSync(join(root, '.rethinking', 'plan', 'tarefa-4.patch'), { force: true }) } catch {}
+    }
+  })
+  const limparTravada = (id) => {
+    for (const args of [['worktree', 'unlock', `.rethinking/wt/${id}`], ['worktree', 'remove', '--force', `.rethinking/wt/${id}`], ['branch', '-D', `rthk/tarefa-${id}`]]) {
+      try { sh(...args) } catch {}
+    }
+    rmSync(join(root, '.rethinking', 'plan', `tarefa-${id}.patch`), { force: true })
+  }
+  test('apply com worktree travada aplica e avisa o que sobrou', async () => {
+    try {
+      const r = await delegate({ file: task, id: '10', root, bin: bin('oc10', `echo novo10 > b10.txt; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`) })
+      assert.equal(r.fallback, false, r.reason)
+      sh('worktree', 'lock', '.rethinking/wt/10')
+      const p = spawnSync(process.execPath, [join(import.meta.dirname, 'opencode.mjs'), '--apply', '10'], { cwd: root, encoding: 'utf8' })
+      const out = JSON.parse(p.stdout.trim())
+      assert.equal(out.ok, true, out.reason)
+      assert.match(out.aviso ?? '', /sobrou: .*rthk\/tarefa-10/)
+    } finally {
+      limparTravada('10')
+    }
+  })
+  test('fallback com worktree travada põe a sobra no reason', async () => {
+    try {
+      const r = await delegate({ file: task, id: '11', root, bin: bin('oc11', 'git worktree lock . || exit 9; echo 429 Too Many Requests >&2; exit 1') })
+      assert.equal(r.fallback, true)
+      assert.match(r.reason, /^429.*sobrou: .*rthk\/tarefa-11/)
+    } finally {
+      limparTravada('11')
+    }
+  })
+  const planDir = join(root, '.rethinking', 'plan')
+  const comTarefa = async (id, texto, cmd) => {
+    const file = join(planDir, `tarefa-${id}.md`)
+    writeFileSync(file, texto)
+    const r = await delegate({ file, id, root, bin: bin(`oc${id}`, `${cmd}; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`) })
+    assert.equal(r.fallback, false, r.reason)
+    return applyTask(root, id)
+  }
+  test('apply recusa arquivo fora da linha arquivos:', async () => {
+    const r = await comTarefa('5', 'faça x\narquivos: c1.txt\n', 'echo um > c1.txt; echo dois > c2.txt')
+    assert.equal(r.ok, false)
+    assert.match(r.reason, /c2\.txt/)
+    assert.equal(existsSync(join(root, 'c1.txt')), false)
+    assert.equal(existsSync(join(root, 'c2.txt')), false)
+    assert.equal(existsSync(join(planDir, 'tarefa-5.patch')), true)
+  })
+  test('apply recusa rename cuja origem está fora da lista', async () => {
+    const r = await comTarefa('6', 'faça x\narquivos: novo.txt\n', 'mv a.txt novo.txt')
+    assert.equal(r.ok, false)
+    assert.match(r.reason, /a\.txt/)
+  })
+  test('tarefa sem linha arquivos: aplica com aviso', async () => {
+    const r = await comTarefa('7', 'faça x\n', 'echo tres > c3.txt')
+    assert.equal(r.ok, true, r.reason)
+    assert.match(r.aviso ?? '', /sem linha arquivos:/)
+  })
+  test('apply recusa arquivo fora da linha - arquivos:', async () => {
+    const r = await comTarefa('8', 'faça x\n- arquivos: d1.txt\n', 'echo um > d1.txt; echo dois > d2.txt')
+    assert.equal(r.ok, false)
+    assert.match(r.reason, /d2\.txt/)
+    assert.equal(existsSync(join(root, 'd2.txt')), false)
   })
   test('atomicWrite não deixa temporário', () => {
     const f = join(root, 'x', 'y.json')
@@ -162,7 +310,7 @@ describe('resultado gravado e interrupção', () => {
     rmSync(resultPath)
   })
   test('grava o resultado ao terminar e --status o devolve', async () => {
-    script(`echo novo > b.txt; echo '{"type":"text","part":{"text":"feito"}}'`)
+    script(`echo novo > b.txt; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`)
     const out = JSON.parse(await collect(cli('.rethinking/plan/tarefa-9.md')))
     assert.equal(out.fallback, false, out.reason)
     const st = JSON.parse(await collect(cli('--status', '9')))
@@ -175,16 +323,60 @@ describe('resultado gravado e interrupção', () => {
     assert.equal(existsSync(resultPath), false)
   })
   test('SIGTERM mata o opencode, limpa a worktree e grava o fallback', async () => {
-    script('sleep 30')
+    const netoFile = join(root, '.rethinking', 'neto.pid')
+    script(`sleep 30 & echo $! > "${netoFile}"; wait`)
+    const neto = () => (existsSync(netoFile) ? Number(readFileSync(netoFile, 'utf8').trim()) : 0)
+    const vivo = (pid) => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    after(() => {
+      const pid = neto()
+      if (pid && vivo(pid)) process.kill(pid, 'SIGKILL')
+    })
     const p = cli('.rethinking/plan/tarefa-9.md')
     const done = collect(p)
     for (let i = 0; i < 50 && readStatus(root, '9').status !== 'running'; i++) await new Promise((r) => setTimeout(r, 100))
-    await new Promise((r) => setTimeout(r, 400))
+    for (let i = 0; i < 50 && !neto(); i++) await new Promise((r) => setTimeout(r, 100))
+    const pid = neto()
+    assert.ok(pid > 0, 'o opencode falso não gravou o PID do neto')
     p.kill('SIGTERM')
     const out = JSON.parse(await done)
     assert.equal(out.fallback, true)
     assert.match(out.reason, /interrompido \(SIGTERM\)/)
     assert.equal(readStatus(root, '9').status, 'done')
     assert.equal(existsSync(join(root, '.rethinking', 'wt', '9')), false)
+    for (let i = 0; i < 30 && vivo(pid); i++) await new Promise((r) => setTimeout(r, 100))
+    assert.equal(vivo(pid), false, 'processo neto continua vivo após o SIGTERM')
+  })
+})
+
+import * as opencode from './opencode.mjs'
+
+describe('arquivos permitidos', () => {
+  test('allowedFiles: sem linha é null, linha vazia é [] e tira crases e ./', () => {
+    assert.equal(opencode.allowedFiles('faça x'), null)
+    assert.deepEqual(opencode.allowedFiles('faça x\narquivos:\n'), [])
+    assert.deepEqual(opencode.allowedFiles('faça x\n  Arquivos: `a.js`, ./b/c.js, `./d.js`\nfim'), ['a.js', 'b/c.js', 'd.js'])
+    assert.deepEqual(opencode.allowedFiles('arquivos: a.js\narquivos: b.js'), ['a.js'])
+  })
+  test('allowedFiles aceita marcador de lista, negrito e "arquivos permitidos"', () => {
+    for (const linha of ['- arquivos: a.js', '**arquivos:** a.js', 'Arquivos permitidos: a.js', '* **Arquivos permitidos**: a.js']) {
+      assert.deepEqual(opencode.allowedFiles(`faça x\n${linha}\nfim`), ['a.js'], linha)
+    }
+    assert.deepEqual(opencode.allowedFiles('- arquivos: **a.js**, **`b.js`**'), ['a.js', 'b.js'])
+    assert.deepEqual(opencode.allowedFiles('**arquivos:** src/**, **/a.js'), ['src/**', '**/a.js'])
+  })
+  test('allowedFiles ignora menção no meio da linha', () => {
+    assert.equal(opencode.allowedFiles('edite os arquivos: a.js\nveja - arquivos: b.js'), null)
+  })
+  test('outsideAllowed devolve só o que está fora da lista', () => {
+    assert.deepEqual(opencode.outsideAllowed(['src/x/y.js'], ['src/**']), [])
+    assert.deepEqual(opencode.outsideAllowed(['a.js', 'b/a.js'], ['a.js']), ['b/a.js'])
+    assert.deepEqual(opencode.outsideAllowed(['a.js'], []), ['a.js'])
   })
 })

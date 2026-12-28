@@ -117,11 +117,16 @@ const lines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean)
 const NOT_CODE = /(\.md|\.test\.[\w]+|(^|\/)registry(\.local)?\.json)$/i
 
 /** Arquivos e linhas novas desde a base (`develop`, ou HEAD), incluindo o que ainda não foi commitado. */
-const BASES = ['develop', 'origin/develop', 'main', 'origin/main', 'master', 'origin/master']
+const BASES = ['develop', 'origin/develop', 'main', 'origin/main', 'master', 'origin/master', 'origin/HEAD']
+const NO_BASE = 'sem branch base: crie ou busque develop/main (ou origin/HEAD) para comparar o diff'
 
 export function changes(cwd) {
   // Sem base, o que já foi commitado some do diff e os portões passam em silêncio.
-  const base = BASES.reduce((found, ref) => found || git(cwd, ['merge-base', 'HEAD', ref]).trim(), '') || 'HEAD'
+  // Com HEAD (ao menos um commit) e nenhuma base conhecida, avisa.
+  const head = git(cwd, ['rev-parse', '--verify', 'HEAD']).trim()
+  const resolved = BASES.reduce((found, ref) => found || git(cwd, ['merge-base', 'HEAD', ref]).trim(), '')
+  const error = head && !resolved ? NO_BASE : undefined
+  const base = resolved || 'HEAD'
   const untracked = lines(git(cwd, ['ls-files', '--others', '--exclude-standard'])).filter((f) => !f.startsWith('.rethinking/'))
   const files = union(lines(git(cwd, ['diff', '--name-only', base])), untracked)
   let added = ''
@@ -135,7 +140,7 @@ export function changes(cwd) {
       added += readFileSync(join(cwd, f), 'utf8').slice(0, 200_000)
     } catch {}
   }
-  return { files, added }
+  return { files, added, error }
 }
 
 const newest = (dir, prefix) => {
@@ -152,6 +157,7 @@ export function run(dir, { files = null, diff = false } = {}) {
   let added = ''
   if (diff) {
     const c = changes(dirname(resolve(dir)))
+    if (c.error) return { error: c.error }
     added = c.added
     const known = new Set(tasks.flatMap((t) => t.files))
     const extra = c.files.filter((f) => !known.has(f))
@@ -184,7 +190,8 @@ function qaRefused(dir, mission) {
 export function gateProblems(dir, mission) {
   const verdict = qaRefused(dir, mission)
   const root = dirname(resolve(dir))
-  const { files, added } = changes(root)
+  const { files, added, error } = changes(root)
+  if (error) verdict.push(error)
   if (!files.length) return verdict
   const ficha = newest(join(dir, 'plan'), 'ficha')
   const p = plan({ registry: loadRegistry(dir), tasks: [{ id: 'diff', files }], added, perfil: ficha ? parsePerfil(ficha) : null })
@@ -245,6 +252,10 @@ function main(argv) {
   }
   dir ??= rethinkingDir()
   const p = run(dir, { files, diff })
+  if (p?.error) {
+    process.stderr.write(`${p.error}\n`)
+    return 1
+  }
   if (!p) {
     process.stderr.write('nada para analisar: passe --arquivos, --diff ou tenha uma spec com "arquivos:" nas tarefas\n')
     return 1

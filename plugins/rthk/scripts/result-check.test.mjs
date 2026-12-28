@@ -31,7 +31,7 @@ describe('resultado declarado', () => {
 
   test('lê o histórico da missão atual no disco', () => {
     const root = mkdtempSync(join(tmpdir(), 'rthk-res-'))
-    execFileSync('git', ['-C', root, 'init', '-q'])
+    execFileSync('git', ['-C', root, 'init', '-qb', 'main'])
     execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base'])
     const dir = join(root, '.rethinking')
     const folder = join(dir, 'missions', '20260101000000')
@@ -42,5 +42,23 @@ describe('resultado declarado', () => {
     writeFileSync(join(folder, 'resultados', 'x1.json'), JSON.stringify({ id: 'x1', agent: 'rthk:developer', result: { ...result, files: [join(root, 'a.js')] } }))
     assert.deepEqual(run(dir).agents[0].problems, [])
     assert.match(run(dir, { agent: 'zz' }).error, /sem resultado/)
+  })
+
+  test('sem branch base, devolve o motivo no erro', () => {
+    const root = mkdtempSync(join(tmpdir(), 'rthk-res-sem-base-'))
+    const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    git('init', '-qb', 'trunk')
+    git('commit', '-qm', 'base', '--allow-empty')
+    git('switch', '-c', 'feature/x')
+    mkdirSync(join(root, 'src', 'auth'), { recursive: true })
+    writeFileSync(join(root, 'src', 'auth', 'login.js'), 'export const a = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'auth')
+    const dir = join(root, '.rethinking')
+    const folder = join(dir, 'missions', '20260101000000')
+    mkdirSync(join(folder, 'resultados'), { recursive: true })
+    writeFileSync(join(dir, 'missions', 'current.json'), JSON.stringify({ id: '20260101000000' }))
+    writeFileSync(join(folder, 'resultados', 'x1.json'), JSON.stringify({ id: 'x1', agent: 'rthk:developer', result: { ...result, files: [join(root, 'src/auth/login.js')] } }))
+    assert.match(run(dir).error ?? '', /sem branch base/)
   })
 })
