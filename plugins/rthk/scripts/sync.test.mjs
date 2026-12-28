@@ -156,3 +156,14 @@ describe('opencode: só o comando que roda o script conta', () => {
     assert.match(ctx(run(cwd, 'cd /p && node /x/scripts/opencode.mjs .rethinking/plan/tarefa-2.md')), /opencode/)
   })
 })
+
+describe('agente em segundo plano', () => {
+  test('o lançamento não diz que terminou; o SubagentStop marca a pendência', () => {
+    const cwd = project(mission())
+    const launched = handle({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'rthk:developer' }, tool_response: { status: 'async_launched' }, cwd })
+    assert.equal(launched, null)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }), null)
+    assert.equal(handle({ hook_event_name: 'SubagentStop', agent_type: 'rthk:developer', cwd }), null)
+    assert.equal(handle({ hook_event_name: 'Stop', cwd }).decision, 'block')
+  })
+})

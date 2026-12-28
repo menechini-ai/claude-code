@@ -1,6 +1,19 @@
 ---
 name: run
 description: Orquestra uma missão grande com subagentes especializados (architect, developer, tester, reviewer, qa, security, search, docs, pr-audit), executa sozinho o que está autorizado e só pede aprovação em decisões relevantes. Acompanhe no painel /rthk. Use em "/rthk:run <tarefa>", "divide essa tarefa em agentes", "roda o enxame".
+allowed-tools:
+  - 'Read(/${CLAUDE_PLUGIN_ROOT}/**)'
+  - 'Edit(.rethinking/**)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs")'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --custo:*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos:*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --verificacoes:*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --licoes:*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs":*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/result-check.mjs":*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/attest.mjs":*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs":*)'
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/report.mjs":*)'
 ---
 
 # run: orquestrador (humano aprova só o que importa)
@@ -10,7 +23,7 @@ Princípio: a IA planeja, delega, executa, testa, revisa e entrega. O usuário �
 Tarefa pequena (até 2 arquivos, sem mudar interface pública, dados nem CI): faça direto, sem enxame, sem spec e sem portão.
 
 ## Requisitos (confira antes de despachar)
-- **Fique na raiz do projeto:** não use `cd` para dentro dele (use o caminho do arquivo no comando).
+- **Comandos que não pedem permissão à toa:** um script por chamada, escrito inteiro como `node "${CLAUDE_PLUGIN_ROOT}/scripts/x.mjs" ...`, sem variável de shell, `;`, `&&`, pipe nem `cd`. Arquivo se lê com `Read`, não com `cat`.
 - **Suas ferramentas:** `Agent`, `Write`, `Read`, `Bash` e `AskUserQuestion`. Faltou alguma, ou a permissão foi negada? Diga qual e pare; não improvise sem ela.
 - **O ambiente:** rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos`. `falhou` = não comece. `aviso` = siga e diga a limitação no resultado (worktree órfã, missão em outra branch, hook desconectado, plugin fora do marketplace entram aqui).
 - Tabela completa (ferramentas de cada agente, Node, `gitleaks`, `gh`, versão do Claude Code, plano): `references/requisitos.md`.
@@ -93,7 +106,7 @@ Atualize ao criar o plano, a cada mudança de estado de tarefa, de `phase` ou de
 | lentidão, consumo, escala | `${CLAUDE_PLUGIN_ROOT}/skills/lens-performance/SKILL.md` |
 | defeito ou teste falhando | `${CLAUDE_PLUGIN_ROOT}/skills/debugging/SKILL.md` |
 
-5. **Validar:** o `tester` roda os comandos da seção "Verificação" do projeto (`checklist.mjs --verificacoes`) que cobrem os arquivos tocados, e você registra cada um em `verificacoes` com o resultado real (`ok` ou `falhou`); missão `done` de tipo diferente de `docs` e `prompt` exige a lista, toda em `ok`. Depois: `tester`, `reviewer` e, se houver segredos, rede, comandos ou permissões, `security`. Ordem: `tester` primeiro, depois `reviewer` (que aplica `change-sweep` e `simplify`), `qa` (risco `medio` ou mais: julga se os testes bastam; `INSUFICIENTE` volta ao `developer` como `FAIL-IMPL`) e `security` quando couber, no máximo 2 por vez. Ao `reviewer` e ao `security`, diga o escopo e os `CA`, nunca o que achar. O `reviewer` responde também o teste do nível (`references/nivel.md`) e, com `change-sweep`, os sinais de `anti-slop`. Revisor não cria subagentes. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
+5. **Validar:** o `tester` roda os comandos da seção "Verificação" do projeto (`checklist.mjs --verificacoes`) que cobrem os arquivos tocados, e você registra cada um em `verificacoes` com o resultado real (`ok` ou `falhou`); missão `done` de tipo diferente de `docs` e `prompt` exige a lista, toda em `ok`. Depois: `tester`, `reviewer` e, se houver segredos, rede, comandos ou permissões, `security`. Ordem: `tester` primeiro, depois `reviewer` (que aplica `change-sweep` e `simplify`), `qa` (risco `medio` ou mais: julga se os testes bastam; `INSUFICIENTE` volta ao `developer` como `FAIL-IMPL` e o `qa` roda de novo: o mod recusa gravar `done` sobre esse veredito) e `security` quando couber, no máximo 2 por vez. Ao `reviewer` e ao `security`, diga o escopo e os `CA`, nunca o que achar. O `reviewer` responde também o teste do nível (`references/nivel.md`) e, com `change-sweep`, os sinais de `anti-slop`. Revisor não cria subagentes. Cada subagente valida o próprio resultado e devolve só o essencial (até 10 linhas).
 **Conferir o que foi declarado:** depois de cada `developer`, `tester`, `reviewer`, `security` ou `docs`, rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/result-check.mjs" --agente <id do agente>` (com `--arquivos a,b` para o `developer`). Não bateu: a tarefa não vira `done`; peça o bloco ou a correção uma vez e, se persistir, confira à mão e registre. O `status: done` do agente é uma afirmação dele, não a prova.
 
 6. **Corrigir:** o reviewer devolve o relatório no formato de `references/review.md` (você grava `review-<carimbo>.md` em `.rethinking/plan/`) e fecha com um veredito. `FAIL-IMPL` volta ao `developer`; `FAIL-DESIGN` volta ao architect para ajustar o passo; `FAIL-SPEC` volta ao portão da spec, com nova aprovação. Achados `CRITICO` ou `IMPORTANTE` com confiança `alta` ou `media` (e critério `CA` não atendido) contam como falha; confiança `baixa` e `INFO` vão para Pendências (um `CRITICO` de confiança baixa vira decisão). Máximo 2 voltas; depois vira decisão para o usuário. Rode o checklist a cada rodada e anote a nota em `notas`; se a volta não subiu a nota, pare e peça decisão com as notas à vista (`references/resume.md`).

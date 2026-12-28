@@ -167,10 +167,25 @@ const WAIVER = 'dispensa-'
  * Portões que os sinais do diff exigem e a missão ainda não cumpriu. A única dispensa é uma aprovação
  * do usuário com id `dispensa-<portão>` no mission.json.
  */
+/** O último veredito do `qa` nesta missão, gravado pelo mod. */
+function qaRefused(dir, mission) {
+  const approvals = Array.isArray(mission?.approvals) ? mission.approvals : []
+  if (approvals.some((a) => a?.decision === 'approved' && a.id === `${WAIVER}qa`)) return []
+  try {
+    const { id } = JSON.parse(readFileSync(join(dir, 'missions', 'current.json'), 'utf8'))
+    const q = JSON.parse(readFileSync(join(dir, 'missions', String(id), 'qa.json'), 'utf8'))
+    if (q.goal !== mission?.goal || q.verdict !== 'INSUFICIENTE') return []
+  } catch {
+    return []
+  }
+  return [`o qa julgou os testes INSUFICIENTES: corrija e despache o qa de novo, ou aprovação do usuário com id "${WAIVER}qa"`]
+}
+
 export function gateProblems(dir, mission) {
+  const verdict = qaRefused(dir, mission)
   const root = dirname(resolve(dir))
   const { files, added } = changes(root)
-  if (!files.length) return []
+  if (!files.length) return verdict
   const ficha = newest(join(dir, 'plan'), 'ficha')
   const p = plan({ registry: loadRegistry(dir), tasks: [{ id: 'diff', files }], added, perfil: ficha ? parsePerfil(ficha) : null })
   const waived = new Set((Array.isArray(mission?.approvals) ? mission.approvals : []).filter((a) => a?.decision === 'approved' && String(a.id).startsWith(WAIVER)).map((a) => a.id.slice(WAIVER.length)))
@@ -183,10 +198,10 @@ export function gateProblems(dir, mission) {
   }
   const because = (gate) => p.signals.filter((s) => s.requires.includes(gate)).map((s) => s.why).join(', ')
   const how = { security: 'falta a tarefa do agente security', design: 'falta o design em plan/', docs: 'nenhum .md mudou', qa: 'falta a tarefa do agente qa', approval: 'risco crítico pede aprovação do usuário com id "critico"' }
-  return Object.keys(met)
+  return verdict.concat(Object.keys(met)
     // A aprovação do risco crítico não tem dispensa.
     .filter((gate) => p.gates.includes(gate) && !met[gate] && (gate === 'approval' || !waived.has(gate)))
-    .map((gate) => `portão ${gate} exigido (${because(gate)}): ${how[gate]}${gate === 'approval' ? '' : `, ou aprovação do usuário com id "${WAIVER}${gate}"`}`)
+    .map((gate) => `portão ${gate} exigido (${because(gate)}): ${how[gate]}${gate === 'approval' ? '' : `, ou aprovação do usuário com id "${WAIVER}${gate}"`}`))
 }
 
 function readCurrent(dir) {

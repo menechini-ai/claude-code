@@ -19,3 +19,11 @@ describe('instruções e regras do mod', () => {
     assert.match(skill, /approval `orcamento`/)
   })
 })
+
+describe('permissões que a skill run declara', () => {
+  const head = read('skills/run/SKILL.md').split('---')[1]
+  test('não libera merge, opencode, validação de lição nem node solto', () => {
+    assert.match(head, /allowed-tools:/)
+    for (const banned of [/merge-develop/, /opencode/, /--validar/, /Bash\(node:/, /Bash\(git/, /checklist\.mjs":\*/]) assert.doesNotMatch(head, banned)
+  })
+})

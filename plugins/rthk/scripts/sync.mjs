@@ -184,6 +184,8 @@ export function handle(input) {
 
   if (event === 'PostToolUse') {
     if (live) saveState(dir, { ...loadState(dir), clean: false })
+    // Em segundo plano o Agent volta no lançamento: quem avisa o término é o SubagentStop.
+    if (wasSubagent(input) && input.tool_response?.status === 'async_launched') return null
     if (wasSubagent(input)) {
       const agent = subagentType(input) || 'subagente'
       // Fora de uma missão, só agentes do rthk contam; dentro de uma, qualquer subagente.
@@ -225,6 +227,13 @@ export function handle(input) {
     if (input.tool_name === 'Write' && MISSION_PATH.test(String(input.tool_input?.file_path ?? ''))) {
       return context(onWrite(dir))
     }
+    return null
+  }
+
+  if (event === 'SubagentStop') {
+    const agent = String(input.agent_type ?? '')
+    // Só anota: a saída deste evento iria para o subagente, e quem atualiza a missão é o lead.
+    if (agent.startsWith('rthk:')) saveState(dir, { ...loadState(dir), pending: { agent, at: Date.now() } })
     return null
   }
 

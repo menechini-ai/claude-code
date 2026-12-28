@@ -177,3 +177,20 @@ describe('base da comparação', () => {
     rmSync(d, { recursive: true, force: true })
   })
 })
+
+describe('veredito do qa', () => {
+  test('INSUFICIENTE segura o done até nova rodada ou dispensa', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-qa-'))
+    const dir = join(d, '.rethinking')
+    mkdirSync(join(dir, 'missions', '1'), { recursive: true })
+    writeFileSync(join(dir, 'missions', 'current.json'), JSON.stringify({ id: '1' }))
+    const qa = (verdict) => writeFileSync(join(dir, 'missions', '1', 'qa.json'), JSON.stringify({ goal: 'g', verdict }))
+    qa('INSUFICIENTE')
+    assert.match(gateProblems(dir, { goal: 'g' })[0], /INSUFICIENTES/)
+    assert.deepEqual(gateProblems(dir, { goal: 'g', approvals: [{ id: 'dispensa-qa', decision: 'approved' }] }), [])
+    assert.deepEqual(gateProblems(dir, { goal: 'outra' }), [])
+    qa('SUFICIENTE')
+    assert.deepEqual(gateProblems(dir, { goal: 'g' }), [])
+    rmSync(d, { recursive: true, force: true })
+  })
+})

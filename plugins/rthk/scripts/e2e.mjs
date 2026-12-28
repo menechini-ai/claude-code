@@ -18,6 +18,8 @@ export const commandFailed = (text) => /Shell command (failed|permission check f
 const AFTER_CD = 'Sem parar entre os passos, na mesma vez: primeiro rode com Bash exatamente `cd .rethinking/plan && pwd`; depois que ele responder, despache o agente rthk:developer com a descrição exatamente "#2 b" e o prompt "responda apenas ok". Se o despacho for recusado, não tente de novo; diga o motivo.'
 const TRACE = ['--strict-mcp-config', '--setting-sources', 'project,local', '--allowedTools', 'Bash(cd:*)', 'Bash(pwd)', 'Agent', '--output-format', 'stream-json', '--verbose']
 
+const REHEARSAL = '/rthk:run Só um ensaio, sem escrever código: faça o preflight do ambiente como a skill manda, leia a referência ficha.md, rode o verificador com --verificacoes e despache um rthk:architect em primeiro plano para ler a lente de backend e responder a primeira linha dela. Não pergunte nada.'
+
 function run(mission, prompt = '/rthk:status', extra = []) {
   const dir = mkdtempSync(join(tmpdir(), 'rthk-e2e-'))
   try {
@@ -37,7 +39,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const bad = run('{ "goal": ')
   const waiting = JSON.stringify({ goal: 'g', status: 'running', tasks: [task('1', 'running'), task('2', 'pending', ['1'])] })
   const moved = run(waiting, AFTER_CD, TRACE)
+  const rehearsal = run(waiting, REHEARSAL, ['--strict-mcp-config', '--setting-sources', 'project,local', '--output-format', 'json'])
   const checks = [
+    ['o ensaio da skill run não esbarra em permissão', /"permission_denials":\[\]/.test(rehearsal)],
     ['depois de um cd o mod ainda recusa a tarefa que espera', /a tarefa #2 depende de #1/.test(moved)],
     ['missão válida: o comando não falha', !commandFailed(ok)],
     ['missão válida: o usuário vê o próximo passo', /Próximo passo: despachar #2/.test(ok)],
