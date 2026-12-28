@@ -62,6 +62,9 @@ export type Mission = {
   result?: string
 }
 
+/** Tokens spent this session, every loop added up. */
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
+
 /** One rate-limit window of the plan, as the engine reports it. */
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 
@@ -76,6 +79,7 @@ declare module 'claude-code' {
       selected: string | null
       mission: Mission | null
       limits: Limit[]
+      tokens: Tokens
       announced: Record<string, { band: number; resetsAt: string }>
     }
   }

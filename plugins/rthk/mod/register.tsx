@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Agent, Beat, Lead, Limit, Mission, Msg } from '../types'
+import type { Agent, Beat, Lead, Limit, Mission, Msg, Tokens } from '../types'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
@@ -33,6 +33,7 @@ import {
   shortModel,
   statusWord,
   summary,
+  tokenLine,
   toolEnd,
   toolStart,
   tree,
@@ -54,6 +55,7 @@ const missionAtom = atom({ plugin: 'rthk', key: 'mission' } as const, null as Mi
 const selectedAtom = atom({ plugin: 'rthk', key: 'selected' } as const, null as string | null)
 const tickAtom = atom({ plugin: 'rthk', key: 'tick' } as const, 0)
 const limitsAtom = atom({ plugin: 'rthk', key: 'limits' } as const, [] as Limit[])
+const tokensAtom = atom({ plugin: 'rthk', key: 'tokens' } as const, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as Tokens)
 const announcedAtom = atom({ plugin: 'rthk', key: 'announced' } as const, {} as Record<string, { band: number; resetsAt: string }>)
 
 let lastStatus: string | undefined
@@ -402,6 +404,7 @@ export const register: Register = on => {
     const type = id ? (await read($, agentsAtom)).find(a => a.id === id)?.type : undefined
     if (id && type && REPORTING.has(type)) await report($, id, type, String((e as { answer?: unknown }).answer ?? ''))
     const u = e.usage
+    if (u) await update($, tokensAtom, t => ({ input: t.input + u.input_tokens, output: t.output + u.output_tokens, cacheRead: t.cacheRead + u.cache_read_input_tokens, cacheWrite: t.cacheWrite + u.cache_creation_input_tokens }))
     if (u) await record($, { type: 'usage', id: id ?? 'main', model: u.model, input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens })
     if (id && out) {
       const now = await $.clock.now()
@@ -531,6 +534,8 @@ export const register: Register = on => {
     const markColor = { done: GREEN, running: BLUE, blocked: RED, pending: undefined } as const
 
     const lim = limitLine(limits)
+    const spent = await read($, tokensAtom)
+    const spentLine = tokenLine(spent)
     return (
       <Box flexDirection="column" paddingX={1}>
         {lim.text !== '' && (
@@ -539,6 +544,7 @@ export const register: Register = on => {
             <Text color={lim.level === 'full' ? RED : lim.level === 'warn' ? GOLD_HI : undefined} bold={lim.level !== 'ok'}>{lim.text}</Text>
           </Text>
         )}
+        {spentLine !== '' && <Text dimColor>{`TOKENS  ${spentLine}`}</Text>}
         {mission && (
           <Box flexDirection="column" marginBottom={1}>
             <Box justifyContent="space-between">

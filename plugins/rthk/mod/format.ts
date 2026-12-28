@@ -89,3 +89,9 @@ export const fileOf = (tool: string, input: Record<string, unknown>): string | u
   const p = input.file_path ?? input.notebook_path
   return typeof p === 'string' && p ? p : undefined
 }
+
+/** "entrada 12k · saída 3k · cache 80k" for the pane; empty until something was measured. */
+export const tokenLine = (t: { input: number; output: number; cacheRead: number; cacheWrite: number }): string => {
+  const k = (n: number) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`)
+  return t.input + t.output + t.cacheRead + t.cacheWrite === 0 ? '' : `entrada ${k(t.input + t.cacheWrite)} · saída ${k(t.output)} · cache lido ${k(t.cacheRead)}`
+}
