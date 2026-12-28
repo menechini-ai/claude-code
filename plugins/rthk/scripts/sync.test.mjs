@@ -201,3 +201,17 @@ describe('opencode: --discard e vários comandos no mesmo Bash', () => {
     assert.match(out, /tarefa 2\b(?:(?!tarefa \d).)*não aplica/)
   })
 })
+
+describe('opencode: comando em várias linhas e heredoc', () => {
+  const run = (command) => handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: JSON.stringify({ ok: true, id: '1' }) }, cwd: project(mission()) })
+  const call = 'node x/scripts/opencode.mjs --apply 1'
+  const heredoc = `cat > notas.md <<'EOF'\n${call}\nEOF`
+  const aplicado = /tarefa 1: O patch foi aplicado/
+  test('chamada na segunda linha é reconhecida', () => assert.match(ctx(run(`cd x\n${call}`)), aplicado))
+  test('chamada citada no corpo de heredoc é ignorada', () => assert.equal(run(heredoc), null))
+  test('chamada real depois do heredoc é reconhecida', () => assert.match(ctx(run(`${heredoc}\n${call}`)), aplicado))
+  test('continuação com barra invertida é reconhecida', () => {
+    assert.match(ctx(run('node \\\n  x/scripts/opencode.mjs --apply 1')), aplicado)
+    assert.match(ctx(run('node x/scripts/opencode.mjs \\\n  --apply 1')), aplicado)
+  })
+})

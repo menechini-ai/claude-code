@@ -187,6 +187,34 @@ describe('worktree', () => {
       try { rmSync(join(root, '.rethinking', 'plan', 'tarefa-4.patch'), { force: true }) } catch {}
     }
   })
+  const limparTravada = (id) => {
+    for (const args of [['worktree', 'unlock', `.rethinking/wt/${id}`], ['worktree', 'remove', '--force', `.rethinking/wt/${id}`], ['branch', '-D', `rthk/tarefa-${id}`]]) {
+      try { sh(...args) } catch {}
+    }
+    rmSync(join(root, '.rethinking', 'plan', `tarefa-${id}.patch`), { force: true })
+  }
+  test('apply com worktree travada aplica e avisa o que sobrou', async () => {
+    try {
+      const r = await delegate({ file: task, id: '10', root, bin: bin('oc10', `echo novo10 > b10.txt; echo '{"type":"tool_use"}'; echo '{"type":"text","part":{"text":"feito"}}'`) })
+      assert.equal(r.fallback, false, r.reason)
+      sh('worktree', 'lock', '.rethinking/wt/10')
+      const p = spawnSync(process.execPath, [join(import.meta.dirname, 'opencode.mjs'), '--apply', '10'], { cwd: root, encoding: 'utf8' })
+      const out = JSON.parse(p.stdout.trim())
+      assert.equal(out.ok, true, out.reason)
+      assert.match(out.aviso ?? '', /sobrou: .*rthk\/tarefa-10/)
+    } finally {
+      limparTravada('10')
+    }
+  })
+  test('fallback com worktree travada põe a sobra no reason', async () => {
+    try {
+      const r = await delegate({ file: task, id: '11', root, bin: bin('oc11', 'git worktree lock . || exit 9; echo 429 Too Many Requests >&2; exit 1') })
+      assert.equal(r.fallback, true)
+      assert.match(r.reason, /^429.*sobrou: .*rthk\/tarefa-11/)
+    } finally {
+      limparTravada('11')
+    }
+  })
   const planDir = join(root, '.rethinking', 'plan')
   const comTarefa = async (id, texto, cmd) => {
     const file = join(planDir, `tarefa-${id}.md`)
@@ -295,17 +323,35 @@ describe('resultado gravado e interrupção', () => {
     assert.equal(existsSync(resultPath), false)
   })
   test('SIGTERM mata o opencode, limpa a worktree e grava o fallback', async () => {
-    script('sleep 30')
+    const netoFile = join(root, '.rethinking', 'neto.pid')
+    script(`sleep 30 & echo $! > "${netoFile}"; wait`)
+    const neto = () => (existsSync(netoFile) ? Number(readFileSync(netoFile, 'utf8').trim()) : 0)
+    const vivo = (pid) => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    after(() => {
+      const pid = neto()
+      if (pid && vivo(pid)) process.kill(pid, 'SIGKILL')
+    })
     const p = cli('.rethinking/plan/tarefa-9.md')
     const done = collect(p)
     for (let i = 0; i < 50 && readStatus(root, '9').status !== 'running'; i++) await new Promise((r) => setTimeout(r, 100))
-    await new Promise((r) => setTimeout(r, 400))
+    for (let i = 0; i < 50 && !neto(); i++) await new Promise((r) => setTimeout(r, 100))
+    const pid = neto()
+    assert.ok(pid > 0, 'o opencode falso não gravou o PID do neto')
     p.kill('SIGTERM')
     const out = JSON.parse(await done)
     assert.equal(out.fallback, true)
     assert.match(out.reason, /interrompido \(SIGTERM\)/)
     assert.equal(readStatus(root, '9').status, 'done')
     assert.equal(existsSync(join(root, '.rethinking', 'wt', '9')), false)
+    for (let i = 0; i < 30 && vivo(pid); i++) await new Promise((r) => setTimeout(r, 100))
+    assert.equal(vivo(pid), false, 'processo neto continua vivo após o SIGTERM')
   })
 })
 

@@ -202,6 +202,22 @@ describe('base da comparação', () => {
     rmSync(d, { recursive: true, force: true })
   })
 
+  test('só com origin/HEAD apontando para outro nome, compara com ele', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-origin-head-'))
+    const git = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    git('init', '-qb', 'feature/x')
+    git('commit', '-qm', 'base', '--allow-empty')
+    git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+    writeFileSync(join(d, 'novo.js'), 'export const a = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'novo')
+    const c = changes(d)
+    assert.equal(c.error, undefined)
+    assert.deepEqual(c.files, ['novo.js'])
+    rmSync(d, { recursive: true, force: true })
+  })
+
   test('com um único commit e sem branch base, changes avisa', () => {
     const d = mkdtempSync(join(tmpdir(), 'rthk-um-commit-'))
     const git = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
