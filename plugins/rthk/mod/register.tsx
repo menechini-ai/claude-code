@@ -10,6 +10,7 @@ import { BUDGET_FILE, budgetDenial, dependencyDenial, isOpen, parseBudget, parse
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent } from './history'
 import type { Event } from './history'
+import { projectDenial } from './project-guard'
 import { readOnlyDenial } from './readonly'
 import { REPORTING, resultBlock, safeCommand } from './result'
 import { doneDenial, qaVerdict } from './verdict'
@@ -346,9 +347,10 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const who = e.agentId
     const now = await $.clock.now()
-    // The docs agent is held to Markdown and .env.example, and read-only agents cannot write through Bash.
+    // The docs agent is held to Markdown and .env.example, read-only agents cannot write through Bash,
+    // and no subagent writes the project files.
     const type = who ? (await read($, agentsAtom)).find(a => a.id === who)?.type : undefined
-    let refused = docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ?? readOnlyDenial(type, e.tool, input.command)
+    let refused = docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ?? readOnlyDenial(type, e.tool, input.command) ?? projectDenial(who, e.tool, input)
     if (!refused && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
       const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
       if (current) refused = doneDenial(input.content, await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/qa.json`)).catch(() => null))

@@ -17,6 +17,7 @@ import { run } from './checklist.mjs'
 import { gateProblems } from './dispatch.mjs'
 import { isValidated, lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
 import { withLock } from './lock.mjs'
+import { projectDigest } from './project.mjs'
 import { rethinkingDir } from './root.mjs'
 
 export const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
@@ -52,6 +53,17 @@ function updateState(dir, fn) {
     atomicWrite(file, `${JSON.stringify(state)}\n`)
     return state
   })
+}
+
+/** O bloco do projeto a anexar no início da sessão; vazio sem projeto. */
+function projectContext(dir) {
+  try {
+    const digest = projectDigest(dir)
+    return digest && `\nrthk: há um projeto. Não despache agente antes de o usuário decidir.\n${digest}`
+  } catch {
+    // O motivo fica fora do contexto: a mensagem de erro pode repetir o conteúdo do arquivo.
+    return '\nrthk: projeto ilegível; rode node "${CLAUDE_PLUGIN_ROOT}/scripts/project.mjs" mostrar para ver o motivo.'
+  }
 }
 
 /** Só a pendência marcada depois de `inicio` sobrevive: a anterior o Write já cobriu. */
@@ -241,9 +253,10 @@ export function handle(input) {
   }
 
   if (event === 'SessionStart') {
-    if (!live) return context(withLessons(NUDGE))
+    const start = (text) => context(`${withLessons(text)}${projectContext(dir)}`)
+    if (!live) return start(NUDGE)
     const crashed = loadState(dir).clean === false ? ' A sessão anterior terminou sem fechar o estado (queda?): confira o git status e as worktrees em .rethinking/wt antes de retomar.' : ''
-    return context(withLessons(`rthk: há missão em andamento.${crashed} ${summarize(mission)} Retome pelo skill rthk:run (passo 0b), sem despachar agente antes de o usuário decidir. ${REGRA}`))
+    return start(`rthk: há missão em andamento.${crashed} ${summarize(mission)} Retome pelo skill rthk:run (passo 0b), sem despachar agente antes de o usuário decidir. ${REGRA}`)
   }
 
   if (event === 'UserPromptSubmit') {
