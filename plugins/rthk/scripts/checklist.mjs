@@ -12,7 +12,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { checkEvidence } from './evidence.mjs'
+import { checkEvidence, isProjectMissionDir } from './evidence.mjs'
+import { gateProblems } from './dispatch.mjs'
 import { checkHooks, checkMissionBranch, checkPlugin, checkWorktrees } from './health.mjs'
 import { readLessons, searchLessons } from './lessons.mjs'
 
@@ -290,6 +291,13 @@ export function run(dir, { evidence = true } = {}) {
   const reviewFile = specStamp && join(plan, `review-${specStamp}.md`)
   const hasReview = reviewFile && existsSync(reviewFile)
   add('revisao-evidencia', 25, spec && hasReview ? null : 'sem revisão com o carimbo da spec', spec && hasReview ? checkReview(spec, parseReview(readFileSync(reviewFile, 'utf8'))) : null)
+
+  // Os sinais do diff valem mais que o risco que a própria missão declarou.
+  if (m?.status === 'done' && isProjectMissionDir(dir)) {
+    const problems = gateProblems(dir, m)
+    missionItem.total += 1 + problems.length
+    missionItem.problems.push(...problems)
+  }
 
   const finished = m && ['done', 'partial'].includes(m.status)
   add('pedidos-mapeados', 20, finished ? null : 'missão ainda não terminou', finished ? checkRequests(m) : null)

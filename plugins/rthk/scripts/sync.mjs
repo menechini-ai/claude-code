@@ -7,12 +7,14 @@
 //    roda o checklist e libera a pendência.
 //  - Stop: com a pendência aberta, não deixa o turno acabar sem regravar o mission.json.
 // Falha do próprio hook nunca bloqueia o trabalho (sai 0 sem saída).
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
 import { run } from './checklist.mjs'
+import { gateProblems } from './dispatch.mjs'
 import { lessonsDigest, readLessons, recordLessons } from './lessons.mjs'
 
 export const PHASES = ['spec', 'vermelho', 'verde', 'validacao', 'correcao', 'entrega']
@@ -77,6 +79,29 @@ const wasSubagent = (input) => input.tool_name === 'Agent' || input.tool_name ==
 const OPENCODE_CMD = /(?:^|[;&|(]\s*)node\s+["']?[^\s"']*scripts[\\/]opencode\.mjs/
 const subagentType = (input) => String(input.tool_input?.subagent_type ?? '')
 
+/** Hash da spec e do design mais novos, só quando a spec está aprovada. */
+function approvedSpec(dir) {
+  const plan = join(dir, 'plan')
+  if (!existsSync(plan)) return null
+  const names = readdirSync(plan).sort()
+  const spec = names.filter((f) => /^spec-\d{12}\.md$/.test(f)).pop()
+  if (!spec) return null
+  const text = readFileSync(join(plan, spec), 'utf8')
+  if (!/^- Status:\s*confirmada/m.test(text)) return null
+  const design = names.filter((f) => /^design-\d{12}\.md$/.test(f)).pop()
+  const sha = createHash('sha256').update(text).update(design ? readFileSync(join(plan, design), 'utf8') : '').digest('hex')
+  return { name: spec, sha }
+}
+
+/** Avisos sobre o que passou a valer desde o último registro. Nunca despacha nada. */
+function warnings(dir, m, state) {
+  const out = []
+  const spec = approvedSpec(dir)
+  if (spec && state.spec?.name === spec.name && state.spec.sha !== spec.sha) out.push('A spec ou o design mudou depois da aprovação: peça a aprovação de novo.')
+  if (m.status === 'running') for (const p of gateProblems(dir, m)) out.push(`Atenção: ${p}.`)
+  return { out, spec: spec && state.spec?.name === spec.name ? state.spec : spec }
+}
+
 function onWrite(dir) {
   const file = join(dir, 'mission.json')
   const read = readJson(file)
@@ -110,7 +135,15 @@ function onWrite(dir) {
       lines.push(`Lições não registradas: ${e.message}`)
     }
   }
-  saveState(dir, { ...state, pending: null, last: next })
+  let spec = state.spec ?? null
+  try {
+    const w = warnings(dir, m, state)
+    lines.push(...w.out)
+    spec = w.spec
+  } catch (e) {
+    lines.push(`Avisos não calculados: ${e.message}`)
+  }
+  saveState(dir, { ...state, pending: null, last: next, spec })
   return lines.join('\n')
 }
 

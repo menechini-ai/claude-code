@@ -111,7 +111,7 @@ Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github
 
 ## Quem entra em cada missão
 
-`scripts/dispatch.mjs` cruza os arquivos (das tarefas da spec, do diff ou de `--arquivos`) com os sinais e as lentes de `registry.json` e propõe o plano: quem despachar, quem fica de fora e por quê, portões exigidos e tarefas que dividem arquivo. Não chama modelo e grava `.rethinking/dispatch.json`. Por enquanto é consultivo.
+`scripts/dispatch.mjs` cruza os arquivos (das tarefas da spec, do diff ou de `--arquivos`) com os sinais e as lentes de `registry.json` e propõe o plano: quem despachar, quem fica de fora e por quê, portões exigidos e tarefas que dividem arquivo. Não chama modelo e grava `.rethinking/dispatch.json`. O plano é uma proposta, mas os portões que o diff exige valem: missão `done` sem `security`, design ou documentação exigidos reprova no checklist, a não ser com aprovação sua de id `dispensa-<portão>`. A comparação é com o merge-base de `develop`, então use uma branch por missão.
 
 ```bash
 node plugins/rthk/scripts/dispatch.mjs --arquivos src/api/users.ts,src/auth/session.ts

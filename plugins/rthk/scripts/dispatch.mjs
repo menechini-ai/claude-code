@@ -149,6 +149,31 @@ export function run(dir, { files = null, diff = false } = {}) {
   return plan({ registry: loadRegistry(dir), tasks, added, perfil: ficha ? parsePerfil(ficha) : null })
 }
 
+const WAIVER = 'dispensa-'
+
+/**
+ * Portões que os sinais do diff exigem e a missão ainda não cumpriu. A única dispensa é uma aprovação
+ * do usuário com id `dispensa-<portão>` no mission.json.
+ */
+export function gateProblems(dir, mission) {
+  const root = dirname(resolve(dir))
+  const { files, added } = changes(root)
+  if (!files.length) return []
+  const ficha = newest(join(dir, 'plan'), 'ficha')
+  const p = plan({ registry: loadRegistry(dir), tasks: [{ id: 'diff', files }], added, perfil: ficha ? parsePerfil(ficha) : null })
+  const waived = new Set((Array.isArray(mission?.approvals) ? mission.approvals : []).filter((a) => a?.decision === 'approved' && String(a.id).startsWith(WAIVER)).map((a) => a.id.slice(WAIVER.length)))
+  const met = {
+    security: (Array.isArray(mission?.tasks) ? mission.tasks : []).some((t) => t?.agent === 'security'),
+    design: newest(join(dir, 'plan'), 'design') !== null,
+    docs: files.some((f) => /\.md$/i.test(f)),
+  }
+  const because = (gate) => p.signals.filter((s) => loadRegistry(dir).signals[s.name]?.requires.includes(gate) || (s.name === 'risco' && gate === 'security')).map((s) => s.why).join(', ')
+  const how = { security: 'falta a tarefa do agente security', design: 'falta o design em plan/', docs: 'nenhum .md mudou' }
+  return Object.keys(met)
+    .filter((gate) => p.gates.includes(gate) && !met[gate] && !waived.has(gate))
+    .map((gate) => `portão ${gate} exigido (${because(gate)}): ${how[gate]}, ou aprovação do usuário com id "${WAIVER}${gate}"`)
+}
+
 function format(p) {
   const row = (s) => `- ${s.agent}${s.task ? ` (tarefa ${s.task})` : ''}${s.lenses?.length ? ` [${s.lenses.join(', ')}]` : ''}: ${s.why}`
   return [

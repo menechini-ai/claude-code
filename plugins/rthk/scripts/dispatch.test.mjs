@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
-import { changes, globToRegex, loadRegistry, plan, PLUGIN_ROOT, run, specTasks } from './dispatch.mjs'
+import { run as checklist } from './checklist.mjs'
+import { handle } from './sync.mjs'
+import { changes, gateProblems, globToRegex, loadRegistry, plan, PLUGIN_ROOT, run, specTasks } from './dispatch.mjs'
 import { parseMd } from './opencode-agents.mjs'
 
 const registry = loadRegistry('/nao-existe')
@@ -105,5 +107,44 @@ describe('entradas', () => {
     assert.deepEqual(c.files.sort(), ['notas.md', 'run.js'])
     assert.ok(!c.added.includes('password'))
     assert.ok(run(join(root, '.rethinking'), { diff: true }).selected.some((s) => s.agent === 'security'))
+  })
+})
+
+describe('portões exigidos pelos sinais', () => {
+  const project = (mission) => {
+    const root = mkdtempSync(join(tmpdir(), 'rthk-gate-'))
+    const g = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    g('init', '-q')
+    writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
+    g('add', '-A')
+    g('commit', '-q', '-m', 'base')
+    mkdirSync(join(root, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(join(root, 'login.js'), "const password = input\n")
+    writeFileSync(join(root, '.rethinking', 'mission.json'), JSON.stringify(mission))
+    return { root, dir: join(root, '.rethinking') }
+  }
+  const mission = (over = {}) => ({ goal: 'g', status: 'done', result: 'ok', tasks: [{ id: '1', title: 't', agent: 'developer', state: 'done' }], approvals: [], requests: [{ pedido: 'p', onde: 'a:1' }], ...over })
+  const problems = ({ dir }) => checklist(dir).items.find((i) => i.id === 'missao-valida').problems.filter((p) => p.startsWith('portão'))
+
+  test('senha no diff sem security reprova o done, mesmo sem ficha', () => {
+    assert.match(problems(project(mission()))[0], /portão security exigido/)
+  })
+
+  test('com a tarefa do security, ou a dispensa aprovada, passa', () => {
+    assert.deepEqual(problems(project(mission({ tasks: [{ id: '1', title: 't', agent: 'security', state: 'done' }] }))), [])
+    const waived = mission({ approvals: [{ id: 'dispensa-security', action: 'a', decision: 'approved' }] })
+    assert.deepEqual(problems(project(waived)), [])
+    assert.equal(gateProblems(project(mission({ approvals: [{ id: 'dispensa-security', action: 'a' }] })).dir, mission()).length, 1)
+  })
+
+  test('o hook avisa durante a missão e quando a spec aprovada muda', () => {
+    const p = project(mission({ status: 'running' }))
+    const spec = join(p.dir, 'plan', 'spec-202601010000.md')
+    writeFileSync(spec, '- Status: confirmada pelo usuário\n')
+    const write = () => handle({ hook_event_name: 'PostToolUse', tool_name: 'Write', cwd: p.root, tool_input: { file_path: join(p.dir, 'mission.json') } }).hookSpecificOutput.additionalContext
+    assert.match(write(), /portão security exigido/)
+    writeFileSync(spec, '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(write(), /mudou depois da aprovação/)
+    assert.match(write(), /mudou depois da aprovação/)
   })
 })
