@@ -19,6 +19,7 @@ Você não consegue conferir isso por script: veja se elas estão na sua lista d
 | --- | --- | --- |
 | `architect`, `reviewer` | `Read`, `Glob`, `Grep` | só leitura |
 | `developer` | `Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash` | o único que escreve código |
+| `qa` | `Read`, `Glob`, `Grep` | só leitura; entra com risco `medio` ou mais |
 | `tester`, `security` | `Read`, `Glob`, `Grep`, `Bash` | `Bash` só para testes, lint e auditoria |
 | `search` | `Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch` | só entra se faltar contexto; a rede fica com ele; pode rodar no opencode |
 | `pr-audit` | `Read`, `Glob`, `Grep`, `Bash` | `Bash` só para ler PR e diff (`gh pr view/diff/checks`, `git diff/log`); nunca faz merge |

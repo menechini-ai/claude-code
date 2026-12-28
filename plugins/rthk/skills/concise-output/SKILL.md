@@ -32,7 +32,7 @@ description: Respostas curtas, diretas e acionáveis, sem introdução, repetiç
 
 Conciso não é incompleto. Nunca corte aviso de segurança, `não verificado`, mensagem de erro exata nem evidência (comando e resultado). Mais detalhe só se o orquestrador ou o usuário pedir.
 
-## Contrato de resultado (subagentes developer, tester, reviewer, security e docs)
+## Contrato de resultado (subagentes developer, tester, reviewer, security, qa e docs)
 
 Depois do resumo, termine com este bloco, preenchido. O orquestrador confere com o diff e com os comandos que você rodou: declare só o que aconteceu.
 

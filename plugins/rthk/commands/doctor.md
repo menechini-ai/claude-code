@@ -12,7 +12,7 @@ Confira e responda com uma linha por item, "ok" ou "atenção: <motivo>":
 2. **`.rethinking/` fora do Git:** leia `.gitignore` e procure uma linha `.rethinking/` (ou `.rethinking`). Sem ela, avise que a pasta precisa entrar no `.gitignore`.
 3. **Missão:** `.rethinking/mission.json` existe e é um JSON válido? Se não existir, escreva "nenhuma missão" (não é problema).
 4. **Branch da missão:** procure em `.rethinking/plan/` a spec `spec-<carimbo>.md` de maior carimbo. Se existir e tiver `- Branch: <branch>`, compare com a branch do item 1. Diferente: "atenção: a missão é da branch X, mas a atual é Y". Sem spec ou sem o campo, "ok".
-5. **Agentes:** os arquivos `architect`, `developer`, `docs`, `pr-audit`, `reviewer`, `search`, `security` e `tester` existem em `${CLAUDE_PLUGIN_ROOT}/agents/` como `.md`?
+5. **Agentes:** os arquivos `architect`, `developer`, `docs`, `pr-audit`, `qa`, `reviewer`, `search`, `security` e `tester` existem em `${CLAUDE_PLUGIN_ROOT}/agents/` como `.md`?
 6. **Skill:** `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md` existe?
 7. **Requisitos de ambiente:** não rode comandos aqui. Diga ao usuário para rodar `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos` e leia `${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs` só para confirmar que existe.
 8. **Hooks e guarda:** `${CLAUDE_PLUGIN_ROOT}/scripts/guard.mjs` existe? Leia `${CLAUDE_PLUGIN_ROOT}/hooks/hooks.json`: os eventos `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` e `Stop` têm pelo menos um hook? O `PreToolUse` chama `scripts/guard.mjs`? Confira com Glob se os caminhos `${CLAUDE_PLUGIN_ROOT}/...` citados existem e se o módulo `../mod/register.tsx` existe a partir de `hooks/`.

@@ -8,10 +8,10 @@ import { format, load, summarize } from './report.mjs'
 
 const events = [
   { at: '2026-01-01T00:00:00Z', type: 'mission', goal: 'g', status: 'running' },
-  { at: '2026-01-01T00:00:01Z', type: 'spawn', agent: 'rthk:developer' },
+  { at: '2026-01-01T00:00:01Z', type: 'spawn', agent: 'rthk:developer', id: 'a1', task: 'criar endpoint' },
   { at: '2026-01-01T00:00:02Z', type: 'deny', agent: 'rthk:developer', reason: 'máximo 2' },
   { at: '2026-01-01T00:01:00Z', type: 'done', agent: 'rthk:developer', status: 'completed', ms: 59000 },
-  { at: '2026-01-01T00:01:01Z', type: 'usage', model: 'sonnet', input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+  { at: '2026-01-01T00:01:01Z', type: 'usage', model: 'sonnet', id: 'a1', input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
   { at: '2026-01-01T00:01:02Z', type: 'usage', model: 'sonnet', input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
   { at: '2026-01-01T00:02:00Z', type: 'status', from: 'running', to: 'done' },
 ]
@@ -21,7 +21,7 @@ describe('relatório da missão', () => {
     const s = summarize(events)
     assert.equal(s.status, 'done')
     assert.equal(s.ms, 120000)
-    assert.deepEqual(s.agents['rthk:developer'], { spawns: 1, failed: 0, denied: 1, ms: 59000 })
+    assert.deepEqual(s.agents['rthk:developer'], { spawns: 1, failed: 0, denied: 1, ms: 59000, output: 2, tasks: ['criar endpoint'] })
     assert.equal(s.models.sonnet.output, 4)
   })
 

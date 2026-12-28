@@ -2,7 +2,7 @@
 
 export const STATUSES = ['done', 'partial', 'blocked']
 /** Agents that must end with the block. */
-export const REPORTING = new Set(['rthk:developer', 'rthk:tester', 'rthk:reviewer', 'rthk:security', 'rthk:docs'])
+export const REPORTING = new Set(['rthk:developer', 'rthk:tester', 'rthk:reviewer', 'rthk:security', 'rthk:qa', 'rthk:docs'])
 
 /** The last ```json fence that parses into an object with a known status; null when there is none. */
 export const resultBlock = (answer: string): Record<string, unknown> | null => {

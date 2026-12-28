@@ -113,3 +113,22 @@ test('a third rthk agent is refused and the mission history records it', async (
   expect(saved.agent).toBe('rthk:developer')
   expect(saved.result.status).toBe('done')
 })
+
+test('a read-only agent cannot write through Bash', async ($, on) => {
+  let reached = 0
+  baseline(on as never)
+  on('clock.now', () => ({ value: NOW }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 't1' }) as never)
+  on('tool.call', () => {
+    reached++
+    return { result: 'ok', text: 'ok' }
+  })
+
+  await $.agent.spawn({ prompt: 'go', description: 'Test', subagentType: 'rthk:tester', tool_use_id: 'tu2' } as never)
+  const refused = await $.tool.call({ tool: 'Bash', agentId: 't1', command: 'echo x > a.js' } as never)
+  expect(JSON.stringify(refused)).toContain('só lê')
+  await $.tool.call({ tool: 'Bash', agentId: 't1', command: 'node --test' } as never)
+  expect(reached).toBe(1)
+})

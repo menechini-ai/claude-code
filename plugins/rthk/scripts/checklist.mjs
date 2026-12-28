@@ -146,7 +146,7 @@ export function checkMission(m, perfil = null) {
     rule(filled(a?.id) && filled(a?.action), `aprovação ${a?.id ?? '?'} sem id ou action`)
     rule(a?.decision === undefined || DECISIONS.includes(a.decision), `aprovação ${a?.id}: decision inválida (${a?.decision})`)
   }
-  if (perfil?.risco === 'alto') rule(tasks.some((t) => t?.agent === 'security'), 'risco alto exige uma tarefa do agente security')
+  if (riskRank(perfil?.risco) >= riskRank('alto')) rule(tasks.some((t) => t?.agent === 'security'), 'risco alto exige uma tarefa do agente security')
   if (m.verificacoes !== undefined) {
     const list = Array.isArray(m.verificacoes) ? m.verificacoes : []
     rule(Array.isArray(m.verificacoes), 'verificacoes deve ser uma lista')
@@ -209,7 +209,9 @@ export function checkSeams(spec) {
 
 const FICHA_SECTIONS = ['Objetivo', 'Para quem usa', 'O que conta como pronto', 'Restrições', 'Fora de escopo', 'Referências', 'Perfil da missão']
 const TIPOS = ['feature', 'fix', 'docs', 'refactor', 'prompt']
-const RISCOS = ['baixo', 'alto']
+export const RISCOS = ['baixo', 'medio', 'alto', 'critico']
+/** Posição do nível na escala; valor desconhecido conta como baixo. */
+export const riskRank = (risco) => Math.max(0, RISCOS.indexOf(risco))
 // Missão cujo resultado não é código executável: não exige verificações de comando.
 const SEM_CODIGO = ['docs', 'prompt']
 
@@ -217,7 +219,8 @@ const SEM_CODIGO = ['docs', 'prompt']
 export function parsePerfil(text) {
   const body = section(text, 'Perfil da missão')
   const pick = (name) => new RegExp(`^- ${name}:\\s*(\\S+)`, 'mi').exec(body)?.[1].toLowerCase() ?? ''
-  return { tipo: pick('Tipo'), risco: pick('Risco') }
+  // "médio" e "crítico" valem com ou sem acento.
+  return { tipo: pick('Tipo'), risco: pick('Risco').normalize('NFD').replace(/\p{M}/gu, '') }
 }
 
 export function checkFicha(text) {
@@ -227,7 +230,7 @@ export function checkFicha(text) {
   }
   const perfil = parsePerfil(text)
   if (!TIPOS.includes(perfil.tipo)) problems.push(`Perfil da missão: Tipo deve ser ${TIPOS.join(', ')} (veio "${perfil.tipo}")`)
-  if (!RISCOS.includes(perfil.risco)) problems.push(`Perfil da missão: Risco deve ser ${RISCOS.join(' ou ')} (veio "${perfil.risco}")`)
+  if (!RISCOS.includes(perfil.risco)) problems.push(`Perfil da missão: Risco deve ser um de ${RISCOS.join(', ')} (veio "${perfil.risco}")`)
   return result(FICHA_SECTIONS.length + 2, problems)
 }
 
@@ -325,12 +328,13 @@ export function run(dir, { evidence = true } = {}) {
 
 /**
  * Custo previsto de uma missão, calculado das tarefas da spec (não digitado):
- * Sonnet = architect + 1 developer por tarefa + reviewer (+ security se o risco é alto);
+ * Sonnet = architect + 1 developer por tarefa + reviewer (+ qa com risco medio ou mais, + security com alto ou mais);
  * Haiku = 1 tester por tarefa (fase vermelha) + 1 tester de validação.
  */
 export function estimateCost(spec, perfil = null) {
   const tasks = spec.tasks.length
-  const sonnet = 1 + tasks + 1 + (perfil?.risco === 'alto' ? 1 : 0)
+  const rank = riskRank(perfil?.risco)
+  const sonnet = 1 + tasks + 1 + (rank >= riskRank('medio') ? 1 : 0) + (rank >= riskRank('alto') ? 1 : 0)
   const haiku = tasks + 1
   const total = sonnet + haiku
   const aviso = total > 8 ? ' Passa de 8 despachos: recomende dividir a missão.' : ''

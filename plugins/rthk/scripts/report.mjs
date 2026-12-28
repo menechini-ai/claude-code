@@ -30,9 +30,13 @@ const TOKENS = ['input', 'output', 'cacheRead', 'cacheWrite']
 export function summarize(events) {
   const agents = {}
   const models = {}
-  const row = (type) => (agents[type] ??= { spawns: 0, failed: 0, denied: 0, ms: 0 })
+  const row = (type) => (agents[type] ??= { spawns: 0, failed: 0, denied: 0, ms: 0, output: 0, tasks: [] })
+  const typeOf = new Map(events.filter((e) => e.type === 'spawn').map((e) => [e.id, e.agent]))
   for (const e of events) {
-    if (e.type === 'spawn') row(e.agent).spawns++
+    if (e.type === 'spawn') {
+      row(e.agent).spawns++
+      if (e.task) row(e.agent).tasks.push(e.task)
+    }
     else if (e.type === 'deny') row(e.agent).denied++
     else if (e.type === 'done') {
       row(e.agent).ms += e.ms ?? 0
@@ -40,6 +44,8 @@ export function summarize(events) {
     } else if (e.type === 'usage') {
       const m = (models[e.model] ??= Object.fromEntries(TOKENS.map((k) => [k, 0])))
       for (const k of TOKENS) m[k] += e[k] ?? 0
+      const type = e.id === 'main' ? 'lead' : typeOf.get(e.id)
+      if (type) row(type).output += e.output ?? 0
     }
   }
   const at = events.map((e) => Date.parse(e.at)).filter(Number.isFinite)
@@ -73,7 +79,8 @@ const num = (n) => n.toLocaleString('pt-BR')
 export function format(m) {
   const out = [`Missão ${m.id}: ${m.goal}`, `Status: ${m.status} · ${minutes(m.ms)} entre o primeiro e o último evento`, 'Agentes:']
   const names = Object.entries(m.agents)
-  out.push(...(names.length ? names.map(([n, a]) => `- ${n}: ${a.spawns} despacho(s), ${minutes(a.ms)}${a.failed ? `, ${a.failed} falha(s)` : ''}${a.denied ? `, ${a.denied} recusa(s)` : ''}`) : ['- nenhum']))
+  const why = (n) => (m.dispatch?.selected ?? []).find((s) => `rthk:${s.agent}` === n)?.why
+  out.push(...(names.length ? names.map(([n, a]) => `- ${n}: ${a.spawns} despacho(s), ${minutes(a.ms)}, ${num(a.output)} tokens de saída${a.failed ? `, ${a.failed} falha(s)` : ''}${a.denied ? `, ${a.denied} recusa(s)` : ''}${a.tasks.length ? ` · para: ${a.tasks.join('; ')}` : ''}${why(n) ? ` · porque: ${why(n)}` : ''}`) : ['- nenhum']))
   out.push('Tokens por modelo (entrada / saída / cache lido / cache escrito):')
   const models = Object.entries(m.models)
   out.push(...(models.length ? models.map(([n, t]) => `- ${n}: ${TOKENS.map((k) => num(t[k])).join(' / ')}`) : ['- não medido']))

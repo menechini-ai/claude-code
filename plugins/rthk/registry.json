@@ -1,31 +1,35 @@
 {
   "version": 1,
   "agents": {
-    "architect": { "role": "Architect", "capabilities": ["spec", "design", "decomposição"], "writes": [], "gates": ["spec", "design"] },
-    "developer": { "role": "Developer", "capabilities": ["implementação", "testes"], "writes": ["código"], "gates": ["implementacao"] },
-    "tester": { "role": "QA", "capabilities": ["execução de testes", "verificação"], "writes": [], "gates": ["test"] },
-    "reviewer": { "role": "Reviewer", "capabilities": ["critérios de aceitação", "nível", "varredura"], "writes": [], "gates": ["review"] },
-    "security": { "role": "Security Engineer", "capabilities": ["lint", "segredos", "owasp", "dependências"], "writes": [], "gates": ["security"] },
-    "search": { "role": "Researcher", "capabilities": ["código", "web"], "writes": [], "gates": [] },
-    "docs": { "role": "Technical Writer", "capabilities": ["documentação"], "writes": ["*.md", ".env.example"], "gates": ["docs"] },
-    "pr-audit": { "role": "Merge Auditor", "capabilities": ["auditoria de PR"], "writes": [], "gates": ["delivery"] }
+    "architect": {"role": "Architect", "capabilities": ["spec", "design", "decomposição"], "writes": [], "gates": ["spec", "design"]},
+    "developer": {"role": "Developer", "capabilities": ["implementação", "testes"], "writes": ["código"], "gates": ["implementacao"]},
+    "tester": {"role": "Tester", "capabilities": ["execução de testes", "verificação"], "writes": [], "gates": ["test"]},
+    "qa": {"role": "QA Engineer", "capabilities": ["estratégia de teste", "cobertura", "cenários de risco", "critérios de aceite"], "writes": [], "gates": ["qa"]},
+    "reviewer": {"role": "Reviewer", "capabilities": ["critérios de aceitação", "nível", "varredura"], "writes": [], "gates": ["review"]},
+    "security": {"role": "Security Engineer", "capabilities": ["lint", "segredos", "owasp", "dependências"], "writes": [], "gates": ["security"]},
+    "search": {"role": "Researcher", "capabilities": ["código", "web"], "writes": [], "gates": []},
+    "docs": {"role": "Technical Writer", "capabilities": ["documentação"], "writes": ["*.md", ".env.example"], "gates": ["docs"]},
+    "pr-audit": {"role": "Merge Auditor", "capabilities": ["auditoria de PR"], "writes": [], "gates": ["delivery"]}
   },
   "lenses": {
-    "backend": { "skill": "lens-backend", "paths": ["**/api/**", "**/server/**", "**/routes/**", "**/services/**", "**/handlers/**"] },
-    "frontend": { "skill": "lens-frontend", "paths": ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.css", "**/*.scss", "**/*.html"] },
-    "data": { "skill": "lens-data", "paths": ["**/migrations/**", "**/*.sql", "**/schema.*", "**/models/**"] },
-    "infra": { "skill": "lens-infra", "paths": [".github/**", "**/Dockerfile*", "**/*.tf", "**/docker-compose*", "**/hooks.json"] },
-    "sre": { "skill": "lens-sre", "paths": ["**/alerts/**", "**/monitoring/**", "**/runbooks/**"] },
-    "cloud": { "skill": "lens-cloud", "paths": ["**/terraform/**", "**/k8s/**", "**/helm/**"] },
-    "ux": { "skill": "lens-ux", "paths": [] },
-    "product": { "skill": "lens-product", "paths": [] },
-    "release": { "skill": "lens-release", "paths": [] }
+    "backend": {"skill": "lens-backend", "paths": ["**/api/**", "**/server/**", "**/routes/**", "**/services/**", "**/handlers/**"]},
+    "frontend": {"skill": "lens-frontend", "paths": ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.css", "**/*.scss", "**/*.html"]},
+    "data": {"skill": "lens-data", "paths": ["**/migrations/**", "**/*.sql", "**/schema.*", "**/models/**"]},
+    "infra": {"skill": "lens-infra", "paths": [".github/**", "**/Dockerfile*", "**/*.tf", "**/docker-compose*", "**/hooks.json"]},
+    "sre": {"skill": "lens-sre", "paths": ["**/alerts/**", "**/monitoring/**", "**/runbooks/**"]},
+    "cloud": {"skill": "lens-cloud", "paths": ["**/terraform/**", "**/k8s/**", "**/helm/**"]},
+    "ux": {"skill": "lens-ux", "paths": []},
+    "product": {"skill": "lens-product", "paths": []},
+    "release": {"skill": "lens-release", "paths": []}
   },
   "signals": {
-    "auth": { "paths": ["**/auth/**", "**/*auth*.*", "**/*session*.*", "**/*token*.*"], "diff": ["password", "\\bjwt\\b", "oauth"], "requires": ["security"] },
-    "exec": { "paths": [], "diff": ["child_process", "execFile", "execSync", "\\bspawnSync?\\(", "\\beval\\("], "requires": ["security"] },
-    "ci": { "paths": [".github/**", "**/hooks.json"], "diff": [], "requires": ["security"] },
-    "data": { "paths": ["**/migrations/**", "**/*.sql"], "diff": [], "requires": ["design"] },
-    "public": { "paths": ["**/plugin.json", "**/marketplace.json", "**/openapi.*", "**/types/index.d.ts"], "diff": [], "requires": ["design", "docs"] }
+    "auth": {"paths": ["**/auth/**", "**/*auth*.*", "**/*session*.*", "**/*token*.*"], "diff": ["password", "\\bjwt\\b", "oauth", "\\brole\\s*[!=]==?", "\\bis_?admin\\b", "\\bpermissions?\\b\\s*[.\\[(=]"], "requires": ["security"], "risk": "alto"},
+    "secrets": {"paths": [], "diff": ["\\bapi_?key\\b", "\\bsecret_?key\\b", "\\b(client|access)_?(secret|token)\\b", "process\\.env\\.\\w*(KEY|SECRET|TOKEN)"], "requires": ["security"], "risk": "alto"},
+    "input": {"paths": [], "diff": ["req\\.(body|query|params|files?)\\b[^\\n]*(writeFile|readFile|join\\(|redirect|innerHTML)", "(writeFile|readFile|join\\(|redirect)[^\\n]*req\\.(body|query|params|files?)\\b"], "requires": ["security"], "risk": "alto"},
+    "exec": {"paths": [], "diff": ["child_process", "execFile", "execSync", "\\bspawnSync?\\(", "\\beval\\("], "requires": ["security"], "risk": "alto"},
+    "ci": {"paths": [".github/**", "**/hooks.json"], "diff": [], "requires": ["security"], "risk": "alto"},
+    "data": {"paths": ["**/migrations/**", "**/*.sql"], "diff": [], "requires": ["design"], "risk": "medio"},
+    "public": {"paths": ["**/plugin.json", "**/marketplace.json", "**/openapi.*", "**/types/index.d.ts"], "diff": [], "requires": ["design", "docs"], "risk": "medio"},
+    "destructive": {"paths": [], "diff": ["\\bdrop\\s+(table|column|database|schema)\\b", "\\btruncate\\s+table\\b", "\\bdelete\\s+from\\s+\\w+\\s*;"], "requires": ["security"], "risk": "critico"}
   }
 }

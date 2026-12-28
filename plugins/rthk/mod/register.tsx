@@ -9,6 +9,7 @@ import { docsDenial } from './docs-guard'
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent } from './history'
 import type { Event } from './history'
+import { readOnlyDenial } from './readonly'
 import { REPORTING, resultBlock, safeCommand } from './result'
 import { BLUE, GOLD, GOLD_HI, GREEN, RED } from './theme'
 import {
@@ -287,9 +288,9 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const who = e.agentId
     const now = await $.clock.now()
-    // Only the docs agent is held to Markdown and .env.example; every other call goes on untouched.
+    // The docs agent is held to Markdown and .env.example, and read-only agents cannot write through Bash.
     const type = who ? (await read($, agentsAtom)).find(a => a.id === who)?.type : undefined
-    const refused = docsDenial(type, e.tool, input.file_path ?? input.notebook_path)
+    const refused = docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ?? readOnlyDenial(type, e.tool, input.command)
     if (refused) {
       await beat($, nameOf(await read($, agentsAtom), who ?? ''), 'deny', refused)
       return { deny: refused } as never

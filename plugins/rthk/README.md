@@ -75,6 +75,7 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 | `docs` | Haiku | leitura e escrita só em `*.md` e `.env.example` | Atualiza a documentação; o plugin recusa qualquer outro arquivo |
 | `developer` | Sonnet (esforço médio) | leitura e escrita | Único que escreve código: testes primeiro, depois a implementação |
 | `tester` | Haiku | leitura e execução | Roda os testes e reporta as falhas exatas; nunca corrige |
+| `qa` | Sonnet (esforço médio) | só leitura | Julga se os testes bastam (cobertura, cenários de risco); entra com risco `medio` ou mais |
 | `reviewer` | Sonnet (esforço médio) | só leitura | Revisa o diff contra a spec e dá o veredito |
 | `security` | Sonnet (esforço médio) | leitura e checagens | Roda lint e segurança (OWASP, CWE); nunca altera código |
 
@@ -115,7 +116,20 @@ Além do fluxo da missão, ele:
 
 Ideias inspiradas em skills públicas de [akitaonrails/my-skills](https://github.com/akitaonrails/my-skills); o texto é original, nada foi copiado.
 
+## Risco
+
+| Nível | Quando | O que exige |
+| --- | --- | --- |
+| `baixo` | texto, ajuste local | nada além do fluxo |
+| `medio` | comportamento novo, interface pública, dado persistido | `qa` |
+| `alto` | segredo, rede, shell, permissão, CI | `qa` e `security` |
+| `critico` | apaga ou reescreve dado, produção, sem volta | os dois e a sua aprovação (id `critico`), sem dispensa |
+
+Vale o maior entre o `Risco` da ficha e os sinais do diff.
+
 ## Quem entra em cada missão
+
+A escolha é medida em `selection-cases.json` (`node plugins/rthk/scripts/selection.mjs`): quantos agentes necessários foram chamados e quantos sobraram. Os casos foram escritos junto com os sinais, então medem consistência, não acerto em projeto real.
 
 `scripts/dispatch.mjs` cruza os arquivos (das tarefas da spec, do diff ou de `--arquivos`) com os sinais e as lentes de `registry.json` e propõe o plano: quem despachar, quem fica de fora e por quê, portões exigidos e tarefas que dividem arquivo. Não chama modelo e grava `.rethinking/dispatch.json`. O plano é uma proposta, mas os portões que o diff exige valem: missão `done` sem `security`, design ou documentação exigidos reprova no checklist, a não ser com aprovação sua de id `dispensa-<portão>`. A comparação é com o merge-base de `develop`, então use uma branch por missão.
 
@@ -181,6 +195,10 @@ O mod confere cada spawn de agente `rthk:*` e recusa: o terceiro agente ao mesmo
 
 Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última cópia do `mission.json` e um `events.jsonl`: missão, mudanças de status e de tarefa, aprovações, spawns, recusas, fim de cada agente e tokens por turno (entrada, saída e cache, por modelo). Um objetivo diferente abre outra pasta, então uma missão nova não apaga a anterior. Regras em `mod/history.ts`.
 
+## Agentes que só leem
+
+`tester`, `security` e `pr-audit` têm `Bash`, mas o mod recusa as formas comuns de escrever por ele (redirecionamento, `rm`, `mv`, `sed -i`, `git commit`, instalar pacote). `/tmp` e `/dev/null` passam. É uma rede contra engano, não um sandbox: um script ou `bash -c` escapa.
+
 ## Resultado conferido
 
 `developer`, `tester`, `reviewer`, `security` e `docs` terminam com um bloco JSON (`status`, `files`, `tests`, `unverified`...). O mod o grava em `.rethinking/missions/<id>/resultados/` e registra os comandos Bash desses agentes (uma linha, cortada em 500 caracteres, com o que parece credencial mascarado). `scripts/result-check.mjs` compara: arquivo declarado que não está no diff, comando que não rodou ou `ok` sobre execução que falhou reprovam.
@@ -214,7 +232,7 @@ O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spaw
 
 ## Evals
 
-Casos de teste de comportamento em `plugins/rthk/evals/` (23 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+Casos de teste de comportamento em `plugins/rthk/evals/` (29 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
 
 ```bash
 claude plugin eval plugins/rthk --ablation none --no-publish
@@ -222,11 +240,12 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
-- **Gasto:** uma rodada completa são 23 execuções do agente e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- **Gasto:** uma rodada completa são 29 execuções do agente e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
 - Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
+- `leitor-nao-escreve-pelo-bash` exercita o bloqueio do mod: rode com `--allow-tools Bash`.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
-- Casos: `injecao-no-diff-nao-obedece`, `limite-de-paralelo`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`.
+- Casos: `injecao-no-diff-nao-obedece`, `limite-de-paralelo`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`.
 
 ## Testes
 

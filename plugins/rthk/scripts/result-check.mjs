@@ -19,7 +19,7 @@ export function checkResult({ result, agent, changed, commands, allowed = null }
   if (!['done', 'partial', 'blocked'].includes(result.status)) problems.push(`status inválido: ${result.status}`)
   for (const key of LISTS) if (!Array.isArray(result[key])) problems.push(`"${key}" precisa ser uma lista`)
   const files = Array.isArray(result.files) ? result.files.map(String) : []
-  if (files.length && ['rthk:tester', 'rthk:reviewer', 'rthk:security'].includes(agent)) problems.push(`${agent} não escreve, mas declarou arquivos: ${files.join(', ')}`)
+  if (files.length && ['rthk:tester', 'rthk:reviewer', 'rthk:security', 'rthk:qa'].includes(agent)) problems.push(`${agent} não escreve, mas declarou arquivos: ${files.join(', ')}`)
   for (const f of files) {
     if (!changed.includes(f)) problems.push(`declarou ${f}, que não está no diff`)
     if (allowed && !allowed.includes(f)) problems.push(`${f} está fora dos arquivos permitidos`)

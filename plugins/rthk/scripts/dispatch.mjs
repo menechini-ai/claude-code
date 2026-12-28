@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
-import { parsePerfil, parseSpec } from './checklist.mjs'
+import { parsePerfil, parseSpec, RISCOS, riskRank } from './checklist.mjs'
 
 export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SMALL = 2
@@ -49,10 +49,16 @@ export function plan({ registry, tasks, added = '', perfil = null }) {
   for (const [name, s] of Object.entries(registry.signals)) {
     const file = files.find((f) => matches(s.paths, f))
     const pattern = (s.diff ?? []).find((p) => new RegExp(p, 'i').test(added))
-    if (file || pattern) signals.push({ name, why: file ?? `diff: ${pattern}`, requires: s.requires })
+    if (file || pattern) signals.push({ name, why: file ?? `diff: ${pattern}`, requires: s.requires, risk: s.risk })
   }
-  if (perfil?.risco === 'alto') signals.push({ name: 'risco', why: 'ficha com risco alto', requires: ['security'] })
+  if (riskRank(perfil?.risco) > 0) signals.push({ name: 'risco', why: `ficha com risco ${perfil.risco}`, requires: [], risk: perfil.risco })
 
+  // O nível é o maior entre a ficha e os sinais; ele também exige portões.
+  const level = Math.max(0, ...signals.map((s) => riskRank(s.risk)))
+  for (const s of signals) {
+    const rank = riskRank(s.risk)
+    s.requires = union(s.requires, [...(rank >= riskRank('medio') ? ['qa'] : []), ...(rank >= riskRank('alto') ? ['security'] : []), ...(rank >= riskRank('critico') ? ['approval'] : [])])
+  }
   const requires = new Set(signals.flatMap((s) => s.requires))
   const why = (gate) => signals.filter((s) => s.requires.includes(gate)).map((s) => `${s.name} (${s.why})`).join(', ')
   const lensesOf = (list) => Object.entries(registry.lenses).filter(([, l]) => list.some((f) => matches(l.paths, f))).map(([n]) => n).slice(0, 2)
@@ -72,7 +78,9 @@ export function plan({ registry, tasks, added = '', perfil = null }) {
     for (const a of ['architect', 'developer', 'tester', 'reviewer']) skip(a, `tarefa pequena (até ${SMALL} arquivos): o lead faz direto`)
   }
   if (requires.has('security')) pick('security', why('security'))
-  else skip('security', 'nenhum sinal de autenticação, execução de comando ou CI, e risco não é alto')
+  else skip('security', 'nenhum sinal de autenticação, execução de comando ou CI, e risco abaixo de alto')
+  if (requires.has('qa')) pick('qa', why('qa'))
+  else skip('qa', 'risco baixo')
   if (requires.has('docs')) pick('docs', why('docs'))
   else skip('docs', 'sem sinal de interface pública')
 
@@ -83,7 +91,7 @@ export function plan({ registry, tasks, added = '', perfil = null }) {
   }
 
   const gates = union(full ? ['spec', 'test', 'review', 'delivery'] : ['test'], [...requires])
-  return { size: full ? 'full' : 'direct', selected, skipped, gates, signals: signals.map(({ name, why }) => ({ name, why })), overlaps }
+  return { size: full ? 'full' : 'direct', risk: RISCOS[level], selected, skipped, gates, signals: signals.map(({ name, why, requires }) => ({ name, why, requires })), overlaps }
 }
 
 /** Tarefas da spec com os arquivos do trecho `arquivos: ...` de cada linha. */
@@ -166,12 +174,15 @@ export function gateProblems(dir, mission) {
     security: (Array.isArray(mission?.tasks) ? mission.tasks : []).some((t) => t?.agent === 'security'),
     design: newest(join(dir, 'plan'), 'design') !== null,
     docs: files.some((f) => /\.md$/i.test(f)),
+    qa: (Array.isArray(mission?.tasks) ? mission.tasks : []).some((t) => t?.agent === 'qa'),
+    approval: (Array.isArray(mission?.approvals) ? mission.approvals : []).some((a) => a?.id === 'critico' && a?.decision === 'approved'),
   }
-  const because = (gate) => p.signals.filter((s) => loadRegistry(dir).signals[s.name]?.requires.includes(gate) || (s.name === 'risco' && gate === 'security')).map((s) => s.why).join(', ')
-  const how = { security: 'falta a tarefa do agente security', design: 'falta o design em plan/', docs: 'nenhum .md mudou' }
+  const because = (gate) => p.signals.filter((s) => s.requires.includes(gate)).map((s) => s.why).join(', ')
+  const how = { security: 'falta a tarefa do agente security', design: 'falta o design em plan/', docs: 'nenhum .md mudou', qa: 'falta a tarefa do agente qa', approval: 'risco crítico pede aprovação do usuário com id "critico"' }
   return Object.keys(met)
-    .filter((gate) => p.gates.includes(gate) && !met[gate] && !waived.has(gate))
-    .map((gate) => `portão ${gate} exigido (${because(gate)}): ${how[gate]}, ou aprovação do usuário com id "${WAIVER}${gate}"`)
+    // A aprovação do risco crítico não tem dispensa.
+    .filter((gate) => p.gates.includes(gate) && !met[gate] && (gate === 'approval' || !waived.has(gate)))
+    .map((gate) => `portão ${gate} exigido (${because(gate)}): ${how[gate]}${gate === 'approval' ? '' : `, ou aprovação do usuário com id "${WAIVER}${gate}"`}`)
 }
 
 function readCurrent(dir) {
@@ -186,7 +197,7 @@ function readCurrent(dir) {
 function format(p) {
   const row = (s) => `- ${s.agent}${s.task ? ` (tarefa ${s.task})` : ''}${s.lenses?.length ? ` [${s.lenses.join(', ')}]` : ''}: ${s.why}`
   return [
-    `Tamanho: ${p.size === 'full' ? 'fluxo completo' : 'direto'}`,
+    `Tamanho: ${p.size === 'full' ? 'fluxo completo' : 'direto'} · risco ${p.risk}`,
     'Despachar:',
     ...(p.selected.length ? p.selected.map(row) : ['- ninguém']),
     'Fica de fora:',

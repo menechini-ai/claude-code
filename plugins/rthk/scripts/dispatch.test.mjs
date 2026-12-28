@@ -56,7 +56,8 @@ describe('plano', () => {
   test('bug simples em autenticação: segue direto, mas com security', () => {
     const p = of(['src/auth/login.js'])
     assert.equal(p.size, 'direct')
-    assert.deepEqual(agents(p), ['security'])
+    assert.deepEqual(agents(p), ['security', 'qa'])
+    assert.equal(p.risk, 'alto')
     assert.ok(p.gates.includes('security'))
   })
 
@@ -131,10 +132,10 @@ describe('portões exigidos pelos sinais', () => {
   })
 
   test('com a tarefa do security, ou a dispensa aprovada, passa', () => {
-    assert.deepEqual(problems(project(mission({ tasks: [{ id: '1', title: 't', agent: 'security', state: 'done' }] }))), [])
-    const waived = mission({ approvals: [{ id: 'dispensa-security', action: 'a', decision: 'approved' }] })
+    assert.deepEqual(problems(project(mission({ tasks: [{ id: '1', title: 't', agent: 'security', state: 'done' }, { id: '2', title: 't', agent: 'qa', state: 'done' }] }))), [])
+    const waived = mission({ approvals: ['security', 'qa'].map((g) => ({ id: `dispensa-${g}`, action: 'a', decision: 'approved' })) })
     assert.deepEqual(problems(project(waived)), [])
-    assert.equal(gateProblems(project(mission({ approvals: [{ id: 'dispensa-security', action: 'a' }] })).dir, mission()).length, 1)
+    assert.equal(gateProblems(project(mission({ approvals: [{ id: 'dispensa-security', action: 'a' }] })).dir, mission()).length, 2)
   })
 
   test('o hook avisa durante a missão e quando a spec aprovada muda', () => {
@@ -146,5 +147,16 @@ describe('portões exigidos pelos sinais', () => {
     writeFileSync(spec, '- Status: confirmada pelo usuário\n- R2: novo\n')
     assert.match(write(), /mudou depois da aprovação/)
     assert.match(write(), /mudou depois da aprovação/)
+  })
+})
+
+describe('níveis de risco', () => {
+  test('médio chama o qa; crítico pede aprovação e não tem dispensa', () => {
+    assert.deepEqual(agents(of(['a.js'], { perfil: { risco: 'medio' } })), ['qa'])
+    const p = of(['db.js'], { added: 'ALTER TABLE users DROP COLUMN name' })
+    assert.equal(p.risk, 'critico')
+    assert.ok(p.gates.includes('approval'))
+    assert.deepEqual(agents(p), ['security', 'qa'])
+    assert.equal(of(['a.js']).risk, 'baixo')
   })
 })
