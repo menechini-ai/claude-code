@@ -9,6 +9,7 @@ import { docsDenial } from './docs-guard'
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent } from './history'
 import type { Event } from './history'
+import { REPORTING, resultBlock, safeCommand } from './result'
 import { BLUE, GOLD, GOLD_HI, GREEN, RED } from './theme'
 import {
   addBeat,
@@ -79,6 +80,14 @@ const record = ($: EngineInterface, event: Event) =>
   inTurn(async () => {
     const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
     if (current && (current.status === 'running' || current.status === 'blocked')) await appendTo($, current.id, [event])
+  })
+
+/** Saves the agent's structured result for `scripts/result-check.mjs`; a missing block is saved as null. */
+const report = ($: EngineInterface, id: string, agent: string, answer: string) =>
+  inTurn(async () => {
+    const current = parseCurrent(await $.fs.read(CURRENT_FILE).catch(() => null))
+    if (!current || !/^[\w-]+$/.test(id)) return
+    await $.fs.write(`${MISSIONS_DIR}/${current.id}/resultados/${id}.json`, JSON.stringify({ id, agent, result: resultBlock(answer) }, null, 2))
   })
 
 /** Copies mission.json into the mission's own folder and records what changed. */
@@ -292,6 +301,8 @@ export const register: Register = on => {
       const ran = await next(e)
       handed = String((ran as { text?: string }).text ?? '')
       ok = ran.deny === undefined && ran.isError !== true
+      // What an rthk agent really ran, so its report can be checked against it.
+      if (who && e.tool === 'Bash' && type && isGoverned(type)) await record($, { type: 'command', id: who, command: safeCommand(String(input.command ?? '')), ok })
       if (ok && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
         // Only the lead writes the mission file; a subagent can never approve its own action.
         const m = parseMission(String(input.content ?? ''))
@@ -388,6 +399,8 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const id = e.agentId
     const out = e.usage?.output_tokens ?? 0
+    const type = id ? (await read($, agentsAtom)).find(a => a.id === id)?.type : undefined
+    if (id && type && REPORTING.has(type)) await report($, id, type, String((e as { answer?: unknown }).answer ?? ''))
     const u = e.usage
     if (u) await record($, { type: 'usage', id: id ?? 'main', model: u.model, input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens })
     if (id && out) {

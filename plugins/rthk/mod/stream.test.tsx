@@ -85,6 +85,7 @@ test('a third rthk agent is refused and the mission history records it', async (
   on('agent.list', () => ({ value: Array.from({ length: started }, (_, i) => ({ id: `a${i}`, description: 'w', type: 'rthk:developer', status: 'running' })) }) as never)
   on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: `a${started++}` }) as never)
   on('tool.call', () => ({ result: 'ok', text: 'ok' }) as never)
+  on('turn.complete', () => ({ text: '' }) as never)
   // An empty answer stands for a missing file: the mod reads it as "nothing there yet".
   on('fs.read', ((_: unknown, e: { path: string }) => ({ value: disk.get(key(e.path)) ?? '' })) as never)
   on('fs.write', ((_: unknown, e: { path: string; text: string }) => {
@@ -101,6 +102,14 @@ test('a third rthk agent is refused and the mission history records it', async (
   expect(JSON.stringify(third)).toContain('máximo 2')
   expect(started).toBe(2)
 
-  const events = [...disk].find(([path]) => path.endsWith('events.jsonl'))![1].trim().split('\n').map(l => JSON.parse(l).type)
-  expect(events).toEqual(['mission', 'spawn', 'spawn', 'deny'])
+  const log = () => [...disk].find(([path]) => path.endsWith('events.jsonl'))![1].trim().split('\n').map(l => JSON.parse(l))
+  expect(log().map(e => e.type)).toEqual(['mission', 'spawn', 'spawn', 'deny'])
+
+  // What the agent ran and what it reported are both kept, for result-check.mjs to compare.
+  await $.tool.call({ tool: 'Bash', agentId: 'a0', command: 'node --test' } as never)
+  await $.turn.complete({ agentId: 'a0', answer: 'feito\n```json\n{"status":"done","files":[],"tests":[],"unverified":[]}\n```' } as never)
+  expect(log().find(e => e.type === 'command')).toMatchObject({ id: 'a0', command: 'node --test', ok: true })
+  const saved = JSON.parse([...disk].find(([path]) => path.endsWith('resultados/a0.json'))![1])
+  expect(saved.agent).toBe('rthk:developer')
+  expect(saved.result.status).toBe('done')
 })

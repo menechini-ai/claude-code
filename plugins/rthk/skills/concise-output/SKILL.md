@@ -31,3 +31,14 @@ description: Respostas curtas, diretas e acionáveis, sem introdução, repetiç
 ## Limite
 
 Conciso não é incompleto. Nunca corte aviso de segurança, `não verificado`, mensagem de erro exata nem evidência (comando e resultado). Mais detalhe só se o orquestrador ou o usuário pedir.
+
+## Contrato de resultado (subagentes developer, tester, reviewer, security e docs)
+
+Depois do resumo, termine com este bloco, preenchido. O orquestrador confere com o diff e com os comandos que você rodou: declare só o que aconteceu.
+
+```json
+{ "status": "done | partial | blocked", "summary": "", "files": [], "tests": [{ "command": "", "result": "ok | falhou" }], "decisions": [], "risks": [], "blockers": [], "remaining": [], "unverified": [] }
+```
+
+- `files`: só os que **você** criou ou alterou, com caminho relativo à raiz. Quem só lê deixa vazio.
+- `tests`: o comando exatamente como rodou. Não rodou? Vai em `unverified`.

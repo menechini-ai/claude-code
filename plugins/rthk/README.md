@@ -175,6 +175,10 @@ O mod confere cada spawn de agente `rthk:*` e recusa: o terceiro agente ao mesmo
 
 Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última cópia do `mission.json` e um `events.jsonl`: missão, mudanças de status e de tarefa, aprovações, spawns, recusas, fim de cada agente e tokens por turno (entrada, saída e cache, por modelo). Um objetivo diferente abre outra pasta, então uma missão nova não apaga a anterior. Regras em `mod/history.ts`.
 
+## Resultado conferido
+
+`developer`, `tester`, `reviewer`, `security` e `docs` terminam com um bloco JSON (`status`, `files`, `tests`, `unverified`...). O mod o grava em `.rethinking/missions/<id>/resultados/` e registra os comandos Bash desses agentes (uma linha, cortada em 500 caracteres, com o que parece credencial mascarado). `scripts/result-check.mjs` compara: arquivo declarado que não está no diff, comando que não rodou ou `ok` sobre execução que falhou reprovam.
+
 ## Guarda de gitflow
 
 Um hook `PreToolUse` no Bash (`scripts/guard.mjs`) bloqueia, com código de saída 2, o que o gitflow do projeto proíbe:
