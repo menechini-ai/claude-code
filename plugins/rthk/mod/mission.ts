@@ -42,11 +42,13 @@ export const parseMission = (text: string): Mission | null => {
         impact: str(r.impact),
         recommendation: str(r.recommendation),
         ...(DECISIONS.includes(r.decision as string) ? { decision: r.decision as Approval['decision'] } : {}),
+        ...(str(r.scope, 20) ? { scope: str(r.scope, 20) } : {}),
+        ...(str(r.until, 40) ? { until: str(r.until, 40) } : {}),
       },
     ]
   })
   const status = STATUSES.includes(o.status as string) ? (o.status as Mission['status']) : 'running'
-  return { goal, status, tasks, approvals, ...(str(o.result, 400) ? { result: str(o.result, 400) } : {}) }
+  return { goal, status, tasks, approvals, ...(str(o.delegationId, 20) ? { delegationId: str(o.delegationId, 20) } : {}), ...(str(o.result, 400) ? { result: str(o.result, 400) } : {}) }
 }
 
 /** Dependencies of a task that are not done yet (unknown ids count as not done). */
