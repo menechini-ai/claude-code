@@ -17,6 +17,9 @@ const world = (
     stdout?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => string
     processThrows?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => boolean
     toolResult?: (e: { tool?: string; command?: string }) => unknown
+    surfaces?: () => string[]
+    writeThrows?: (path: string) => boolean
+    onToast?: (e: unknown) => void
   } = {},
 ): World => {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
@@ -34,7 +37,10 @@ const world = (
   const first = new Promise<void>(r => (began = r))
   on('clock.every', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_$: unknown, e: unknown) => {
+    opts.onToast?.(e)
+    return { value: undefined }
+  })
   on('ui.status', () => ({ value: undefined }))
   on('clock.now', () => {
     if (broken) throw new Error('clock failed')
@@ -45,6 +51,7 @@ const world = (
     return (opts.toolResult?.(e) as Record<string, unknown> | undefined) ?? { result: 'ok', text: 'ok' }
   })
   on('session.root', () => ({ value: '/proj' }))
+  on('session.surfaces', () => ({ value: opts.surfaces?.() ?? ['terminal'] }))
   on('agent.list', () => {
     if (listFails) throw new Error('agent list failed')
     return { value: (listSpawns ? agents : []).map(a => ({ ...a, cwd: a.cwd ?? '/proj', description: a.id, name: a.id })) }
@@ -67,6 +74,7 @@ const world = (
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
+    if (opts.writeThrows?.(e.path)) throw new Error('write failed')
     disk.set(key(e.path), e.text)
     return { value: undefined }
   })
@@ -958,4 +966,186 @@ test('achado do security em worktree é registrado; só o veredito de revisão �
   const registrars = w.runs.filter(r => r.argv.includes('registrar'))
   expect(registrars.length).toBe(1)
   expect(JSON.parse(registrars[0]!.init?.stdin ?? '{}')).toMatchObject({ kind: 'security' })
+})
+
+const APPROVALS = '.rethinking/approvals.jsonl'
+const LINE_A = '[a1] Aprovar a spec'
+const LINE_P = '[paralelo] rodar 3 tarefas juntas (libera: até 4 agentes rthk ao mesmo tempo)'
+const questionOf = (...lines: string[]) => [...lines, 'Aprovar?'].join('\n')
+const OPTIONS = [
+  { label: 'Aprovar', description: 'Libera o que está nas linhas' },
+  { label: 'Rejeitar', description: 'Não libera' },
+  { label: 'Ajustar', description: 'Não libera; diga o que mudar' },
+]
+const askInput = (question: string, options = OPTIONS) => ({ tool: 'AskUserQuestion', questions: [{ question, header: 'Aprovação', multiSelect: false, options }] })
+const answered = (question: string, answer = 'Aprovar', over: Record<string, unknown> = {}, options = OPTIONS) => ({
+  result: { questions: askInput(question, options).questions, answers: { [question]: answer }, ...over },
+  text: 'ok',
+})
+const a1 = { id: 'a1', action: 'Aprovar a spec' }
+const par = { id: 'paralelo', action: 'rodar 3 tarefas juntas' }
+const approving = (decision: string, ...items: Record<string, unknown>[]) => JSON.stringify(mission({ approvals: items.map(a => ({ ...a, decision })) }))
+const denyOf = async ($: any, call: Record<string, unknown>) => ((await $.tool.call(call as never)) as { deny?: string }).deny
+const writeApproved = ($: any, items: Record<string, unknown>[] = [a1], over: Record<string, unknown> = {}) =>
+  denyOf($, { tool: 'Write', file_path: `/proj/${M}`, content: approving('approved', ...items), ...over })
+
+const askWorld = (on: any, surfaces?: () => string[]) => {
+  const reply: { next?: Record<string, unknown> } = {}
+  const w = world(on, { [M]: approving('pending', a1, par) }, undefined, {
+    toolResult: e => (e.tool === 'AskUserQuestion' ? reply.next : undefined),
+    surfaces,
+  })
+  return { w, reply }
+}
+
+test('CA1: sem resposta registrada, Write, Edit e MultiEdit com approved são recusados, com a pergunta exata', async ($, on) => {
+  const { w } = askWorld(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  const edit = { old_string: '"decision":"pending"', new_string: '"decision":"approved"' }
+  expect(await writeApproved($)).toContain(questionOf(LINE_A))
+  expect(await writeApproved($, [a1], { agentId: developer.agentId })).toContain(questionOf(LINE_A))
+  expect(await writeApproved($, [a1], { file_path: '/proj/.rethinking/./mission.json' })).toContain(questionOf(LINE_A))
+  expect(await writeApproved($, [a1], { file_path: '/proj/.rethinking/plan/../mission.json' })).toContain(questionOf(LINE_A))
+  expect(await denyOf($, { tool: 'Edit', file_path: `/proj/${M}`, ...edit })).toContain(questionOf(LINE_A))
+  expect(await denyOf($, { tool: 'MultiEdit', file_path: `/proj/${M}`, edits: [edit] })).toContain(questionOf(LINE_A))
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA2: Aprovar na pergunta canônica libera exatamente os ids listados', async ($, on) => {
+  const { w, reply } = askWorld(on)
+  const question = questionOf(LINE_A, LINE_P)
+  reply.next = answered(question)
+  expect(await denyOf($, askInput(question))).toBeUndefined()
+  const records = (w.disk.get(APPROVALS) ?? '').trim().split('\n').map(l => JSON.parse(l))
+  expect(records).toEqual([
+    { at: NOW, goal: 'g', line: LINE_A, answer: 'Aprovar' },
+    { at: NOW, goal: 'g', line: LINE_P, answer: 'Aprovar' },
+  ])
+  expect(await writeApproved($, [a1, par])).toBeUndefined()
+  expect(await writeApproved($, [a1, par, { id: 'critico', action: 'apagar tudo' }])).toContain('[critico]')
+})
+
+test('CA2: sem missão no disco, a resposta não é registrada', async ($, on) => {
+  const question = questionOf(LINE_A)
+  const w = world(on, {}, undefined, { toolResult: () => answered(question) })
+  await $.tool.call(askInput(question) as never)
+  expect(w.disk.get(APPROVALS)).toBe(undefined)
+})
+
+test('resposta sem missão com goal no disco avisa o usuário que não foi registrada', async ($, on) => {
+  const toasts: string[] = []
+  const question = questionOf(LINE_A)
+  const w = world(on, {}, undefined, { toolResult: () => answered(question), onToast: e => toasts.push(JSON.stringify(e)) })
+  await $.tool.call(askInput(question) as never)
+  w.disk.set(M, '{"status":"running"}')
+  await $.tool.call(askInput(question) as never)
+  expect(toasts.filter(t => t.includes('não foi registrada')).length).toBe(2)
+  expect(w.disk.get(APPROVALS)).toBe(undefined)
+})
+
+test('CA4: AskUserQuestion com answers ou annotations na entrada é recusado antes de rodar', async ($, on) => {
+  const { w } = askWorld(on)
+  const question = questionOf(LINE_A)
+  expect(await denyOf($, { ...askInput(question), answers: { [question]: 'Aprovar' } })).toContain('answers')
+  expect(await denyOf($, { ...askInput(question), annotations: { [question]: { notes: 'x' } } })).toContain('answers')
+  expect(w.toolCalls()).toBe(0)
+  expect(await denyOf($, { ...askInput(question), answers: {}, annotations: {} })).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA4: com o hook falhando, pergunta pré-preenchida e escrita em mission.json são recusadas', async ($, on) => {
+  const { w } = askWorld(on)
+  w.failClock()
+  const question = questionOf(LINE_A)
+  expect(await denyOf($, { ...askInput(question), answers: { [question]: 'Aprovar' } })).toBeTruthy()
+  expect(await writeApproved($)).toBeTruthy()
+  expect(await denyOf($, { tool: 'Edit', file_path: `/proj/${M}`, old_string: 'pending', new_string: 'approved' })).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+  expect(await denyOf($, askInput(question))).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA5: resposta que não conta não libera a aprovação', async ($, on) => {
+  let surfaces = ['terminal']
+  const { reply } = askWorld(on, () => surfaces)
+  const question = questionOf(LINE_A)
+  const other = OPTIONS.slice(0, 2)
+  const cases: [string, Record<string, unknown>, Record<string, unknown>?][] = [
+    ['afkTimeoutMs', answered(question, 'Aprovar', { afkTimeoutMs: 60_000 })],
+    ['followUp', answered(question, 'Aprovar', { followUp: 'x' })],
+    ['response', answered(question, 'Aprovar', { response: 'x' })],
+    ['Rejeitar', answered(question, 'Rejeitar')],
+    ['Ajustar', answered(question, 'Ajustar')],
+    ['outras opções', answered(question, 'Aprovar', {}, other)],
+    ['isError', { ...answered(question), isError: true }],
+    ['deny', { deny: 'não' }],
+    ['subagente', answered(question), { agentId: 'x1' }],
+  ]
+  for (const [name, result, over] of cases) {
+    reply.next = result
+    await $.tool.call({ ...askInput(question), ...over } as never)
+    expect({ name, refused: Boolean(await writeApproved($)) }).toEqual({ name, refused: true })
+  }
+  surfaces = []
+  reply.next = answered(question)
+  await $.tool.call(askInput(question) as never)
+  expect(await writeApproved($)).toContain('Sem tela')
+})
+
+test('CA5: a última resposta vale: Rejeitar depois de Aprovar volta a recusar', async ($, on) => {
+  const { reply } = askWorld(on)
+  const question = questionOf(LINE_A)
+  reply.next = answered(question)
+  await $.tool.call(askInput(question) as never)
+  expect(await writeApproved($)).toBeUndefined()
+  reply.next = answered(question, 'Rejeitar')
+  await $.tool.call(askInput(question) as never)
+  expect(await writeApproved($)).toBeTruthy()
+})
+
+test('o painel manda responder na pergunta da tela, não no chat', async ($, on) => {
+  world(on, { [M]: mission({ approvals: [{ id: 'a1', action: 'Aprovar a spec', reason: 'r', impact: 'i', recommendation: 'x' }] }) })
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  const out = JSON.stringify(await ui.drawn())
+  expect(out).toContain('pergunta na tela')
+  expect(out).not.toContain('Responda no chat')
+  await ui.unmount()
+})
+
+test('falha ao gravar o registro da aprovação aparece para o usuário e no histórico', async ($, on) => {
+  const toasts: string[] = []
+  const question = questionOf(LINE_A)
+  const w = world(on, { [M]: approving('pending', a1), [CURRENT_MISSION]: activeMission()[CURRENT_MISSION], [EVENTS]: '' }, undefined, {
+    toolResult: () => answered(question),
+    writeThrows: path => path.endsWith('approvals.jsonl'),
+    onToast: e => toasts.push(JSON.stringify(e)),
+  })
+  await $.tool.call(askInput(question) as never)
+  expect(toasts.join()).toContain('não foi possível gravar a sua resposta')
+  expect(eventsOf(w)).toContainEqual(expect.objectContaining({ type: 'violation', tool: 'AskUserQuestion' }))
+})
+
+test('CA7: o que já está approved no disco passa sem registro na mesma missão, e não em outra', async ($, on) => {
+  const w = world(on, { [M]: approving('approved', a1) })
+  const write = { tool: 'Write', file_path: `/proj/${M}` }
+  expect(await denyOf($, { ...write, content: approving('approved', a1) })).toBeUndefined()
+  expect(await denyOf($, { tool: 'Edit', file_path: `/proj/${M}`, old_string: '"status":"running"', new_string: '"status":"blocked"' })).toBeUndefined()
+  expect(w.toolCalls()).toBe(2)
+  const other = JSON.stringify({ ...JSON.parse(approving('approved', a1)), goal: 'outro' })
+  expect(await denyOf($, { ...write, content: other })).toContain(questionOf(LINE_A))
+  expect(w.toolCalls()).toBe(2)
+  expect(w.disk.get(APPROVALS)).toBe(undefined)
+})
+
+test('CA2: depois de Aprovar na pergunta, o Edit de pending para approved passa', async ($, on) => {
+  const question = questionOf(LINE_A)
+  const w = world(on, { [M]: approving('pending', a1) }, undefined, {
+    toolResult: e => (e.tool === 'AskUserQuestion' ? answered(question) : undefined),
+  })
+  const edit = { tool: 'Edit', file_path: `/proj/${M}`, old_string: '"decision":"pending"', new_string: '"decision":"approved"' }
+  expect(await denyOf($, edit)).toContain(question)
+  expect(await denyOf($, askInput(question))).toBeUndefined()
+  expect(await denyOf($, edit)).toBeUndefined()
+  expect(w.toolCalls()).toBe(2)
 })

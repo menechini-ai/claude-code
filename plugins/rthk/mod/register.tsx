@@ -2,13 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Agent, Beat, Lead, Limit, Mission, Msg, Panel, Tokens, View } from '../types'
-import { validApprovals } from './approval'
+import { APPROVALS_FILE, approvalDenial, approvedItems, validApprovals } from './approval'
+import type { ApprovalRecord } from './approval'
 import { auditVerdict, mergeDenial, mergeExecution, mergeNumber } from './audit'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
 import { docsDenial } from './docs-guard'
-import { evidenceDenial } from './evidence-guard'
+import { evidenceDenial, normalize } from './evidence-guard'
 import { BUDGET_FILE, budgetDenial, dependencyDenial, isOpen, parseBudget, parseFlow, spawnCount, taskIdOf } from './flow'
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent, startOf } from './history'
@@ -472,6 +473,63 @@ const editedContent = async ($: EngineInterface, tool: string, input: Record<str
   return content
 }
 
+/** The path is collapsed first, so `./` or `../` cannot step around the mission rules. */
+const isMissionWrite = (tool: string, input: Record<string, unknown>): boolean =>
+  isWriteTool(tool) && MISSION_FILE.test(normalize(String(input.file_path ?? '')))
+
+/** The model could fill these itself, so a call that brings them never runs. */
+const prefilledDenial = (tool: string, input: Record<string, unknown>): string | undefined =>
+  tool === 'AskUserQuestion' && [input.answers, input.annotations].some(v => v && Object.keys(v).length > 0)
+    ? 'rthk: AskUserQuestion não aceita answers nem annotations na entrada; quem responde é o usuário, na tela.'
+    : undefined
+
+const approvalCheck = async ($: EngineInterface, content: unknown): Promise<string | undefined> => {
+  const before = await $.fs.read(await inProject($, MISSION_PATH)).catch(() => null)
+  const log = await $.fs.read(await inProject($, APPROVALS_FILE)).catch(() => '')
+  const records = String(log).split('\n').flatMap(line => {
+    try {
+      const record = JSON.parse(line) as ApprovalRecord | null
+      return record ? [record] : []
+    } catch {
+      return []
+    }
+  })
+  return approvalDenial(content, before, records)
+}
+
+/**
+ * Saves what the user answered on screen; without a screen, nothing is saved. An answer that could not be
+ * saved approves nothing, so the user and the history are told, outside `inTurn` because `record` takes a turn.
+ */
+const recordApprovals = async ($: EngineInterface, result: unknown) => {
+  let lost: string | undefined
+  await inTurn(async () => {
+    try {
+      const items = approvedItems(result)
+      if (!items.length || !(await $.session.surfaces()).length) return
+      // Sem arquivo ou com JSON quebrado, não há goal; o texto cru é o que approvalDenial compara.
+      const goal = await inProject($, MISSION_PATH)
+        .then(path => $.fs.read(path))
+        .then(text => (JSON.parse(String(text)) as { goal?: string } | null)?.goal)
+        .catch(() => undefined)
+      if (goal === undefined) {
+        lost = `rthk: a sua resposta não foi registrada: não há missão com goal em ${MISSION_PATH}; a aprovação não vale. Grave o mission.json sem \`decision\` e pergunte de novo.`
+        return
+      }
+      const file = await inProject($, APPROVALS_FILE)
+      const before = String(await $.fs.read(file).catch(() => ''))
+      const at = await $.clock.now()
+      const added = items.map(({ line, answer }) => `${JSON.stringify({ at, goal, line, answer } satisfies ApprovalRecord)}\n`)
+      await $.fs.write(file, before + added.join(''))
+    } catch {
+      lost = `rthk: não foi possível gravar a sua resposta em ${APPROVALS_FILE}; a aprovação não vale. Pergunte de novo.`
+    }
+  })
+  if (!lost) return
+  $.ui.toast(lost)
+  await record($, { type: 'violation', agent: 'lead', tool: 'AskUserQuestion', reason: lost })
+}
+
 /**
  * Reads `.rethinking/mission.json` from disk. The Write hook only sees the lead's own Write, so a file
  * changed any other way (Edit, a script, another session, a restart) never reached the pane. A missing or
@@ -689,6 +747,7 @@ export const register: Register = on => {
     let refused =
       listDenial ??
       evidenceDenial(e.tool, input) ??
+      prefilledDenial(e.tool, input) ??
       docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ??
       readOnlyDenial(type, e.tool, command) ??
       fenceDenial(listedAgent?.cwd, e.tool, input) ??
@@ -696,9 +755,9 @@ export const register: Register = on => {
       planFileDenial(who, e.tool, input) ??
       projectDenial(who, e.tool, input)
     if (!refused && e.tool === 'Bash') refused = await mergeCheck($, command)
-    if (!refused && isWriteTool(e.tool) && MISSION_FILE.test(String(input.file_path ?? ''))) {
+    if (!refused && isMissionWrite(e.tool, input)) {
       const content = await editedContent($, e.tool, input)
-      refused = await worktreeDoneDenial($, content)
+      refused = (await worktreeDoneDenial($, content)) ?? (await approvalCheck($, content))
       if (!refused && !who) {
         const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
         if (current) refused = doneDenial(content, await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/qa.json`)).catch(() => null))
@@ -742,13 +801,14 @@ export const register: Register = on => {
       handed = String((ran as { text?: string }).text ?? '')
       ok = ran.deny === undefined && ran.isError !== true
       if (ran.deny !== undefined) await record($, { type: 'violation', agent: agentName, tool: e.tool, reason: safeCommand(String(ran.deny)) })
+      if (ok && !who && e.tool === 'AskUserQuestion') await recordApprovals($, (ran as { result?: unknown }).result)
       // What an rthk agent really ran, so its report can be checked against it.
       if (who && e.tool === 'Bash' && type && isGoverned(type)) await record($, { type: 'command', id: who, command: safeCommand(command), ok })
       if (isBash && !backgroundInput && !ranInBackground(ran) && proofCandidate && ran.deny === undefined) {
         const origin = who ? (agentType ?? who) : 'lead'
         await registerCommandProof($, command, ok, origin, antes)
       }
-      if (ok && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
+      if (ok && !who && e.tool === 'Write' && isMissionWrite(e.tool, input)) {
         // Only the lead writes the mission file; a subagent can never approve its own action.
         const m = parseMission(String(input.content ?? ''))
         if (m) {
@@ -784,6 +844,11 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const blocked = evidenceDenial(e.tool, input)
     if (blocked) return { deny: blocked } as never
+    if (!next.called) {
+      const prefilled = prefilledDenial(e.tool, input)
+      if (prefilled) return { deny: prefilled } as never
+      if (isMissionWrite(e.tool, input)) return { deny: 'rthk: não foi possível conferir as aprovações desta escrita em mission.json. Tente de novo; se repetir, rode /rthk:doctor.' } as never
+    }
     const command = typeof input.command === 'string' ? input.command : ''
     if (e.tool === 'Bash' && mergeExecution(command)) {
       return { deny: 'rthk: não foi possível conferir o PASS do rthk:pr-audit para este merge; recusado.' } as never
@@ -1086,7 +1151,7 @@ export const register: Register = on => {
                 <Text dimColor>{`Motivo: ${a.reason}`}</Text>
                 <Text dimColor>{`Impacto: ${a.impact}`}</Text>
                 <Text>{`Recomendação: ${a.recommendation}`}</Text>
-                <Text dimColor>Responda no chat: aprovar, rejeitar ou ajustar.</Text>
+                <Text dimColor>Responda na pergunta na tela: aprovar, rejeitar ou ajustar.</Text>
               </Box>
             ))}
             {mission.result && pend.length === 0 && (

@@ -4,14 +4,14 @@ Confira antes de despachar qualquer agente. Obrigatório faltando: pare e diga o
 
 ## Ferramentas que o orquestrador precisa ter
 
-Você não consegue conferir isso por script: veja se elas estão na sua lista de ferramentas e se a permissão foi concedida. Se faltar, diga qual e pare.
+Você não consegue conferir isso por script: veja se elas estão na sua lista de ferramentas e se a permissão foi concedida. Se faltar uma obrigatória, diga qual e pare.
 
 | Ferramenta | Para quê | Obrigatória | Se faltar |
 | --- | --- | --- | --- |
 | `Agent` | despachar os subagentes | sim | sem enxame: só a tarefa pequena (até 2 arquivos), feita direto |
 | `Write` | gravar `mission.json` e os arquivos de `plan/` | sim | o painel e o checklist não funcionam: pare |
 | `Read` e `Bash` | ler arquivos, rodar testes, `git` e o checklist | sim | pare |
-| `AskUserQuestion` | a ficha e as decisões (Aprovar, Rejeitar, Ajustar) | sim | pergunte em texto e espere; silêncio não é aprovação |
+| `AskUserQuestion` | a ficha e as decisões (Aprovar, Rejeitar, Ajustar) | só para decidir | a ficha pode ser perguntada em texto; na decisão, grave `status: "blocked"` com `pendencias`: resposta em texto não libera `approved` |
 
 ## Ferramentas de cada subagente (já definidas nos agentes)
 

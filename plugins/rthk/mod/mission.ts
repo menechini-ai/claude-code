@@ -3,7 +3,7 @@
 import type { Approval, Mission, MissionTask } from '../types'
 import { clip } from './format'
 
-export const MISSION_FILE = /(^|\/)\.rethinking\/mission\.json$/
+export const MISSION_FILE = /(^|\/)\.rethinking\/mission\.json$/i
 
 const TASK_STATES = ['pending', 'running', 'done', 'blocked']
 const STATUSES = ['running', 'done', 'partial', 'blocked']

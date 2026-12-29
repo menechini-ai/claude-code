@@ -26,7 +26,7 @@ Tarefa pequena (até 2 arquivos, sem mudar interface pública, dados nem CI): fa
 
 ## Requisitos (confira antes de despachar)
 - **Comandos que não pedem permissão à toa:** um script por chamada, escrito inteiro como `node "${CLAUDE_PLUGIN_ROOT}/scripts/x.mjs" ...`, sem variável de shell, `;`, `&&`, pipe nem `cd`. Arquivo se lê com `Read`, não com `cat`.
-- **Suas ferramentas:** `Agent`, `Write`, `Read`, `Bash` e `AskUserQuestion`. Faltou alguma, ou a permissão foi negada? Diga qual e pare; não improvise sem ela.
+- **Suas ferramentas:** `Agent`, `Write`, `Read` e `Bash`; `AskUserQuestion` só para decidir (sem ela, pergunte em texto e grave `blocked`). Faltou alguma dessas quatro, ou a permissão foi negada? Diga qual e pare; não improvise sem ela.
 - **O ambiente:** rode `node "${CLAUDE_PLUGIN_ROOT}/scripts/checklist.mjs" --requisitos`. `falhou` = não comece. `aviso` = siga e diga a limitação no resultado (worktree órfã, missão em outra branch, hook desconectado, plugin fora do marketplace entram aqui).
 - Tabela completa (ferramentas de cada agente, Node, `gitleaks`, `gh`, versão do Claude Code, plano): `references/requisitos.md`.
 
@@ -123,16 +123,17 @@ Missão com `delegationId` (`rthk:project`): mantenha `projectId` e `delegationI
 Cada subagente já começa com contexto vazio; quem acumula contexto é você. Ao fechar uma fase (spec aprovada, testes vermelhos, verde, validação), grave o `mission.json` e o `plan/` completos, de modo que a próxima fase só precise deles (nada importante fica só na conversa). Depois diga em uma linha: `Fase N fechada. Rode /clear e depois /rthk:run para retomar.` O plugin não consegue executar `/clear` sozinho: só o usuário digita. A retomada (passo 0b) continua da fase certa. Só peça isso se o contexto estiver pesado (Claude Code avisa), não a cada tarefa pequena.
 
 ## Quando precisar de decisão
-Grave a aprovação no `mission.json`, depois pergunte (AskUserQuestion) com as opções Aprovar, Rejeitar e Ajustar, neste formato e nada mais:
+O mod só grava `decision: "approved"` se você viu o usuário responder `Aprovar` à pergunta no formato exato:
+1. Grave o `mission.json` com a aprovação **sem** `decision` (`id` só com letras, números, `.`, `_`, `-`; `action` sem `libera:` nem `; até `).
+2. No chat, mostre **DECISÃO NECESSÁRIA**: Ação, Motivo, Impacto, Recomendação e, só no portão da spec, Checklist (nota e itens que falharam).
+3. `AskUserQuestion` com `header` exatamente `Aprovação`, `multiSelect: false`, sem `answers` nem `preview`, e estas `options` (`label`/`description`, nessa ordem): `Aprovar`/`Libera o que está nas linhas`, `Rejeitar`/`Não libera`, `Ajustar`/`Não libera; diga o que mudar`. O texto da pergunta é só uma linha por aprovação e `Aprovar?` na última:
+```
+[a1] <action> (libera: <efeito>); até <until>
+Aprovar?
+```
+`; até` só com `until`, que não tem espaço (ex.: `2026-12-31T23:59`). `(libera: ...)` só nestes ids: `paralelo` = `até 4 agentes rthk ao mesmo tempo`; `orcamento[-n]` = `mais 4 despachos`; `dispensa-qa` = `fechar sem o qa ou com testes INSUFICIENTES`; `dispensa-evidencia-CA<n>` = `fechar sem prova do CA<n>`; outro `dispensa-<x>` = `pular o portão <x>`; `critico` = `a ação de risco crítico descrita`.
 
-**DECISÃO NECESSÁRIA**
-- Ação: o que precisa ser feito.
-- Motivo: por que precisa de aprovação.
-- Impacto: consequência.
-- Recomendação: sua sugestão.
-- Checklist: a nota e os itens que falharam (só no portão da spec; nos demais, omita a linha).
-
-Registre a resposta em `decision`. Sem decisão pendente, não interrompa o usuário.
+Registre a resposta em `decision`. Texto livre no chat, silêncio e resposta por ociosidade não aprovam. Sem tela (`claude -p`), grave `status: "blocked"` com `pendencias`. Sem decisão pendente, não interrompa o usuário.
 
 ## Formato final
 **RETHINKING — Resultado**
