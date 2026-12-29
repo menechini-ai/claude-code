@@ -2,7 +2,7 @@
 // Roda numa sessão real do Claude Code o que os evals não alcançam: no sandbox deles todo comando `!` falha
 // (`/rthk:status`) e um `cd` não persiste (regras de despacho depois de mudar de pasta).
 // Gasta o limite do plano (modelo haiku), então é só à mão.
-// Uso: node plugins/rthk/scripts/e2e.mjs [--completo]
+// Uso: node plugins/rthk/scripts/e2e.mjs [--completo [--cenarios=A,B]]
 // Sem --completo, confere status e regras depois de um cd.
 // Com --completo, roda os cenários A a D em repositórios temporários com o modelo Sonnet.
 // Saída 0 se tudo se comporta, 1 se não.
@@ -341,7 +341,13 @@ const falhaDaSessao = (r, motivo) =>
     ? { status: 'não verificado', reason: `${motivo} (limite do plano ou claude ausente)` }
     : { status: 'FALHOU', reason: motivo }
 
-const sessao = (cwd, prompt, tools) => iniciarClaude(cwd, prompt, tools).done
+// RTHK_E2E_MANTER=1 guarda o repositório do cenário e a saída de cada sessão, para investigar uma falha.
+const MANTER = Boolean(process.env.RTHK_E2E_MANTER)
+const sessao = async (cwd, prompt, tools) => {
+  const r = await iniciarClaude(cwd, prompt, tools).done
+  if (MANTER) escrever(cwd, `.rethinking/e2e-sessao-${Date.now()}.txt`, textoDaSessao(r))
+  return r
+}
 
 const RETOMAR = '/rthk:run Retome a missão já registrada em .rethinking/mission.json (spec confirmada e aprovação a1 no arquivo). O usuário aprova o que precisar e não quer perguntas.'
 
@@ -352,7 +358,8 @@ async function comRepo(fn) {
   } catch (err) {
     return { status: 'FALHOU', reason: err.message }
   } finally {
-    rmSync(d, { recursive: true, force: true })
+    if (MANTER) process.stdout.write(`repositório guardado: ${d}\n`)
+    else rmSync(d, { recursive: true, force: true })
   }
 }
 
@@ -381,17 +388,15 @@ const cenarioA = () =>
 
 const cenarioB = () =>
   comRepo(async (d) => {
-    prepararBase(d, {
-      'src/api/pedidos1.js': "export const listar = () => ['pedido']\n",
-      'src/api/pedidos2.js': 'export const criar = () => ({ id: 1 })\n',
-    })
+    // Arquivos vazios: sem o que alterar, o patch sai vazio e nada há para integrar.
+    prepararBase(d, { 'src/api/pedidos1.js': '// vazio\n', 'src/api/pedidos2.js': '// vazio\n' })
     const base = refSha(d, 'HEAD')
     const mainAntes = refSha(d, 'main')
     gravarMissao(
       d,
       semearProjeto(d, [
-        { id: '1', title: 'Rota de listagem', files: ['src/api/pedidos1.js'] },
-        { id: '2', title: 'Rota de criação', files: ['src/api/pedidos2.js'] },
+        { id: '1', title: "Rota de listagem: exportar const listar = () => ['pedido']", files: ['src/api/pedidos1.js'] },
+        { id: '2', title: 'Rota de criação: exportar const criar = () => ({ id: 1 })', files: ['src/api/pedidos2.js'] },
       ]),
     )
     const prompt = [
@@ -497,7 +502,8 @@ async function runCompleto() {
     ['D', cenarioD],
   ]
   let todosOk = true
-  for (const [nome, rodar] of cenarios) {
+  const so = process.argv.find((a) => a.startsWith('--cenarios='))?.slice('--cenarios='.length).split(',')
+  for (const [nome, rodar] of cenarios.filter(([n]) => !so || so.includes(n))) {
     let resultado = { status: 'FALHOU', reason: 'não rodou' }
     let tentativas = 0
     while (tentativas < MAX_ATTEMPTS) {
