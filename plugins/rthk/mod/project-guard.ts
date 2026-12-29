@@ -8,7 +8,7 @@ const POLICY = '.claude/rthk.json'
 
 /** The path is the plugin's own copy of the script. */
 const OF_PLUGIN = /CLAUDE_PLUGIN_ROOT|rthk/
-const WRITERS = new Set(['init', 'objetivo', 'objetivo-estado', 'foco', 'risco', 'risco-estado', 'decisao', 'entrega', 'delegar', 'delegacao-missao', 'delegacao-estado'])
+const WRITERS = new Set(['init', 'objetivo', 'objetivo-estado', 'foco', 'risco', 'risco-estado', 'decisao', 'entrega', 'delegar', 'delegacao-missao', 'delegacao-estado', 'relatorio'])
 const INTEGRATE_WRITERS = new Set(['criar', 'coletar', 'integrar'])
 const OPENCODE_WRITERS = new Set(['--apply', '--discard'])
 const COMMAND = /^[\w-]+$/
