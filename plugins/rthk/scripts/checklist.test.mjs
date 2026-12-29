@@ -599,4 +599,71 @@ describe('prova da entrega presa ao projeto', () => {
     assert.deepEqual(r.items.find((i) => i.id === 'spec-ligacoes').problems, [])
     assert.deepEqual(r.items.find((i) => i.id === 'missao-valida').problems, [])
   })
+
+  test('T4: missão B sem spec nova não reprova por CA depois que A fecha; spec editada volta a cobrar', () => {
+    const semProvas = `# Spec: x
+
+- Status: confirmada pelo usuário
+
+## Critérios de aceitação
+- CA1 (C1): faz a coisa
+
+## Testes planejados (fase vermelha)
+- T1 (CA1): a.test.mjs, verifica a coisa
+
+## Tarefas
+- [ ] 1. passo — arquivos: a — entrega: a.mjs exporta f
+`
+    const { root, dir } = projectTmp()
+    const specFile = join(dir, 'plan', 'spec-202612170900.md')
+    writeFileSync(specFile, semProvas)
+    const m = mission({ status: 'done', result: 'ok', requests: [{ pedido: 'p', onde: 'a:1' }] })
+    writeFileSync(join(dir, 'mission.json'), JSON.stringify(m))
+    currentMission(dir, m, '20261217090000')
+    const fechou = spawnSync(process.execPath, [PROOF, 'conferir'], {
+      cwd: root,
+      input: JSON.stringify({
+        ...m,
+        approvals: [{ id: 'dispensa-evidencia-CA1', action: 'Dispensar a evidência do CA1', decision: 'approved' }],
+      }),
+      encoding: 'utf8',
+    })
+    assert.equal(fechou.status, 0, fechou.stdout + fechou.stderr)
+
+    currentMission(dir, m, '20261218090000')
+    const b = run(dir, { evidence: false })
+    assert.deepEqual(b.items.find((i) => i.id === 'spec-ligacoes').problems, [])
+    assert.deepEqual(b.items.find((i) => i.id === 'missao-valida').problems, [])
+
+    writeFileSync(specFile, semProvas.replace('faz a coisa', 'faz outra coisa'))
+    const editada = run(dir, { evidence: false })
+    assert.ok(editada.items.find((i) => i.id === 'missao-valida').problems.some((p) => p.startsWith('CA1')))
+    assert.ok(editada.items.find((i) => i.id === 'spec-ligacoes').problems.includes('CA1 sem linha em ## Provas'))
+  })
+
+  test('T4: sem A ter fechado, missão B continua cobrada pela spec herdada', () => {
+    const semProvas = `# Spec: x
+
+- Status: confirmada pelo usuário
+
+## Critérios de aceitação
+- CA1 (C1): faz a coisa
+
+## Testes planejados (fase vermelha)
+- T1 (CA1): a.test.mjs, verifica a coisa
+
+## Tarefas
+- [ ] 1. passo — arquivos: a — entrega: a.mjs exporta f
+`
+    const { dir } = projectTmp()
+    writeFileSync(join(dir, 'plan', 'spec-202612170900.md'), semProvas)
+    const m = mission({ status: 'done', result: 'ok', requests: [{ pedido: 'p', onde: 'a:1' }] })
+    writeFileSync(join(dir, 'mission.json'), JSON.stringify(m))
+    currentMission(dir, m, '20261217090000')
+    currentMission(dir, m, '20261218090000')
+
+    const b = run(dir, { evidence: false })
+    assert.ok(b.items.find((i) => i.id === 'missao-valida').problems.some((p) => p.startsWith('CA1')))
+    assert.ok(b.items.find((i) => i.id === 'spec-ligacoes').problems.includes('CA1 sem linha em ## Provas'))
+  })
 })

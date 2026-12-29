@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { snapshot } from './evidence.mjs'
+import { sha256Text, snapshot } from './evidence.mjs'
 import { parseProofs, proofProblems } from './proof.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./proof.mjs', import.meta.url))
@@ -525,5 +525,55 @@ describe('proof.mjs: correções da revisão', () => {
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(linhaDe(r.stdout, 'CA1'), /provado/)
     assert.deepEqual(proofProblems(ctx.dir, { goal: '  missão   com prova  ' }), [])
+  })
+})
+
+describe('proof.mjs: spec fechada por outra missão', () => {
+  const SPEC = { cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test a.test.mjs`'] }
+
+  test('PR5: missão B sem spec nova não é cobrada depois que A fecha; spec editada volta a cobrar', () => {
+    const ctx = repo(SPEC)
+    const specFile = join(ctx.dir, 'plan', `spec-${STAMP}.md`)
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
+
+    const fechada = conferir(ctx, mission())
+    assert.equal(fechada.status, 0, fechada.stdout + fechada.stderr)
+    const linha = evidencia(ctx).find((l) => l.tipo === 'spec-fechada')
+    assert.ok(linha, 'conferir com saída 0 grava a linha spec-fechada')
+    assert.equal(linha.nome, `spec-${STAMP}.md`)
+    assert.equal(linha.hash, sha256Text(readFileSync(specFile, 'utf8')))
+
+    assert.equal(conferir(ctx, mission()).status, 0)
+    assert.equal(evidencia(ctx).filter((l) => l.tipo === 'spec-fechada').length, 1, 'não repete a linha')
+
+    const B = '20260102090000'
+    mkdirSync(join(ctx.dir, 'missions', B), { recursive: true })
+    writeFileSync(
+      join(ctx.dir, 'missions', 'current.json'),
+      JSON.stringify({ id: B, goal: GOAL, status: 'running', tasks: {}, decided: [] }),
+    )
+
+    const b = conferir(ctx, mission())
+    assert.equal(b.status, 0, b.stdout + b.stderr)
+    assert.doesNotMatch(b.stdout, /CA1/)
+
+    writeFileSync(specFile, readFileSync(specFile, 'utf8').replace('algo', 'outro'))
+    const editada = conferir(ctx, mission())
+    assert.equal(editada.status, 1)
+    assert.match(editada.stdout, /CA1/)
+  })
+
+  test('PR5: sem A ter fechado, missão B continua cobrada pela spec herdada', () => {
+    const ctx = repo(SPEC)
+    const B = '20260102090000'
+    mkdirSync(join(ctx.dir, 'missions', B), { recursive: true })
+    writeFileSync(
+      join(ctx.dir, 'missions', 'current.json'),
+      JSON.stringify({ id: B, goal: GOAL, status: 'running', tasks: {}, decided: [] }),
+    )
+
+    const b = conferir(ctx, mission())
+    assert.equal(b.status, 1)
+    assert.match(b.stdout, /CA1/)
   })
 })

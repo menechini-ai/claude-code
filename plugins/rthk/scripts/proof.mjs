@@ -58,13 +58,12 @@ export function parseProofs(text) {
 const latestSpec = (dir) => {
   const plan = join(dir, 'plan')
   if (!existsSync(plan)) return null
-  const stamp = readdirSync(plan)
-    .map((f) => /^spec-(\d{12,14})\.md$/.exec(f)?.[1])
-    .filter(Boolean)
+  const name = readdirSync(plan)
+    .filter((f) => /^spec-\d{12,14}\.md$/.test(f))
     .sort()
     .pop()
-  if (!stamp) return null
-  return readFileSync(join(plan, `spec-${stamp}.md`), 'utf8')
+  if (!name) return null
+  return { name, text: readFileSync(join(plan, name), 'utf8') }
 }
 
 const contexto = (dir, missionGoal) => {
@@ -88,20 +87,41 @@ const contexto = (dir, missionGoal) => {
 
 const evidenceFile = (dir, id) => join(dir, 'missions', id, 'evidence.jsonl')
 
-/** Lê o ledger ignorando linha cortada. */
-const lerEvidencia = (dir, ctx) => {
-  if (!ctx?.active) return []
-  const file = evidenceFile(dir, ctx.id)
+const linhasEvidencia = (file) => {
   if (!existsSync(file)) return []
   const out = []
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue
     try {
       const obj = JSON.parse(line)
-      if (obj && typeof obj.criterio === 'string') out.push(obj)
+      if (obj && typeof obj === 'object') out.push(obj)
     } catch {}
   }
   return out
+}
+
+/** Lê o ledger ignorando linha cortada. */
+const lerEvidencia = (dir, ctx) => {
+  if (!ctx?.active) return []
+  return linhasEvidencia(evidenceFile(dir, ctx.id)).filter((obj) => typeof obj.criterio === 'string')
+}
+
+const specFechadaPorOutra = (dir, currentId, specText) => {
+  if (!currentId) return false
+  const hash = sha256Text(specText)
+  const raiz = join(dir, 'missions')
+  if (!existsSync(raiz)) return false
+  for (const id of readdirSync(raiz)) {
+    if (id === currentId || !/^\d{14}$/.test(id)) continue
+    const file = join(raiz, id, 'evidence.jsonl')
+    if (linhasEvidencia(file).some((l) => l.tipo === 'spec-fechada' && l.hash === hash)) return true
+  }
+  return false
+}
+
+export const specClosedByOther = (dir, mission, specText) => {
+  const ctx = contexto(dir, mission?.goal)
+  return Boolean(ctx?.active && specFechadaPorOutra(dir, ctx.id, specText))
 }
 
 const acrescentarEvidencia = (dir, ctx, linhas) => {
@@ -176,10 +196,11 @@ const estados = (dir, ctx, specText) => {
 
 /** Os `CA` ainda não provados e não dispensados por aprovação válida. */
 export function proofProblems(dir, mission) {
-  const specText = latestSpec(dir)
-  if (!specText) return []
+  const spec = latestSpec(dir)
+  if (!spec) return []
   const ctx = contexto(dir, mission?.goal)
-  const linhas = estados(dir, ctx, specText)
+  if (ctx?.active && specFechadaPorOutra(dir, ctx.id, spec.text)) return []
+  const linhas = estados(dir, ctx, spec.text)
   const dispensados = new Set(
     validApprovals(mission, Date.now())
       .filter((a) => a?.decision === 'approved')
@@ -209,8 +230,9 @@ const registrar = (dir, payload) => {
   const ctx = contexto(dir)
   if (payload?.kind === 'command') {
     if (!ctx?.active) return 0
-    const specText = latestSpec(dir)
-    if (!specText) return 0
+    const spec = latestSpec(dir)
+    if (!spec) return 0
+    const specText = spec.text
     const alvo = normalizarComando(payload.command)
     const quando = new Date().toISOString()
     const linhas = []
@@ -234,8 +256,9 @@ const registrar = (dir, payload) => {
   }
   if (payload?.kind === 'review') {
     if (!ctx?.active) return 0
-    const specText = latestSpec(dir)
-    if (!specText) return 0
+    const spec = latestSpec(dir)
+    if (!spec) return 0
+    const specText = spec.text
     const proofs = parseProofs(specText).filter((p) => p.revisao)
     const rows = new Map(parseReview(String(payload.answer ?? '')).rows.map((r) => [r.id, r]))
     const quando = new Date().toISOString()
@@ -290,13 +313,13 @@ const registrar = (dir, payload) => {
 }
 
 const status = (dir) => {
-  const specText = latestSpec(dir)
-  if (!specText) {
+  const spec = latestSpec(dir)
+  if (!spec) {
     process.stderr.write('sem spec em plan/\n')
     return 2
   }
   const ctx = contexto(dir)
-  const linhas = estados(dir, ctx, specText)
+  const linhas = estados(dir, ctx, spec.text)
   const out = []
   const pendentes = []
   for (const { ca, estado, pendentes: comandosPendentes } of linhas) {
@@ -310,6 +333,18 @@ const status = (dir) => {
   return linhas.every(({ estado }) => estado === 'provado') ? 0 : 1
 }
 
+const registrarSpecFechada = (dir, ctx, spec) => {
+  if (!ctx?.active || !spec) return
+  const hash = sha256Text(spec.text)
+  const ja = linhasEvidencia(evidenceFile(dir, ctx.id)).some(
+    (l) => l.tipo === 'spec-fechada' && l.nome === spec.name && l.hash === hash,
+  )
+  if (ja) return
+  acrescentarEvidencia(dir, ctx, [
+    { tipo: 'spec-fechada', nome: spec.name, hash, quando: new Date().toISOString() },
+  ])
+}
+
 const conferir = (dir, mission) => {
   if (!isProjectMissionDir(dir)) return 0
   const problems = proofProblems(dir, mission)
@@ -317,6 +352,8 @@ const conferir = (dir, mission) => {
     process.stdout.write(`${problems.join('\n')}\n`)
     return 1
   }
+  const spec = latestSpec(dir)
+  if (spec) registrarSpecFechada(dir, contexto(dir, mission?.goal), spec)
   return 0
 }
 

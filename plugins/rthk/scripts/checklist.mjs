@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { checkEvidence, isProjectMissionDir } from './evidence.mjs'
 import { gateProblems } from './dispatch.mjs'
-import { proofProblems, parseProofs } from './proof.mjs'
+import { proofProblems, parseProofs, specClosedByOther } from './proof.mjs'
 import { checkHooks, checkMissionBranch, checkPlugin, checkWorktrees } from './health.mjs'
 import { isValidated, lessonId, readLessons, searchLessons, validateLesson } from './lessons.mjs'
 import { rethinkingDir } from './root.mjs'
@@ -278,9 +278,12 @@ export function run(dir, { evidence = true } = {}) {
   const fichaStamp = stamps(plan, 'ficha')[0]
   const fichaText = fichaStamp && readFileSync(join(plan, `ficha-${fichaStamp}.md`), 'utf8')
   const perfil = fichaText ? parsePerfil(fichaText) : null
+  const missionFile = join(dir, 'mission.json')
+  const mission = existsSync(missionFile) ? readJson(missionFile) : null
+  const m = mission?.value
   const hasProject = isProjectMissionDir(dir) && existsSync(join(dir, 'projects', 'current.json'))
   let specResult = spec ? checkSpec(spec, perfil) : null
-  if (spec && hasProject) {
+  if (spec && hasProject && !specClosedByOther(dir, m, specText)) {
     const provados = new Set(parseProofs(specText).map((p) => p.id))
     const semProva = spec.cas.filter((ca) => !provados.has(ca.id)).map((ca) => `${ca.id} sem linha em ## Provas`)
     if (semProva.length) {
@@ -295,9 +298,6 @@ export function run(dir, { evidence = true } = {}) {
   const seams = spec ? checkSeams(spec) : null
   add('costuras', 10, seams?.total ? null : 'nenhuma tarefa alimenta outra', seams?.total ? seams : null)
 
-  const missionFile = join(dir, 'mission.json')
-  const mission = existsSync(missionFile) ? readJson(missionFile) : null
-  const m = mission?.value
   let missionItem
   if (!mission) missionItem = { id: 'missao-valida', points: 15, na: 'sem mission.json' }
   else if (mission.error) missionItem = { id: 'missao-valida', points: 15, total: 1, problems: [`mission.json não é JSON válido: ${mission.error}`] }
