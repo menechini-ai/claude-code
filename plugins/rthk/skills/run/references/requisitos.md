@@ -11,7 +11,7 @@ Você não consegue conferir isso por script: veja se elas estão na sua lista d
 | `Agent` | despachar os subagentes | sim | sem enxame: só a tarefa pequena (até 2 arquivos), feita direto |
 | `Write` | gravar `mission.json` e os arquivos de `plan/` | sim | o painel e o checklist não funcionam: pare |
 | `Read` e `Bash` | ler arquivos, rodar testes, `git` e o checklist | sim | pare |
-| `AskUserQuestion` | a ficha e as decisões (Aprovar, Rejeitar, Ajustar) | sim | grave `status: "blocked"` com `pendencias`: resposta em texto não libera `approved` |
+| `AskUserQuestion` | a ficha e as decisões (Aprovar, Rejeitar, Ajustar) | só para decidir | a ficha pode ser perguntada em texto; na decisão, grave `status: "blocked"` com `pendencias`: resposta em texto não libera `approved` |
 
 ## Ferramentas de cada subagente (já definidas nos agentes)
 

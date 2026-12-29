@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { validApprovals } from './approval'
-import { parseMission } from './mission'
+import { MISSION_FILE, parseMission } from './mission'
 
 test('parseMission preserva id e scope longos e until de qualquer tipo', async () => {
   const delegationId = 'delegacao-com-id-maior-que-vinte-caracteres'
@@ -40,4 +40,8 @@ test('parseMission preserva scope não textual para a validação recusar', asyn
   expect(m.approvals[1]!.scope).toEqual({ missao: 'g' })
   expect(m.approvals[2]!.scope).toBe(false)
   expect(validApprovals(m, Date.parse('2026-12-28T12:00:00Z'))).toEqual([])
+})
+
+test('MISSION_FILE casa o caminho sem diferenciar maiúsculas', async () => {
+  expect(MISSION_FILE.test('/r/.Rethinking/Mission.JSON')).toBe(true)
 })

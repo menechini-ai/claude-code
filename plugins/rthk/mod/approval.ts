@@ -54,6 +54,8 @@ export const approvalLine = ({ id, action, until }: Item): string | undefined =>
   if (typeof id !== 'string' || !/^[\w.-]+$/.test(id) || typeof action !== 'string') return undefined
   const text = action.replace(/\s+/g, ' ').trim()
   const limit = until == null ? '' : String(until)
+  // Controle e formato (bidi, largura zero) escondem na tela o que se aprova.
+  if (/[\p{Cc}\p{Cf}]/u.test(text + limit)) return undefined
   // "; até " na ação se confundiria com a validade; a resposta só relê uma validade sem espaço nem quebra de linha.
   if (!text || text.includes('libera:') || text.includes('; até ') || /\s|libera:/.test(limit)) return undefined
   const effect = effectOf(id)
@@ -110,7 +112,7 @@ export const approvalDenial = (content: unknown, before: unknown, records: reado
   if (!missing.length) return undefined
   const lines = missing.map(approvalLine)
   if (lines.includes(undefined)) {
-    return 'rthk: há aprovação approved que não cabe numa pergunta (id só com letras, números, ".", "_" e "-"; ação sem "libera:" nem "; até "; until sem espaço, como 2026-12-30T00:00:00Z). Corrija o item.'
+    return 'rthk: há aprovação approved que não cabe numa pergunta (id só com letras, números, ".", "_" e "-"; ação sem "libera:", "; até " nem caractere de controle ou invisível; until sem espaço, como 2026-12-30T00:00:00Z). Corrija o item.'
   }
   return `rthk: approved sem a sua aprovação registrada. Pergunte com AskUserQuestion (header "${HEADER}", multiSelect false, sem preview, opções em label: description ${OPTIONS.map(o => `${o.label}: "${o.description}"`).join(', ')}), exatamente com este texto:\n${[...lines, LAST_LINE].join('\n')}\nSem tela para responder, grave status "blocked" com pendencias.`
 }

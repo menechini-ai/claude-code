@@ -802,7 +802,7 @@ export const register: Register = on => {
         const origin = who ? (agentType ?? who) : 'lead'
         await registerCommandProof($, command, ok, origin, antes)
       }
-      if (ok && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
+      if (ok && !who && e.tool === 'Write' && isMissionWrite(e.tool, input)) {
         // Only the lead writes the mission file; a subagent can never approve its own action.
         const m = parseMission(String(input.content ?? ''))
         if (m) {

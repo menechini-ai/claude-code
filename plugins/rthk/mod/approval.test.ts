@@ -114,6 +114,13 @@ test('approvalLine de id reservado leva o efeito escrito pelo código', async ()
   for (const [id, effect] of effects) expect(approvalLine({ id, action: 'fazer' })).toBe(`[${id}] fazer (libera: ${effect})`)
 })
 
+test('approvalLine recusa caractere de controle ou invisível na ação e na validade', async () => {
+  for (const c of ['\u0000', '\u001b', '\u0085', '\u200b', '\u202e', '\u2066']) {
+    expect(approvalLine({ id: 'a1', action: `apagar${c} tudo` })).toBeUndefined()
+    expect(approvalLine({ id: 'a1', action: 'fazer', until: `${FUTURE}${c}` })).toBeUndefined()
+  }
+})
+
 test('approvalLine põe a validade no fim', async () => {
   expect(approvalLine({ id: 'a1', action: 'Aprovar a spec', until: FUTURE })).toBe(`${L1}; até ${FUTURE}`)
   expect(approvalLine({ id: 'orcamento', action: 'fazer', until: FUTURE })).toBe(`[orcamento] fazer (libera: mais 4 despachos); até ${FUTURE}`)
