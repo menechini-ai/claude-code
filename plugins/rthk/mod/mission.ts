@@ -34,21 +34,22 @@ export const parseMission = (text: string): Mission | null => {
     const r = (a ?? {}) as Record<string, unknown>
     const action = str(r.action)
     if (!action) return []
+    const scope = str(r.scope)
     return [
       {
-        id: str(r.id, 20) || `a${i + 1}`,
+        id: str(r.id) || `a${i + 1}`,
         action,
         reason: str(r.reason),
         impact: str(r.impact),
         recommendation: str(r.recommendation),
         ...(DECISIONS.includes(r.decision as string) ? { decision: r.decision as Approval['decision'] } : {}),
-        ...(str(r.scope, 20) ? { scope: str(r.scope, 20) } : {}),
-        ...(str(r.until, 40) ? { until: str(r.until, 40) } : {}),
+        ...(scope ? { scope } : {}),
+        ...(r.until != null ? { until: r.until } : {}),
       },
     ]
   })
   const status = STATUSES.includes(o.status as string) ? (o.status as Mission['status']) : 'running'
-  return { goal, status, tasks, approvals, ...(str(o.delegationId, 20) ? { delegationId: str(o.delegationId, 20) } : {}), ...(str(o.result, 400) ? { result: str(o.result, 400) } : {}) }
+  return { goal, status, tasks, approvals, ...(str(o.delegationId) ? { delegationId: str(o.delegationId) } : {}), ...(str(o.result, 400) ? { result: str(o.result, 400) } : {}) }
 }
 
 /** Dependencies of a task that are not done yet (unknown ids count as not done). */

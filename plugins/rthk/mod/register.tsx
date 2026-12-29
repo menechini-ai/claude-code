@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Agent, Beat, Lead, Limit, Mission, Msg, Tokens } from '../types'
 import { validApprovals } from './approval'
-import { auditVerdict, mergeDenial } from './audit'
+import { auditVerdict, mergeDenial, mergeExecution, mergeNumber } from './audit'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
@@ -27,7 +27,7 @@ import {
   worktreePath,
   writerDenial,
 } from './isolation'
-import { projectDenial } from './project-guard'
+import { collapse, commandHead, projectDenial, segments } from './project-guard'
 import { readOnlyDenial } from './readonly'
 import { REPORTING, resultBlock, safeCommand } from './result'
 import { doneDenial, qaVerdict } from './verdict'
@@ -89,6 +89,10 @@ const reserved = new Set<Slot>()
 let unrecorded = 0
 /** Agent type by id, so a failing tool hook can still enforce rules. */
 const agentTypes = new Map<string, string>()
+type LeadCwd = { root?: string; cwd?: string }
+const leadCwds = new Map<string, LeadCwd>()
+const proofSnapshots = new Map<string, { antes: string; worktree: boolean }>()
+const PROOF_AGENTS = new Set(['rthk:reviewer', 'rthk:security'])
 /** Checking the rules and taking the slot is one step: two spawns never count at the same time. */
 let admitting: Promise<unknown> = Promise.resolve()
 
@@ -237,10 +241,98 @@ const pushStatus = async ($: EngineInterface) => {
 }
 
 const MISSION_PATH = '.rethinking/mission.json'
-const MERGE_SCRIPT = /(?:^|[\s;&|])node\s+(?:"[^"]*merge-develop\.mjs"|'[^']*merge-develop\.mjs'|[^\s"']*merge-develop\.mjs)(?:\s+(\S+))?(?:\s|$)/
+const CWD_BUILTINS = new Set(['cd', 'pushd', 'popd', 'chdir'])
+
+const normalizeCwd = (from: string | undefined, path: string): string | undefined => {
+  if (!path || path.startsWith('-') || path.startsWith('~') || /[$`*?[\]{}]/.test(path)) return undefined
+  const raw = path.replace(/\\/g, '/')
+  if (/^[A-Za-z]:\//.test(raw)) return undefined
+  const start = raw.startsWith('/') ? '' : from
+  if (start === undefined) return undefined
+  const out: string[] = []
+  for (const part of `${start}/${raw}`.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part)
+  }
+  return `/${out.join('/')}`
+}
+
+const cwdState = async ($: EngineInterface): Promise<LeadCwd> => {
+  let key = ''
+  try {
+    const id = await $.session.id()
+    if (typeof id === 'string' && id) key = id
+  } catch {}
+  if (!key) key = await $.session.root().catch(() => '')
+  if (!key) return {}
+  let state = leadCwds.get(key)
+  if (!state) {
+    state = {}
+    leadCwds.set(key, state)
+  }
+  return state
+}
+
+const syncLeadRoot = async ($: EngineInterface, state: LeadCwd): Promise<void> => {
+  const root = await $.session.root().catch(() => '')
+  const norm = root ? normalizeCwd(undefined, root) : undefined
+  if (!norm) {
+    state.root = undefined
+    state.cwd = undefined
+  } else if (state.root !== norm) {
+    state.root = norm
+    state.cwd = norm
+  }
+}
+
+const cwdEffect = (command: string, from: string | undefined): { changed: boolean; next?: string } => {
+  let cwd = from
+  let changed = false
+  let unknown = false
+  for (const tokens of segments(collapse(command))) {
+    const { head, rest } = commandHead(tokens)
+    if (!CWD_BUILTINS.has(head)) {
+      if (head === 'eval' || head === 'source' || head === '.' || /[$`]/.test(head)) {
+        changed = true
+        unknown = true
+        cwd = undefined
+      }
+      continue
+    }
+    changed = true
+    if (head !== 'cd' || rest.length !== 1) {
+      unknown = true
+      continue
+    }
+    const arg = rest[0]!
+    const absolute = arg.startsWith('/') || arg.startsWith('\\')
+    const next = normalizeCwd(absolute ? undefined : cwd, arg)
+    if (next === undefined) {
+      unknown = true
+      cwd = undefined
+    } else {
+      cwd = next
+      unknown = false
+    }
+  }
+  return { changed, ...(unknown || cwd === undefined ? {} : { next: cwd }) }
+}
+
+const ranInBackground = (ran: unknown): boolean => {
+  const res = ran && typeof ran === 'object' ? (ran as { result?: unknown }).result : undefined
+  const candidates = [res, ran].filter(v => v && typeof v === 'object') as Record<string, unknown>[]
+  for (const o of candidates) {
+    if (typeof o.backgroundTaskId === 'string' && o.backgroundTaskId) return true
+    if (typeof o.backgroundCwdHint === 'string' && o.backgroundCwdHint) return true
+    if (o.timedOutAfterMs != null) return true
+    if (Object.entries(o).some(([k, v]) => k.startsWith('backgrounded') && v === true)) return true
+  }
+  return false
+}
 
 /** Runs `proof.mjs` for the mod; any failure is ignored so the rule fails closed on its own. */
-const runProof = async ($: EngineInterface, args: string[], stdin: string): Promise<{ exitCode: number } | undefined> => {
+const runProof = async ($: EngineInterface, args: string[], stdin: string): Promise<{ exitCode: number; stdout?: string } | undefined> => {
   try {
     const root = await $.session.root().catch(() => '')
     if (!root) return undefined
@@ -248,6 +340,13 @@ const runProof = async ($: EngineInterface, args: string[], stdin: string): Prom
   } catch {
     return undefined
   }
+}
+
+const snapshotHash = async ($: EngineInterface): Promise<string> => {
+  const ran = await runProof($, ['snapshot'], '')
+  if (!ran || ran.exitCode !== 0) return ''
+  const text = typeof ran.stdout === 'string' ? ran.stdout.trim() : ''
+  return !text || /[\r\n]/.test(text) ? '' : text
 }
 
 const activeForProof = async ($: EngineInterface): Promise<boolean> => {
@@ -258,13 +357,13 @@ const activeForProof = async ($: EngineInterface): Promise<boolean> => {
   return !mission || mission.goal === current.goal
 }
 
-const registerCommandProof = async ($: EngineInterface, command: string, ok: boolean, origin: string) => {
+const registerCommandProof = async ($: EngineInterface, command: string, ok: boolean, origin: string, antes: string) => {
   if (!(await activeForProof($))) return
-  await runProof($, ['registrar'], JSON.stringify({ kind: 'command', command, ok, origin }))
+  await runProof($, ['registrar'], JSON.stringify({ kind: 'command', command, ok, origin, antes }))
 }
 
-const registerTurnProof = async ($: EngineInterface, kind: 'review' | 'security', answer: string) => {
-  await runProof($, ['registrar'], JSON.stringify({ kind, answer }))
+const registerTurnProof = async ($: EngineInterface, kind: 'review' | 'security', answer: string, antes: string) => {
+  await runProof($, ['registrar'], JSON.stringify({ kind, answer, antes }))
 }
 
 const proofConferirDenial = async ($: EngineInterface, content: unknown): Promise<string | undefined> => {
@@ -286,10 +385,8 @@ const proofConferirDenial = async ($: EngineInterface, content: unknown): Promis
 }
 
 const mergeCheck = async ($: EngineInterface, command: string): Promise<string | undefined> => {
-  const match = command.match(MERGE_SCRIPT)
-  if (!match) return undefined
-  const number = match[1]
-  const file = number && /^\d+$/.test(number) ? `.rethinking/plan/pr-audit-${number}.json` : ''
+  const number = mergeNumber(command)
+  const file = number ? `.rethinking/plan/pr-audit-${number}.json` : ''
   const text = file ? await $.fs.read(await inProject($, file)).catch(() => null) : null
   return mergeDenial(command, typeof text === 'string' ? text : null, await read($, auditsAtom))
 }
@@ -443,11 +540,16 @@ export const register: Register = on => {
       const gate = await admit($, e)
       if ('refused' in gate) {
         await beat($, e.name || e.description, 'deny', gate.refused)
-        await record($, { type: 'violation', agent: e.subagentType, tool: 'Agent', reason: gate.refused })
+        await record($, { type: 'violation', agent: e.subagentType, tool: 'Agent', reason: safeCommand(gate.refused) })
         return { deny: gate.refused }
       }
       slot = gate.slot
       cwd = gate.cwd
+    }
+    let reviewSnapshot: { antes: string; worktree: boolean } | undefined
+    if (PROOF_AGENTS.has(e.subagentType)) {
+      const worktree = isWorktreeCwd(cwd)
+      reviewSnapshot = { antes: worktree ? '' : await snapshotHash($), worktree }
     }
     let r: Awaited<ReturnType<typeof next>> | undefined
     try {
@@ -466,11 +568,12 @@ export const register: Register = on => {
     const now = await $.clock.now()
     if (r.deny !== undefined) {
       await beat($, e.name || e.description, 'deny', `spawn refused: ${r.deny}`)
-      await record($, { type: 'violation', agent: e.subagentType, tool: 'Agent', reason: String(r.deny) })
+      await record($, { type: 'violation', agent: e.subagentType, tool: 'Agent', reason: safeCommand(String(r.deny)) })
       return r
     }
     if (r.agentId) {
       const id = r.agentId
+      if (reviewSnapshot) proofSnapshots.set(id, reviewSnapshot)
       agentTypes.set(id, e.fork ? 'fork' : e.subagentType)
       await update($, agentsAtom, list =>
         upsert(list, id, now, {
@@ -536,10 +639,28 @@ export const register: Register = on => {
       if (!refused) refused = await proofConferirDenial($, content)
     }
     if (refused) {
-      await record($, { type: 'violation', agent: agentName, tool: e.tool, reason: refused })
+      await record($, { type: 'violation', agent: agentName, tool: e.tool, reason: safeCommand(refused) })
       await beat($, nameOf(await read($, agentsAtom), who ?? ''), 'deny', refused)
       return { deny: refused } as never
     }
+    const isBash = e.tool === 'Bash'
+    const backgroundInput = isBash && input.run_in_background === true
+    let leadState: LeadCwd | undefined
+    let cwdChange: { changed: boolean; next?: string } | undefined
+    let proofCandidate = false
+    if (isBash && !backgroundInput) {
+      if (!who) {
+        leadState = await cwdState($)
+        await syncLeadRoot($, leadState)
+        cwdChange = cwdEffect(command, leadState.cwd)
+        proofCandidate = leadState.root !== undefined && leadState.cwd === leadState.root && !cwdChange.changed
+      } else if (isGoverned(agentType ?? '') && listedAgent !== undefined && !isWorktreeCwd(listedAgent.cwd)) {
+        proofCandidate = true
+      }
+    }
+    let antes = ''
+    if (proofCandidate && (await activeForProof($))) antes = await snapshotHash($)
+    let cwdSettled = false
     const doing = labelOf(e.tool, input)
     if (who) await update($, agentsAtom, list => toolStart(list, who, e.tool, doing, now, fileOf(e.tool, input)))
     else await update($, leadAtom, l => ({ ...l, doing, doingTool: e.tool, busy: true, tools: l.tools + 1, lastAt: now }))
@@ -547,14 +668,18 @@ export const register: Register = on => {
     let handed = ''
     try {
       const ran = await next(e)
+      if (leadState && cwdChange?.changed) {
+        cwdSettled = true
+        if (ran.deny === undefined) leadState.cwd = ran.isError === true ? undefined : cwdChange.next
+      }
       handed = String((ran as { text?: string }).text ?? '')
       ok = ran.deny === undefined && ran.isError !== true
-      if (ran.deny !== undefined) await record($, { type: 'violation', agent: agentName, tool: e.tool, reason: String(ran.deny) })
+      if (ran.deny !== undefined) await record($, { type: 'violation', agent: agentName, tool: e.tool, reason: safeCommand(String(ran.deny)) })
       // What an rthk agent really ran, so its report can be checked against it.
       if (who && e.tool === 'Bash' && type && isGoverned(type)) await record($, { type: 'command', id: who, command: safeCommand(command), ok })
-      if (e.tool === 'Bash' && !input.run_in_background && ran.deny === undefined) {
-        const mayRegister = !who || (isGoverned(agentType ?? '') && listedAgent !== undefined && !isWorktreeCwd(listedAgent.cwd))
-        if (mayRegister) await registerCommandProof($, command, ok, who ? (agentType ?? who) : 'lead')
+      if (isBash && !backgroundInput && !ranInBackground(ran) && proofCandidate && ran.deny === undefined) {
+        const origin = who ? (agentType ?? who) : 'lead'
+        await registerCommandProof($, command, ok, origin, antes)
       }
       if (ok && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
         // Only the lead writes the mission file; a subagent can never approve its own action.
@@ -567,6 +692,7 @@ export const register: Register = on => {
       }
       return ran
     } finally {
+      if (!cwdSettled && leadState && cwdChange?.changed) leadState.cwd = undefined
       const end = await $.clock.now()
       if (who) {
         await update($, agentsAtom, list => toolEnd(list, who, ok, end))
@@ -592,7 +718,7 @@ export const register: Register = on => {
     const blocked = evidenceDenial(e.tool, input)
     if (blocked) return { deny: blocked } as never
     const command = typeof input.command === 'string' ? input.command : ''
-    if (e.tool === 'Bash' && MERGE_SCRIPT.test(command)) {
+    if (e.tool === 'Bash' && mergeExecution(command)) {
       return { deny: 'rthk: não foi possível conferir o PASS do rthk:pr-audit para este merge; recusado.' } as never
     }
     if (next.called || !e.agentId) return next(e)
@@ -672,7 +798,14 @@ export const register: Register = on => {
       const verdict = auditVerdict(answer)
       if (verdict) await update($, auditsAtom, list => ({ ...list, [verdict.sha]: verdict.verdict }))
     }
-    if (id && (type === 'rthk:reviewer' || type === 'rthk:security')) await registerTurnProof($, type === 'rthk:reviewer' ? 'review' : 'security', answer)
+    if (id && (type === 'rthk:reviewer' || type === 'rthk:security')) {
+      const snap = proofSnapshots.get(id)
+      proofSnapshots.delete(id)
+      const listed = (await $.agent.list().catch(() => undefined)) as { id: string; cwd?: string }[] | undefined
+      const listedCwd = listed?.find(a => a.id === id)?.cwd
+      const worktree = snap ? snap.worktree || isWorktreeCwd(listedCwd) : listed === undefined ? true : isWorktreeCwd(listedCwd)
+      if (!worktree) await registerTurnProof($, type === 'rthk:reviewer' ? 'review' : 'security', answer, snap?.antes ?? '')
+    }
     const u = e.usage
     if (u) await update($, tokensAtom, t => ({ input: t.input + u.input_tokens, output: t.output + u.output_tokens, cacheRead: t.cacheRead + u.cache_read_input_tokens, cacheWrite: t.cacheWrite + u.cache_creation_input_tokens }))
     if (u) await record($, { type: 'usage', id: id ?? 'main', model: u.model, input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens })

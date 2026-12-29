@@ -51,7 +51,7 @@ export type Beat = { at: number; who: string; kind: 'spawn' | 'tool' | 'done' | 
 export type MissionTask = { id: string; title: string; agent?: string; depends?: string[]; state: 'pending' | 'running' | 'done' | 'blocked' }
 
 /** A human decision the orchestrator needs (or already got). */
-export type Approval = { id: string; action: string; reason: string; impact: string; recommendation: string; decision?: 'approved' | 'rejected' | 'adjusted'; scope?: string; until?: string }
+export type Approval = { id: string; action: string; reason: string; impact: string; recommendation: string; decision?: 'approved' | 'rejected' | 'adjusted'; scope?: string; until?: unknown }
 
 /** The mission file `.rethinking/mission.json`, written by the orchestrator and drawn by the pane. */
 export type Mission = {

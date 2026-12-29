@@ -37,7 +37,8 @@ test('com PASS visto para o headSha, o merge passa em qualquer caminho', async (
     'node "/plugins/rthk/scripts/merge-develop.mjs" 7',
     MERGE,
     'node C:\\plugins\\rthk\\scripts\\merge-develop.mjs 7',
-    'cd plugins/rthk/scripts && node merge-develop.mjs 7',
+    'node "${CLAUDE_PLUGIN_ROOT}"/scripts/merge-develop.mjs 7',
+    "node 'plugins/rthk/scripts/merge-develop.mjs' 7",
   ]
   for (const command of commands) {
     expect([command, mergeDenial(command, FILE, PASS)]).toEqual([command, undefined])
@@ -59,4 +60,35 @@ test('se a conferência falhar ou faltar número, o mod recusa o merge', async (
   expect(typeof mergeDenial(MERGE, JSON.stringify({ verdict: 'PASS' }), PASS)).toBe('string')
   expect(typeof mergeDenial('node plugins/rthk/scripts/merge-develop.mjs', FILE, PASS)).toBe('string')
   expect(typeof mergeDenial('node plugins/rthk/scripts/merge-develop.mjs abc', FILE, PASS)).toBe('string')
+})
+
+
+test('fora da forma única, executar o merge é recusado mesmo com PASS', async () => {
+  const commands = [
+    'cd plugins/rthk/scripts && node merge-develop.mjs 7',
+    'node plugins/rthk/scripts/merge-develop.mjs 7 && echo ok',
+    'node plugins/rthk/scripts/merge-develop.mjs 7; echo x',
+    'node plugins/rthk/scripts/merge-develop.mjs 7 | cat',
+    'node --no-warnings plugins/rthk/scripts/merge-develop.mjs 7',
+    '/usr/bin/node plugins/rthk/scripts/merge-develop.mjs 7',
+    '(node plugins/rthk/scripts/merge-develop.mjs 7)',
+    'bash -c \'node plugins/rthk/scripts/merge-develop.mjs 7\'',
+    `node plugins/rthk/scripts/merge-develop.mjs 7 extra`,
+    `node plugins/rthk/scripts/merge-develop.mjs`,
+  ]
+  for (const command of commands) {
+    expect([command, typeof mergeDenial(command, FILE, PASS)]).toEqual([command, 'string'])
+  }
+})
+
+test('ler o arquivo do merge não é executar e nunca é recusado', async () => {
+  const commands = [
+    'cat plugins/rthk/scripts/merge-develop.mjs',
+    'grep "node plugins/rthk/scripts/merge-develop.mjs 7" plugins/rthk/scripts/merge-develop.mjs',
+    'git log -- plugins/rthk/scripts/merge-develop.mjs',
+    'echo "node plugins/rthk/scripts/merge-develop.mjs 7"',
+  ]
+  for (const command of commands) {
+    expect([command, mergeDenial(command, null, {})]).toEqual([command, undefined])
+  }
 })

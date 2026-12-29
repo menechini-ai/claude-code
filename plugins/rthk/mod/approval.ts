@@ -2,7 +2,7 @@
 
 import type { Approval, Mission } from '../types'
 
-const ms = (value: Date | number | string): number =>
+const ms = (value: unknown): number =>
   value instanceof Date ? value.getTime() : typeof value === 'number' ? value : Date.parse(String(value))
 
 /**
