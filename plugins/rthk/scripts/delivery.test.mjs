@@ -179,4 +179,49 @@ describe('delivery.mjs: relatórios de entrega', () => {
     assert.ok(!texto.includes('[link]('), 'link Markdown não deve aparecer cru')
     assert.ok(!texto.includes('![img]('), 'imagem Markdown não deve aparecer crua')
   })
+
+  test('achado 2: relatorios escapa barra invertida, bidi e status malicioso do estado', () => {
+    const ctx = repo()
+    const malicioso = {
+      goal: '\\[x\\](http://mal) \u202E fim',
+      status: 'done\n## Falso [status](http://mal) <b>\u202E',
+      tasks: [],
+    }
+    gravarJson(join(ctx.dir, 'mission.json'), malicioso)
+    gravarJson(join(ctx.missao, 'mission.json'), malicioso)
+    relatorios(ctx.dir, { missao: STAMP })
+    const texto = readFileSync(join(ctx.missao, 'relatorio.md'), 'utf8')
+    assert.ok(!/(^|[^\\])(\\\\)*\[x/.test(texto), '\\[x\\](http://mal) não pode virar link ativo')
+    assert.ok(!texto.includes('\u202E'), 'caractere bidi não deve aparecer no relatório')
+    assert.ok(!/^#{1,6}\s+Falso/m.test(texto), 'título vindo do status não deve virar seção')
+    assert.ok(!texto.includes('<b>'), 'tag no status não deve aparecer crua')
+    assert.ok(!texto.includes('[status]('), 'link no status não deve aparecer cru')
+    assert.match(texto, /^- Estado: done \S/m)
+  })
+
+  test('achado 5: relatorios falha sem missão e sem projeto', () => {
+    const root = mkdtempSync(join(tmpdir(), 'rthk-delivery-vazio-'))
+    dirs.push(root)
+    const dir = join(root, '.rethinking')
+    mkdirSync(dir, { recursive: true })
+    assert.throws(() => relatorios(dir), /sem missão e sem projeto/)
+    assert.equal(existsSync(join(dir, 'missions')), false)
+    assert.equal(existsSync(join(dir, 'projects')), false)
+  })
+
+  test('achado 5: relatorios com --missao antiga grava só o relatório da missão', () => {
+    const ctx = repo()
+    const antiga = '20250101090000'
+    mkdirSync(join(ctx.dir, 'missions', antiga), { recursive: true })
+    gravarJson(join(ctx.dir, 'missions', antiga, 'mission.json'), {
+      goal: 'entrega antiga',
+      status: 'done',
+      tasks: [],
+    })
+    const caminhos = relatorios(ctx.dir, { missao: antiga })
+    assert.equal(caminhos.length, 1)
+    assert.ok(caminhos[0].includes(join('missions', antiga, 'relatorio.md')))
+    assert.equal(existsSync(join(ctx.missao, 'relatorio.md')), false)
+    assert.equal(existsSync(join(ctx.dir, 'projects', ctx.projeto, 'relatorio.md')), false)
+  })
 })
