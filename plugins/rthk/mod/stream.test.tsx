@@ -103,7 +103,10 @@ test('a third rthk agent is refused and the mission history records it', async (
   expect(started).toBe(2)
 
   const log = () => [...disk].find(([path]) => path.endsWith('events.jsonl'))![1].trim().split('\n').map(l => JSON.parse(l))
-  expect(log().map(e => e.type)).toEqual(['mission', 'spawn', 'spawn', 'deny'])
+  expect(log().map(e => e.type)).toEqual(['mission', 'spawn', 'spawn', 'violation'])
+  const violation = log().find(e => e.type === 'violation')
+  expect(violation).toMatchObject({ agent: 'rthk:developer', reason: expect.stringContaining('máximo 2') })
+  expect(typeof violation.tool).toBe('string')
 
   // What the agent ran and what it reported are both kept, for result-check.mjs to compare.
   await $.tool.call({ tool: 'Bash', agentId: 'a0', command: 'node --test' } as never)
