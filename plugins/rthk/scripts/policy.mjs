@@ -59,14 +59,14 @@ export function loadPolicy(dir) {
     approvals.findLast((a) => a?.id === id && isDeepStrictEqual(a.value, value))?.decision === 'approved'
 
   const limite = (id, value, { padrao, min, max }) => {
-    if (value === undefined) return padrao
+    if (value === undefined) return { valor: padrao, declarado: false }
     if (!Number.isInteger(value) || value < min || value > max) {
       avisos.push(`${id}: valor inválido ${JSON.stringify(value)}`)
-      return padrao
+      return { valor: padrao, declarado: false }
     }
-    if (value <= padrao || aprovado(id, value)) return value
+    if (value <= padrao || aprovado(id, value)) return { valor: value, declarado: true }
     avisos.push(`${id}: ${value} afrouxa o padrão ${padrao} e está sem aprovação`)
-    return padrao
+    return { valor: padrao, declarado: false }
   }
 
   /** Os globs que `add` acrescenta ao escopo: só os válidos, e só com a lista aprovada. */
@@ -95,10 +95,12 @@ export function loadPolicy(dir) {
     }),
   )
 
+  const dispatches = limite('dispatchesPerDelegation', budget.dispatchesPerDelegation, DISPATCHES)
   return {
-    autonomy: limite('autonomy', config.autonomy, AUTONOMY),
-    dispatches: limite('dispatchesPerDelegation', budget.dispatchesPerDelegation, DISPATCHES),
-    attempts: limite('retries', config.retries, ATTEMPTS),
+    autonomy: limite('autonomy', config.autonomy, AUTONOMY).valor,
+    dispatches: dispatches.valor,
+    dispatchesDeclarado: dispatches.declarado,
+    attempts: limite('retries', config.retries, ATTEMPTS).valor,
     owners,
     avisos,
   }

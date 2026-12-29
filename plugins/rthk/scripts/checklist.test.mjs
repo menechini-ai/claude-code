@@ -470,6 +470,29 @@ describe('orçamento gravado pelo --custo', () => {
     assert.deepEqual(JSON.parse(readFileSync(join(d, 'budget.json'), 'utf8')), { goal: 'g', despachos: 7, teto: 11 })
     rmSync(d, { recursive: true, force: true })
   })
+
+  test('T2/CA5: teto declarado na política corta o teto só com delegationId; sem a chave fica o de hoje', () => {
+    const custo = ({ delegacao, politica } = {}) => {
+      const root = mkdtempSync(join(tmpdir(), 'rthk-bg-politica-'))
+      made.push(root)
+      const dir = join(root, '.rethinking')
+      mkdirSync(join(dir, 'plan'), { recursive: true })
+      writeFileSync(join(dir, 'plan', 'spec-202612170900.md'), SPEC)
+      writeFileSync(join(dir, 'mission.json'), JSON.stringify({ goal: 'g', ...(delegacao ? { delegationId: delegacao } : {}) }))
+      if (politica) {
+        mkdirSync(join(root, '.claude'), { recursive: true })
+        writeFileSync(join(root, '.claude', 'rthk.json'), JSON.stringify(politica))
+      }
+      const r = spawnSync(process.execPath, [SCRIPT, '--custo', dir], { encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      return JSON.parse(readFileSync(join(dir, 'budget.json'), 'utf8')).teto
+    }
+
+    const teto = 15 // SPEC: 2 tarefas, risco baixo
+    assert.equal(custo({ delegacao: 'd1', politica: { budget: { dispatchesPerDelegation: 5 } } }), 5)
+    assert.equal(custo({ delegacao: 'd1' }), teto)
+    assert.equal(custo({ politica: { budget: { dispatchesPerDelegation: 5 } } }), teto)
+  })
 })
 
 describe('--custo quando não dá para gravar o teto', () => {
