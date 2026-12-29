@@ -11,8 +11,11 @@ import {
   commandFailed,
   commitsBetween,
   encerrarPorSinal,
+  lerCenarios,
   overlappingSpawns,
   pendingWorktrees,
+  problemaDaIntegracao,
+  problemaDosCommits,
   readEvents,
   readProject,
   recusaDoGuarda,
@@ -99,6 +102,64 @@ describe('events.jsonl da missão', () => {
     ].join(''))
     assert.equal(overlappingSpawns(readEvents(outro), 'rthk:developer'), false)
     assert.equal(overlappingSpawns(readEvents(outro), 'rthk:reviewer'), false)
+  })
+})
+
+describe('achados da revisão', () => {
+  test('spawn sem done não conta como sobreposição', () => {
+    const spawn = (id, s) => ({ at: `2026-10-03T18:00:0${s}.000Z`, type: 'spawn', agent: 'rthk:developer', id })
+    const done = (id, s) => ({ ...spawn(id, s), type: 'done' })
+    assert.equal(overlappingSpawns([spawn('a1', 1), spawn('a2', 3), done('a2', 4)]), false)
+    assert.equal(overlappingSpawns([spawn('a1', 1), spawn('a2', 2)]), false)
+  })
+
+  test('--cenarios aceita minúsculas e recusa desconhecido ou vazio', () => {
+    assert.deepEqual(lerCenarios(['--completo']), { ids: ['A', 'B', 'C', 'D'] })
+    assert.deepEqual(lerCenarios(['--cenarios=b,A']), { ids: ['A', 'B'] })
+    for (const arg of ['--cenarios=', '--cenarios=,', '--cenarios=E', '--cenarios=A,x']) {
+      assert.match(lerCenarios([arg]).erro, /cenarios/, arg)
+    }
+  })
+
+  const repoB = (commits) => {
+    const d = temp()
+    const git = (...args) => execFileSync('git', ['-C', d, ...args], { encoding: 'utf8' }).trim()
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.name', 'e2e')
+    git('config', 'user.email', 'e2e@e2e')
+    git('config', 'commit.gpgsign', 'false')
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    const base = git('rev-parse', 'HEAD')
+    for (const [mensagem, ...arquivos] of commits) {
+      for (const a of arquivos) gravar(d, `src/api/${a}`, `${mensagem}\n`)
+      git('add', '-A')
+      git('commit', '-q', '-m', mensagem)
+    }
+    return { d, base }
+  }
+
+  test('exige um commit por tarefa, cada um só com o seu arquivo', () => {
+    const problema = (commits) => {
+      const { d, base } = repoB(commits)
+      return problemaDosCommits(d, base)
+    }
+    const um = ['tarefa 1', 'pedidos1.js']
+    const dois = ['tarefa 2', 'pedidos2.js']
+    assert.equal(problema([um, dois]), '')
+    assert.equal(problema([dois, um]), '')
+    assert.match(problema([um]), /2 commits/)
+    assert.match(problema([['tarefa 1', 'pedidos1.js', 'pedidos2.js'], ['tarefa 2', 'x.js']]), /tarefa 1/)
+    assert.match(problema([um, ['outra', 'pedidos2.js']]), /tarefa 2/)
+  })
+
+  test('integrate é provado por worktree e patch vistos na sessão e removidos no fim', () => {
+    const d = temp()
+    const vistos = new Set(['wt/1', 'patch/1', 'wt/2', 'patch/2'])
+    assert.equal(problemaDaIntegracao(d, vistos), '')
+    assert.match(problemaDaIntegracao(d, new Set(['wt/1', 'patch/1', 'patch/2'])), /worktree da tarefa 2/)
+    assert.match(problemaDaIntegracao(d, new Set(['wt/1', 'wt/2', 'patch/2'])), /patch da tarefa 1/)
+    gravar(d, '.rethinking/plan/tarefa-1.patch', 'x')
+    assert.match(problemaDaIntegracao(d, vistos), /sobrou.*tarefa 1/)
   })
 })
 

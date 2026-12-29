@@ -457,6 +457,16 @@ export function collect(dir, { missao } = {}) {
     }
   }
 
+  // Do mais antigo ao mais novo: o corte do CLI mantém o fim da lista. Arquivo ausente conta como antigo.
+  const datas = new Map(artefatos.map((f) => {
+    try {
+      return [f, statSync(resolve(dirname(dir), f)).mtimeMs]
+    } catch {
+      return [f, 0]
+    }
+  }))
+  artefatos.sort((a, b) => datas.get(a) - datas.get(b))
+
   const relatorios = []
   if (missaoId) {
     const caminho = join(dir, 'missions', missaoId, 'relatorio.md')

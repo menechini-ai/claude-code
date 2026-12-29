@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -957,6 +957,17 @@ describe('panel.mjs: rodada do QA e do reviewer', () => {
     assert.match(avisos, /histórico.*50/)
     assert.match(avisos, /evidências.*50/)
     assert.match(avisos, /missões.*10/)
+  })
+
+  test('artefatos saem do mais antigo ao mais novo pela data do arquivo, não pelo nome', () => {
+    const ctx = repo()
+    for (const [nome, ano] of [['novo.txt', 2026], ['velho.txt', 2020]]) {
+      writeFileSync(join(ctx.root, nome), nome)
+      const quando = new Date(Date.UTC(ano, 0, 1))
+      utimesSync(join(ctx.root, nome), quando, quando)
+    }
+    writeJson(join(ctx.dir, 'missions', STAMP, 'resultados', 'r.json'), { files: ['novo.txt', 'velho.txt'], unverified: [] })
+    assert.deepEqual(collect(ctx.dir, { missao: STAMP }).entrega.artefatos, ['velho.txt', 'novo.txt'])
   })
 
   test('CA7: CLI limita decisões, violações, commits e artefatos mantendo os mais novos, com aviso; collect continua completo', () => {

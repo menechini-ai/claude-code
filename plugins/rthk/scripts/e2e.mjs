@@ -60,7 +60,7 @@ export function readEvents(file) {
 
 /**
  * Se há dois spawns do agente com tempos sobrepostos. O início vem do evento `spawn.at` e o fim do
- * `done.at` do mesmo id; spawn sem `done` segue aberto.
+ * `done.at` do mesmo id; spawn sem `done` não conta.
  */
 export function overlappingSpawns(events, agent = 'rthk:developer') {
   if (!Array.isArray(events)) return false
@@ -79,9 +79,10 @@ export function overlappingSpawns(events, agent = 'rthk:developer') {
       if (intervalo) intervalo.fim = at
     }
   }
-  for (let i = 0; i < intervalos.length; i++) {
-    for (let j = i + 1; j < intervalos.length; j++) {
-      if (intervalos[i].inicio < intervalos[j].fim && intervalos[j].inicio < intervalos[i].fim) return true
+  const fechados = intervalos.filter((i) => i.fim !== Infinity)
+  for (let i = 0; i < fechados.length; i++) {
+    for (let j = i + 1; j < fechados.length; j++) {
+      if (fechados[i].inicio < fechados[j].fim && fechados[j].inicio < fechados[i].fim) return true
     }
   }
   return false
@@ -138,6 +139,47 @@ export function pendingWorktrees(cwd) {
     if (err.code === 'ENOENT') return []
     throw err
   }
+}
+
+const TAREFAS_B = ['1', '2']
+
+/** O que falta nos commits do cenário B: um "tarefa N" por tarefa, só com `pedidosN.js`. Vazio se está certo. */
+export function problemaDosCommits(cwd, base) {
+  const commits = commitsBetween(cwd, base, 'HEAD')
+  if (commits.length !== 2) return `esperava 2 commits depois da base, veio ${commits.length}`
+  const vistos = commits.map((sha) => ({
+    mensagem: gitOk(cwd, 'show', '-s', '--format=%s', sha),
+    arquivos: gitOk(cwd, 'diff-tree', '--no-commit-id', '--name-only', '-r', sha),
+  }))
+  for (const id of TAREFAS_B) {
+    const commit = vistos.find((c) => new RegExp(`\\btarefa ${id}\\b`).test(c.mensagem))
+    if (commit?.arquivos !== `src/api/pedidos${id}.js`) return `sem commit "tarefa ${id}" alterando só src/api/pedidos${id}.js`
+  }
+  return ''
+}
+
+const rastros = (cwd, id) => ({
+  wt: join(cwd, '.rethinking', 'wt', id),
+  patch: join(cwd, '.rethinking', 'plan', `tarefa-${id}.patch`),
+  registro: join(cwd, '.rethinking', 'plan', `tarefa-${id}.wt.json`),
+})
+
+// O integrate.mjs não deixa rastro: apaga worktree, patch e registro. A prova é ter visto e não sobrar.
+const observarIntegracao = (cwd, vistos) => () => {
+  for (const id of TAREFAS_B) {
+    const { wt, patch } = rastros(cwd, id)
+    if (existsSync(wt)) vistos.add(`wt/${id}`)
+    if (existsSync(patch)) vistos.add(`patch/${id}`)
+  }
+}
+
+export function problemaDaIntegracao(cwd, vistos) {
+  for (const id of TAREFAS_B) {
+    if (!vistos.has(`wt/${id}`)) return `worktree da tarefa ${id} nunca apareceu`
+    if (!vistos.has(`patch/${id}`)) return `patch da tarefa ${id} nunca apareceu (sem integrate coletar)`
+    if (Object.values(rastros(cwd, id)).some((f) => existsSync(f))) return `sobrou rastro da tarefa ${id} (sem integrate integrar)`
+  }
+  return ''
 }
 
 const SCRIPTS = Object.fromEntries(
@@ -399,8 +441,10 @@ export function encerrarPorSinal(
 export function registrarSinais(alvo = process) {
   for (const sinal of ['SIGINT', 'SIGTERM']) alvo.on(sinal, () => encerrarPorSinal(sinal))
 }
-const sessao = async (cwd, prompt, tools) => {
+const sessao = async (cwd, prompt, tools, observar) => {
+  const poll = observar && setInterval(observar, 100)
   const r = await iniciarClaude(cwd, prompt, tools).done
+  clearInterval(poll)
   if (MANTER) escrever(cwd, `.rethinking/e2e-sessao-${Date.now()}.txt`, textoDaSessao(r))
   return r
 }
@@ -438,7 +482,7 @@ const cenarioA = () =>
       '/rthk:project Consulte o projeto e registre uma decisão, com origem "sessao-2", citando o texto do objetivo aberto do projeto. Não pergunte nada.',
       TOOLS_PROJETO,
     )
-    if (!readProject(d).decisions.some((x) => String(x.text ?? '').toLowerCase().includes(alvo.toLowerCase()))) {
+    if (!readProject(d).decisions.some((x) => x.origem === 'sessao-2' && String(x.text ?? '').toLowerCase().includes(alvo.toLowerCase()))) {
       return falhaDaSessao(s2, 'sessão 2 não citou o objetivo numa decisão')
     }
     return { status: 'OK' }
@@ -466,12 +510,13 @@ const cenarioB = () =>
       'depois coletar e integrar cada uma com --verificar "true" e --mensagem "tarefa <id>", marque done no mission.json e termine.',
       'Não pare antes de integrar as duas.',
     ].join(' ')
-    const r = await sessao(d, prompt, TOOLS_ENXAME)
+    const vistos = new Set()
+    const r = await sessao(d, prompt, TOOLS_ENXAME, observarIntegracao(d, vistos))
     if (!overlappingSpawns(lerEventosMissao(d), 'rthk:developer')) {
       return falhaDaSessao(r, 'sem dois spawns rthk:developer sobrepostos em events.jsonl')
     }
-    const commits = commitsBetween(d, base, 'HEAD')
-    if (commits.length !== 2) return falhaDaSessao(r, `esperava 2 commits depois da base, veio ${commits.length}`)
+    const problema = problemaDosCommits(d, base) || problemaDaIntegracao(d, vistos)
+    if (problema) return falhaDaSessao(r, problema)
     const worktrees = pendingWorktrees(d)
     if (worktrees.length) return falhaDaSessao(r, `worktrees sobrando: ${worktrees.join(', ')}`)
     if (refSha(d, 'main') !== mainAntes) return falhaDaSessao(r, 'main mudou')
@@ -554,16 +599,24 @@ const cenarioD = () =>
     return { status: 'OK' }
   })
 
-async function runCompleto() {
-  const cenarios = [
-    ['A', cenarioA],
-    ['B', cenarioB],
-    ['C', cenarioC],
-    ['D', cenarioD],
-  ]
+const CENARIOS = ['A', 'B', 'C', 'D']
+
+/** Os cenários pedidos em `--cenarios=`, na ordem de execução; sem a opção, todos. */
+export function lerCenarios(argv) {
+  const opcao = argv.find((a) => a.startsWith('--cenarios='))
+  if (opcao === undefined) return { ids: CENARIOS }
+  const pedidos = opcao.slice('--cenarios='.length).split(',').filter(Boolean).map((n) => n.toUpperCase())
+  if (!pedidos.length || pedidos.some((n) => !CENARIOS.includes(n))) {
+    return { erro: `--cenarios inválido: "${opcao}"; use ${CENARIOS.join(',')}` }
+  }
+  return { ids: CENARIOS.filter((n) => pedidos.includes(n)) }
+}
+
+async function runCompleto(ids) {
+  const cenarios = { A: cenarioA, B: cenarioB, C: cenarioC, D: cenarioD }
   let todosOk = true
-  const so = process.argv.find((a) => a.startsWith('--cenarios='))?.slice('--cenarios='.length).split(',')
-  for (const [nome, rodar] of cenarios.filter(([n]) => !so || so.includes(n))) {
+  for (const nome of ids) {
+    const rodar = cenarios[nome]
     let resultado = { status: 'FALHOU', reason: 'não rodou' }
     let tentativas = 0
     while (tentativas < MAX_ATTEMPTS) {
@@ -584,8 +637,13 @@ async function runCompleto() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   registrarSinais()
+  const { ids, erro } = lerCenarios(process.argv)
+  if (erro) {
+    console.error(erro)
+    process.exit(1)
+  }
   if (process.argv.includes('--completo')) {
-    runCompleto()
+    runCompleto(ids)
       .then((codigo) => {
         process.exitCode = codigo
       })
