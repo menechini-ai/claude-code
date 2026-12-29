@@ -24,13 +24,19 @@ export const validApprovals = (mission: Mission | null, now: Date | number | str
 
 export const APPROVALS_FILE = '.rethinking/approvals.jsonl'
 
-const OPTIONS = ['Aprovar', 'Rejeitar', 'Ajustar'] as const
+const HEADER = 'Aprovação'
+const OPTIONS = [
+  { label: 'Aprovar', description: 'Libera o que está nas linhas' },
+  { label: 'Rejeitar', description: 'Não libera' },
+  { label: 'Ajustar', description: 'Não libera; diga o que mudar' },
+] as const
 const LAST_LINE = 'Aprovar?'
 const LINE = /^\[([\w.-]+)\] (.+?)(?: \(libera: [^()]*\))?(?:; até (\S+))?$/
 
-type Answer = (typeof OPTIONS)[number]
+type Answer = (typeof OPTIONS)[number]['label']
 export type ApprovalRecord = { at: number; goal: string; line: string; answer: Answer }
-type Item = { id?: unknown; action?: unknown; decision?: unknown; until?: unknown }
+type Item = { id?: unknown; action?: unknown; decision?: unknown; until?: unknown; scope?: unknown }
+type Option = { label?: unknown; description?: unknown; preview?: unknown }
 
 /** O que um id reservado libera; o texto é do código, nunca do lead. */
 const effectOf = (id: string): string | undefined => {
@@ -48,8 +54,8 @@ export const approvalLine = ({ id, action, until }: Item): string | undefined =>
   if (typeof id !== 'string' || !/^[\w.-]+$/.test(id) || typeof action !== 'string') return undefined
   const text = action.replace(/\s+/g, ' ').trim()
   const limit = until == null ? '' : String(until)
-  // "; até " na ação se confundiria com a validade; quebra de linha na validade criaria outra linha.
-  if (!text || text.includes('libera:') || text.includes('; até ') || /\n|libera:/.test(limit)) return undefined
+  // "; até " na ação se confundiria com a validade; a resposta só relê uma validade sem espaço nem quebra de linha.
+  if (!text || text.includes('libera:') || text.includes('; até ') || /\s|libera:/.test(limit)) return undefined
   const effect = effectOf(id)
   return `[${id}] ${text}${effect ? ` (libera: ${effect})` : ''}${limit ? `; até ${limit}` : ''}`
 }
@@ -63,10 +69,11 @@ const isCanonical = (line: string): boolean => {
 export const approvedItems = (result: unknown): { line: string; answer: Answer }[] => {
   const r = (result ?? {}) as { questions?: unknown; answers?: Record<string, unknown>; afkTimeoutMs?: unknown; followUp?: unknown; response?: unknown }
   if (r.afkTimeoutMs !== undefined || r.followUp !== undefined || r.response !== undefined || !Array.isArray(r.questions)) return []
-  return (r.questions as { question?: unknown; multiSelect?: unknown; options?: { label?: unknown }[] }[]).flatMap(q => {
-    if (typeof q?.question !== 'string' || q.multiSelect || !Array.isArray(q.options)) return []
-    if (q.options.length !== OPTIONS.length || !OPTIONS.every((label, i) => q.options?.[i]?.label === label)) return []
-    const answer = OPTIONS.find(o => o === r.answers?.[q.question as string])
+  return (r.questions as { question?: unknown; header?: unknown; multiSelect?: unknown; options?: Option[] }[]).flatMap(q => {
+    if (typeof q?.question !== 'string' || q.header !== HEADER || q.multiSelect || !Array.isArray(q.options)) return []
+    const fixed = OPTIONS.every(({ label, description }, i) => q.options?.[i]?.label === label && q.options[i].description === description && q.options[i].preview === undefined)
+    if (q.options.length !== OPTIONS.length || !fixed) return []
+    const answer = OPTIONS.find(o => o.label === r.answers?.[q.question as string])?.label
     const lines = q.question.split('\n')
     if (!answer || lines.pop() !== LAST_LINE || !lines.every(isCanonical)) return []
     return lines.map(line => ({ line, answer }))
@@ -85,7 +92,7 @@ const readMission = (text: unknown): { goal?: unknown; approved: Item[] } | unde
   }
 }
 
-const sameItem = (a: Item, b: Item): boolean => a.id === b.id && a.action === b.action && JSON.stringify(a.until) === JSON.stringify(b.until)
+const sameItem = (a: Item, b: Item): boolean => a.id === b.id && a.action === b.action && a.scope === b.scope && JSON.stringify(a.until) === JSON.stringify(b.until)
 
 /** Recusa do `mission.json` que traz `approved` sem resposta do usuário; `before` é o que já está no disco. */
 export const approvalDenial = (content: unknown, before: unknown, records: readonly ApprovalRecord[]): string | undefined => {
@@ -103,7 +110,7 @@ export const approvalDenial = (content: unknown, before: unknown, records: reado
   if (!missing.length) return undefined
   const lines = missing.map(approvalLine)
   if (lines.includes(undefined)) {
-    return 'rthk: há aprovação approved que não cabe numa pergunta (id só com letras, números, ".", "_" e "-"; ação sem "libera:" nem "; até "). Corrija o item.'
+    return 'rthk: há aprovação approved que não cabe numa pergunta (id só com letras, números, ".", "_" e "-"; ação sem "libera:" nem "; até "; until sem espaço, como 2026-12-30T00:00:00Z). Corrija o item.'
   }
-  return `rthk: approved sem a sua aprovação registrada. Pergunte com AskUserQuestion (multiSelect false, opções ${OPTIONS.join(', ')}), exatamente com este texto:\n${[...lines, LAST_LINE].join('\n')}\nSem tela para responder, grave status "blocked" com pendencias.`
+  return `rthk: approved sem a sua aprovação registrada. Pergunte com AskUserQuestion (header "${HEADER}", multiSelect false, sem preview, opções em label: description ${OPTIONS.map(o => `${o.label}: "${o.description}"`).join(', ')}), exatamente com este texto:\n${[...lines, LAST_LINE].join('\n')}\nSem tela para responder, grave status "blocked" com pendencias.`
 }

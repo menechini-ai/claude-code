@@ -106,3 +106,27 @@ test('ler os dois arquivos passa, e mission.json por Write ou Edit não é deste
     expect([tool, evidenceDenial(tool, input)]).toEqual([tool, undefined])
   }
 })
+
+test('.. e ././ no caminho não escapam do guarda', async () => {
+  const paths = [
+    '/proj/.rethinking/x/../approvals.jsonl',
+    '/proj/.rethinking/././approvals.jsonl',
+    '/proj/.rethinking/plan/a/../../approvals.jsonl',
+    'C:\\proj\\.rethinking\\x\\..\\approvals.jsonl',
+    '/proj/.rethinking/missions/1/x/../evidence.jsonl',
+    '/proj/.rethinking/x/.././missions/1/evidence.jsonl',
+  ]
+  for (const file_path of paths) {
+    expect([file_path, typeof evidenceDenial('Write', { file_path, content: 'x' })]).toEqual([file_path, 'string'])
+  }
+  const commands = [
+    'echo x > .rethinking/x/../approvals.jsonl',
+    'echo x > .rethinking/././approvals.jsonl',
+    'echo x > .rethinking/approvals.jsonl; ls a/..',
+    'cp /tmp/x .rethinking/x/../mission.json',
+    'tee "/proj/.rethinking/missions/1/x/../evidence.jsonl"',
+  ]
+  for (const command of commands) {
+    expect([command, typeof evidenceDenial('Bash', { command })]).toEqual([command, 'string'])
+  }
+})

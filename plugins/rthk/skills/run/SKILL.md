@@ -126,12 +126,12 @@ Cada subagente já começa com contexto vazio; quem acumula contexto é você. A
 O mod só grava `decision: "approved"` se você viu o usuário responder `Aprovar` à pergunta no formato exato:
 1. Grave o `mission.json` com a aprovação **sem** `decision` (`id` só com letras, números, `.`, `_`, `-`; `action` sem `libera:` nem `; até `).
 2. No chat, mostre **DECISÃO NECESSÁRIA**: Ação, Motivo, Impacto, Recomendação e, só no portão da spec, Checklist (nota e itens que falharam).
-3. `AskUserQuestion` com `multiSelect: false`, opções `Aprovar`, `Rejeitar`, `Ajustar` (nessa ordem), sem `answers`; o texto da pergunta é só uma linha por aprovação e `Aprovar?` na última:
+3. `AskUserQuestion` com `header` exatamente `Aprovação`, `multiSelect: false`, sem `answers` nem `preview`, e estas `options` (`label`/`description`, nessa ordem): `Aprovar`/`Libera o que está nas linhas`, `Rejeitar`/`Não libera`, `Ajustar`/`Não libera; diga o que mudar`. O texto da pergunta é só uma linha por aprovação e `Aprovar?` na última:
 ```
 [a1] <action> (libera: <efeito>); até <until>
 Aprovar?
 ```
-`; até` só com `until`. `(libera: ...)` só nestes ids: `paralelo` = `até 4 agentes rthk ao mesmo tempo`; `orcamento[-n]` = `mais 4 despachos`; `dispensa-qa` = `fechar sem o qa ou com testes INSUFICIENTES`; `dispensa-evidencia-CA<n>` = `fechar sem prova do CA<n>`; outro `dispensa-<x>` = `pular o portão <x>`; `critico` = `a ação de risco crítico descrita`.
+`; até` só com `until`, que não tem espaço (ex.: `2026-12-31T23:59`). `(libera: ...)` só nestes ids: `paralelo` = `até 4 agentes rthk ao mesmo tempo`; `orcamento[-n]` = `mais 4 despachos`; `dispensa-qa` = `fechar sem o qa ou com testes INSUFICIENTES`; `dispensa-evidencia-CA<n>` = `fechar sem prova do CA<n>`; outro `dispensa-<x>` = `pular o portão <x>`; `critico` = `a ação de risco crítico descrita`.
 
 Registre a resposta em `decision`. Texto livre no chat, silêncio e resposta por ociosidade não aprovam. Sem tela (`claude -p`), grave `status: "blocked"` com `pendencias`. Sem decisão pendente, não interrompa o usuário.
 

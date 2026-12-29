@@ -18,6 +18,8 @@ const world = (
     processThrows?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => boolean
     toolResult?: (e: { tool?: string; command?: string }) => unknown
     surfaces?: () => string[]
+    writeThrows?: (path: string) => boolean
+    onToast?: (e: unknown) => void
   } = {},
 ): World => {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
@@ -35,7 +37,10 @@ const world = (
   const first = new Promise<void>(r => (began = r))
   on('clock.every', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_$: unknown, e: unknown) => {
+    opts.onToast?.(e)
+    return { value: undefined }
+  })
   on('ui.status', () => ({ value: undefined }))
   on('clock.now', () => {
     if (broken) throw new Error('clock failed')
@@ -69,6 +74,7 @@ const world = (
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
+    if (opts.writeThrows?.(e.path)) throw new Error('write failed')
     disk.set(key(e.path), e.text)
     return { value: undefined }
   })
@@ -966,7 +972,11 @@ const APPROVALS = '.rethinking/approvals.jsonl'
 const LINE_A = '[a1] Aprovar a spec'
 const LINE_P = '[paralelo] rodar 3 tarefas juntas (libera: até 4 agentes rthk ao mesmo tempo)'
 const questionOf = (...lines: string[]) => [...lines, 'Aprovar?'].join('\n')
-const OPTIONS = [{ label: 'Aprovar' }, { label: 'Rejeitar' }, { label: 'Ajustar' }]
+const OPTIONS = [
+  { label: 'Aprovar', description: 'Libera o que está nas linhas' },
+  { label: 'Rejeitar', description: 'Não libera' },
+  { label: 'Ajustar', description: 'Não libera; diga o que mudar' },
+]
 const askInput = (question: string, options = OPTIONS) => ({ tool: 'AskUserQuestion', questions: [{ question, header: 'Aprovação', multiSelect: false, options }] })
 const answered = (question: string, answer = 'Aprovar', over: Record<string, unknown> = {}, options = OPTIONS) => ({
   result: { questions: askInput(question, options).questions, answers: { [question]: answer }, ...over },
@@ -1048,7 +1058,7 @@ test('CA5: resposta que não conta não libera a aprovação', async ($, on) => 
   let surfaces = ['terminal']
   const { reply } = askWorld(on, () => surfaces)
   const question = questionOf(LINE_A)
-  const other = [{ label: 'Aprovar' }, { label: 'Rejeitar' }]
+  const other = OPTIONS.slice(0, 2)
   const cases: [string, Record<string, unknown>, Record<string, unknown>?][] = [
     ['afkTimeoutMs', answered(question, 'Aprovar', { afkTimeoutMs: 60_000 })],
     ['followUp', answered(question, 'Aprovar', { followUp: 'x' })],
@@ -1080,4 +1090,27 @@ test('CA5: a última resposta vale: Rejeitar depois de Aprovar volta a recusar',
   reply.next = answered(question, 'Rejeitar')
   await $.tool.call(askInput(question) as never)
   expect(await writeApproved($)).toBeTruthy()
+})
+
+test('o painel manda responder na pergunta da tela, não no chat', async ($, on) => {
+  world(on, { [M]: mission({ approvals: [{ id: 'a1', action: 'Aprovar a spec', reason: 'r', impact: 'i', recommendation: 'x' }] }) })
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  const out = JSON.stringify(await ui.drawn())
+  expect(out).toContain('pergunta na tela')
+  expect(out).not.toContain('Responda no chat')
+  await ui.unmount()
+})
+
+test('falha ao gravar o registro da aprovação aparece para o usuário e no histórico', async ($, on) => {
+  const toasts: string[] = []
+  const question = questionOf(LINE_A)
+  const w = world(on, { [M]: approving('pending', a1), [CURRENT_MISSION]: activeMission()[CURRENT_MISSION], [EVENTS]: '' }, undefined, {
+    toolResult: () => answered(question),
+    writeThrows: path => path.endsWith('approvals.jsonl'),
+    onToast: e => toasts.push(JSON.stringify(e)),
+  })
+  await $.tool.call(askInput(question) as never)
+  expect(toasts.join()).toContain('não foi possível gravar a sua resposta')
+  expect(eventsOf(w)).toContainEqual(expect.objectContaining({ type: 'violation', tool: 'AskUserQuestion' }))
 })

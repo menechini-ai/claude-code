@@ -73,11 +73,17 @@ const L1 = '[a1] Aprovar a spec'
 const L2 = '[paralelo] rodar 3 tarefas juntas (libera: até 4 agentes rthk ao mesmo tempo)'
 const ask = (...lines: string[]) => [...lines, 'Aprovar?'].join('\n')
 
+const DESCRIPTIONS: Record<string, string> = {
+  Aprovar: 'Libera o que está nas linhas',
+  Rejeitar: 'Não libera',
+  Ajustar: 'Não libera; diga o que mudar',
+}
+
 const question = (text: string, labels = OPTIONS, multiSelect = false) => ({
   question: text,
   header: 'Aprovação',
   multiSelect,
-  options: labels.map(label => ({ label, description: label })),
+  options: labels.map(label => ({ label, description: DESCRIPTIONS[label] ?? label })),
 })
 
 const answered = (text: string, answer = 'Aprovar', labels = OPTIONS, multiSelect = false) => ({
@@ -156,6 +162,33 @@ test('approvedItems: opções, multiSelect ou resposta fora do formato não regi
   expect(approvedItems(answered(text, 'Aprovar', OPTIONS, true))).toEqual([])
   expect(approvedItems(answered(text, 'sim, pode'))).toEqual([])
   expect(approvedItems({ questions: [question(text)], answers: {} })).toEqual([])
+})
+
+test('approvedItems: header, description ou preview fora do formato não registram', async () => {
+  const text = ask(L1)
+  const q = question(text)
+  const withOption = (over: Record<string, unknown>) => ({ ...q, options: [{ ...q.options[0], ...over }, ...q.options.slice(1)] })
+  for (const odd of [{ ...q, header: 'Outra' }, { ...q, header: undefined }, withOption({ description: 'só um teste' }), withOption({ description: undefined }), withOption({ preview: 'x' })]) {
+    expect(approvedItems({ questions: [odd], answers: { [text]: 'Aprovar' } })).toEqual([])
+  }
+})
+
+test('until com espaço não vira pergunta e a recusa diz o motivo', async () => {
+  const until = '2026-12-29 10:00'
+  expect(approvalLine({ id: 'a1', action: 'fazer', until })).toBeUndefined()
+  expect(approvalDenial(file([item({ until })]), null, [])).toContain('until sem espaço')
+})
+
+test('a recusa traz o header e as opções exatas da pergunta', async () => {
+  const denied = approvalDenial(file([item()]), null, [])
+  for (const text of ['header "Aprovação"', 'sem preview', ...Object.entries(DESCRIPTIONS).map(([label, d]) => `${label}: "${d}"`)]) expect(denied).toContain(text)
+})
+
+test('approvalDenial: scope trocado no approved do disco recusa', async () => {
+  const scoped = (scope?: string) => file([{ ...item(), ...(scope ? { scope } : {}) } as Item])
+  expect(approvalDenial(scoped('g'), scoped('g'), [])).toBeUndefined()
+  expect(approvalDenial(scoped('g'), scoped('outra'), [])).toBeDefined()
+  expect(approvalDenial(scoped(), scoped('outra'), [])).toBeDefined()
 })
 
 test('approvedItems: ociosidade, followUp, texto livre e resultado torto não registram', async () => {

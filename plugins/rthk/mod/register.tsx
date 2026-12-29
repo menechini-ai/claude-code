@@ -474,15 +474,8 @@ const editedContent = async ($: EngineInterface, tool: string, input: Record<str
 }
 
 /** The path is collapsed first, so `./` or `../` cannot step around the mission rules. */
-const isMissionWrite = (tool: string, input: Record<string, unknown>): boolean => {
-  if (!isWriteTool(tool)) return false
-  const parts: string[] = []
-  for (const part of normalize(String(input.file_path ?? '')).split('/')) {
-    if (part === '..') parts.pop()
-    else if (part !== '.') parts.push(part)
-  }
-  return MISSION_FILE.test(parts.join('/'))
-}
+const isMissionWrite = (tool: string, input: Record<string, unknown>): boolean =>
+  isWriteTool(tool) && MISSION_FILE.test(normalize(String(input.file_path ?? '')))
 
 /** The model could fill these itself, so a call that brings them never runs. */
 const prefilledDenial = (tool: string, input: Record<string, unknown>): string | undefined =>
@@ -504,19 +497,32 @@ const approvalCheck = async ($: EngineInterface, content: unknown): Promise<stri
   return approvalDenial(content, before, records)
 }
 
-/** Saves what the user answered on screen; without a screen or a mission, nothing is saved. */
-const recordApprovals = ($: EngineInterface, result: unknown) =>
-  inTurn(async () => {
-    const items = approvedItems(result)
-    if (!items.length || !(await $.session.surfaces()).length) return
-    const { goal } = JSON.parse(String(await $.fs.read(await inProject($, MISSION_PATH)))) as { goal?: string }
-    if (goal === undefined) return
-    const file = await inProject($, APPROVALS_FILE)
-    const before = String(await $.fs.read(file).catch(() => ''))
-    const at = await $.clock.now()
-    const added = items.map(({ line, answer }) => `${JSON.stringify({ at, goal, line, answer } satisfies ApprovalRecord)}\n`)
-    await $.fs.write(file, before + added.join(''))
+/**
+ * Saves what the user answered on screen; without a screen, nothing is saved. An answer that could not be
+ * saved approves nothing, so the user and the history are told, outside `inTurn` because `record` takes a turn.
+ */
+const recordApprovals = async ($: EngineInterface, result: unknown) => {
+  let failed = false
+  await inTurn(async () => {
+    try {
+      const items = approvedItems(result)
+      if (!items.length || !(await $.session.surfaces()).length) return
+      const { goal } = JSON.parse(String(await $.fs.read(await inProject($, MISSION_PATH)))) as { goal?: string }
+      if (goal === undefined) return
+      const file = await inProject($, APPROVALS_FILE)
+      const before = String(await $.fs.read(file).catch(() => ''))
+      const at = await $.clock.now()
+      const added = items.map(({ line, answer }) => `${JSON.stringify({ at, goal, line, answer } satisfies ApprovalRecord)}\n`)
+      await $.fs.write(file, before + added.join(''))
+    } catch {
+      failed = true
+    }
   })
+  if (!failed) return
+  const warning = `rthk: não foi possível gravar a sua resposta em ${APPROVALS_FILE}; a aprovação não vale. Pergunte de novo.`
+  $.ui.toast(warning)
+  await record($, { type: 'violation', agent: 'lead', tool: 'AskUserQuestion', reason: warning })
+}
 
 /**
  * Reads `.rethinking/mission.json` from disk. The Write hook only sees the lead's own Write, so a file
@@ -1139,7 +1145,7 @@ export const register: Register = on => {
                 <Text dimColor>{`Motivo: ${a.reason}`}</Text>
                 <Text dimColor>{`Impacto: ${a.impact}`}</Text>
                 <Text>{`Recomendação: ${a.recommendation}`}</Text>
-                <Text dimColor>Responda no chat: aprovar, rejeitar ou ajustar.</Text>
+                <Text dimColor>Responda na pergunta na tela: aprovar, rejeitar ou ajustar.</Text>
               </Box>
             ))}
             {mission.result && pend.length === 0 && (
