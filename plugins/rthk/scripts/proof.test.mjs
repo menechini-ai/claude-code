@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -347,5 +347,141 @@ describe('proof.mjs: revisão, dispensa e segurança', () => {
     assert.equal(repetido.status, 0, repetido.stderr)
     riscos = projeto().risks
     assert.equal(riscos.length, 2, 'o mesmo texto não cria outro risco')
+  })
+
+  test('CA17: achado em item de lista ou em negrito não é ignorado', () => {
+    const ctx = repo()
+    const answer = [
+      '- [CRITICO|alta] app.js:10 — achado em lista. Correção: corrigir.',
+      '- **[IMPORTANTE|media]** app.js:11 — achado em lista e negrito. Correção: corrigir.',
+      '**[CRITICO|alta]** app.js:12 — achado em negrito. Correção: corrigir.',
+    ].join('\n')
+    const projeto = () => {
+      const { id } = JSON.parse(readFileSync(join(ctx.dir, 'projects', 'current.json'), 'utf8'))
+      return JSON.parse(readFileSync(join(ctx.dir, 'projects', id, 'project.json'), 'utf8'))
+    }
+
+    const r = registrar(ctx, { kind: 'security', answer })
+
+    assert.equal(r.status, 0, r.stderr)
+    const riscos = projeto().risks
+    assert.equal(riscos.length, 3, 'os três formatos viram risco')
+    assert.ok(riscos.some((risco) => risco.level === 'critico' && risco.text.includes('achado em lista')))
+    assert.ok(riscos.some((risco) => risco.level === 'alto' && risco.text.includes('achado em lista e negrito')))
+    assert.ok(riscos.some((risco) => risco.level === 'critico' && risco.text.includes('achado em negrito')))
+  })
+})
+
+describe('proof.mjs: correções da revisão', () => {
+  test('CA4: CA com vários comandos só é provado quando cada comando tem último registro ok no snapshot atual', () => {
+    const ctx = repo({
+      cas: ['CA1'],
+      provas: ['- CA1 [unidade]: `node --test a.test.mjs` e `node --test b.test.mjs`'],
+    })
+
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    const parcial = status(ctx)
+    assert.equal(parcial.status, 1)
+    assert.match(linhaDe(parcial.stdout, 'CA1'), /sem evidência/, 'falta o segundo comando')
+    assert.match(parcial.stdout, /node --test b\.test\.mjs/, 'comando pendente continua listado')
+
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test b.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    const todos = status(ctx)
+    assert.equal(todos.status, 0, todos.stdout + todos.stderr)
+    assert.match(linhaDe(todos.stdout, 'CA1'), /provado/)
+
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test b.test.mjs', ok: false, origin: 'lead' }).status, 0)
+    const falhou = status(ctx)
+    assert.equal(falhou.status, 1)
+    assert.match(linhaDe(falhou.stdout, 'CA1'), /falhou/)
+    assert.match(falhou.stdout, /node --test b\.test\.mjs/, 'comando que falhou continua listado')
+
+    writeFileSync(join(ctx.root, 'app.js'), 'dois\n')
+    const vencida = status(ctx)
+    assert.equal(vencida.status, 1)
+    assert.match(linhaDe(vencida.stdout, 'CA1'), /vencida/)
+  })
+
+  test('chave inclui a linha do CA nos critérios e a linha de ## Provas', () => {
+    const base = specDe({ cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test a.test.mjs`'] })
+    const chave = (texto) => parseProofs(texto)[0].chave
+
+    assert.equal(chave(base), chave(specDe({ cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test a.test.mjs`'] })))
+    assert.notEqual(chave(base), chave(base.replace('- CA1 (C1): algo', '- CA1 (C1): outro')))
+    assert.notEqual(
+      chave(base),
+      chave(specDe({ cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test b.test.mjs`'] })),
+    )
+
+    const ctx = repo({ cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test a.test.mjs`'] })
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    const specFile = join(ctx.dir, 'plan', `spec-${STAMP}.md`)
+    writeFileSync(specFile, readFileSync(specFile, 'utf8').replace('- CA1 (C1): algo', '- CA1 (C1): outro'))
+    const r = status(ctx)
+    assert.equal(r.status, 1)
+    assert.match(linhaDe(r.stdout, 'CA1'), /sem evidência/, 'prova de critério reescrito não vale')
+  })
+
+  test('sem snapshot não grava evidência e nunca considera provado', () => {
+    const ctx = repo({ cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test a.test.mjs`'] })
+    const spec = readFileSync(join(ctx.dir, 'plan', `spec-${STAMP}.md`), 'utf8')
+    const { chave } = parseProofs(spec)[0]
+    mkdirSync(join(ctx.dir, 'missions', STAMP), { recursive: true })
+    writeFileSync(
+      evidenceFile(ctx),
+      `${JSON.stringify({
+        criterio: 'CA1',
+        tipo: 'unidade',
+        comando: 'node --test a.test.mjs',
+        resultado: 'ok',
+        snapshot: '',
+        quando: new Date().toISOString(),
+        origem: 'lead',
+        chave,
+      })}\n`,
+    )
+    renameSync(join(ctx.root, '.git'), join(ctx.root, '.git-off'))
+
+    const r = status(ctx)
+    assert.equal(r.status, 1)
+    assert.doesNotMatch(linhaDe(r.stdout, 'CA1'), /provado/, 'snapshot vazio não prova')
+
+    const antes = readFileSync(evidenceFile(ctx), 'utf8')
+    const reg = registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' })
+    assert.equal(reg.status, 0, reg.stderr)
+    assert.equal(readFileSync(evidenceFile(ctx), 'utf8'), antes, 'não grava sem snapshot')
+  })
+
+  test('snapshot imprime o hash e registrar respeita o campo antes', () => {
+    const ctx = repo({ cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test a.test.mjs`'] })
+    const atual = snapshot(ctx.dir).tree
+
+    const s = cli(ctx, ['snapshot'])
+    assert.equal(s.status, 0, s.stderr)
+    assert.equal(s.stdout.trim(), atual)
+
+    const payload = { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }
+    assert.equal(registrar(ctx, { ...payload, antes: '' }).status, 0)
+    assert.equal(existsSync(evidenceFile(ctx)), false, 'antes vazio não grava')
+    assert.equal(registrar(ctx, { ...payload, antes: 'outro' }).status, 0)
+    assert.equal(existsSync(evidenceFile(ctx)), false, 'antes diferente não grava')
+    assert.equal(registrar(ctx, { ...payload, antes: atual }).status, 0)
+    assert.ok(existsSync(evidenceFile(ctx)), 'antes igual grava')
+
+    renameSync(join(ctx.root, '.git'), join(ctx.root, '.git-off'))
+    const falha = cli(ctx, ['snapshot'])
+    assert.notEqual(falha.status, 0)
+    assert.equal(falha.stdout.trim(), '')
+  })
+
+  test('goal é comparado com espaços normalizados dos dois lados', () => {
+    const ctx = repo({ currentGoal: 'missão com prova' })
+    writeFileSync(join(ctx.dir, 'mission.json'), JSON.stringify({ goal: 'missão   com prova', status: 'running', tasks: [] }))
+
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    const r = status(ctx)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(linhaDe(r.stdout, 'CA1'), /provado/)
+    assert.deepEqual(proofProblems(ctx.dir, { goal: '  missão   com prova  ' }), [])
   })
 })

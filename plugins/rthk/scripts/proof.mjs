@@ -22,9 +22,15 @@ const section = (text, title) => {
 }
 
 const normalizarComando = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()
+const normalizarGoal = (text) => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '')
 
 /** Provas declaradas em `## Provas`: uma entrada por `CA`. */
 export function parseProofs(text) {
+  const criterios = new Map()
+  for (const raw of section(text, 'Critérios de aceitação').split('\n')) {
+    const m = /^- (CA\d+)\b/.exec(raw.trim())
+    if (m && !criterios.has(m[1])) criterios.set(m[1], raw.trim())
+  }
   const out = []
   for (const raw of section(text, 'Provas').split('\n')) {
     const line = raw.trim()
@@ -43,7 +49,7 @@ export function parseProofs(text) {
       comandos,
       ...(naoVerificado ? { naoVerificado } : {}),
       ...(revisao ? { revisao: true } : {}),
-      chave: sha256Text(line),
+      chave: sha256Text(`${criterios.get(id) ?? ''}\n${line}`),
     })
   }
   return out
@@ -73,9 +79,10 @@ const contexto = (dir, missionGoal) => {
   try {
     rootGoal = JSON.parse(readFileSync(join(dir, 'mission.json'), 'utf8'))?.goal
   } catch {}
+  const goalAtual = normalizarGoal(current.goal)
   const active =
-    (typeof rootGoal !== 'string' || rootGoal === current.goal) &&
-    (missionGoal === undefined || missionGoal === current.goal)
+    (typeof rootGoal !== 'string' || normalizarGoal(rootGoal) === goalAtual) &&
+    (missionGoal === undefined || normalizarGoal(missionGoal) === goalAtual)
   return { id: current.id, goal: current.goal, active }
 }
 
@@ -111,14 +118,44 @@ const acrescentarEvidencia = (dir, ctx, linhas) => {
   })
 }
 
+const relevantesDe = (ca, proof, evidencias) =>
+  evidencias.filter((e) => e.criterio === ca.id && (!proof.chave || !e.chave || e.chave === proof.chave))
+
+const doComando = (relevantes, comando) => {
+  const alvo = normalizarComando(comando)
+  return relevantes.filter((e) => normalizarComando(e.comando) === alvo)
+}
+
+const estadoRegistro = (registro, snap) => {
+  if (!snap || registro.snapshot !== snap) return 'vencida'
+  return registro.resultado === 'ok' ? 'provado' : 'falhou'
+}
+
+const estadoComando = (relevantes, comando, snap) => {
+  const registros = doComando(relevantes, comando)
+  if (!registros.length) return 'sem evidência'
+  return estadoRegistro(registros[registros.length - 1], snap)
+}
+
 const estadoDe = (ca, proof, evidencias, snap) => {
   if (!proof) return 'sem prova declarada'
   if (proof.naoVerificado) return 'não verificado'
-  const relevantes = evidencias.filter((e) => e.criterio === ca.id && (!proof.chave || !e.chave || e.chave === proof.chave))
+  const relevantes = relevantesDe(ca, proof, evidencias)
+  if (proof.comandos?.length) {
+    const estadosCmd = proof.comandos.map((cmd) => estadoComando(relevantes, cmd, snap))
+    if (estadosCmd.includes('falhou')) return 'falhou'
+    if (estadosCmd.includes('vencida')) return 'vencida'
+    if (estadosCmd.includes('sem evidência')) return 'sem evidência'
+    return 'provado'
+  }
   if (!relevantes.length) return 'sem evidência'
-  const last = relevantes[relevantes.length - 1]
-  if (last.snapshot !== snap) return 'vencida'
-  return last.resultado === 'ok' ? 'provado' : 'falhou'
+  return estadoRegistro(relevantes[relevantes.length - 1], snap)
+}
+
+const pendentesDe = (ca, proof, evidencias, snap) => {
+  if (!proof?.comandos?.length) return []
+  const relevantes = relevantesDe(ca, proof, evidencias)
+  return proof.comandos.filter((cmd) => estadoComando(relevantes, cmd, snap) !== 'provado')
 }
 
 const estados = (dir, ctx, specText) => {
@@ -128,7 +165,12 @@ const estados = (dir, ctx, specText) => {
   const snap = snapshot(dir)?.tree ?? ''
   return spec.cas.map((ca) => {
     const proof = proofs.get(ca.id)
-    return { ca, proof, estado: estadoDe(ca, proof, evidencias, snap) }
+    return {
+      ca,
+      proof,
+      estado: estadoDe(ca, proof, evidencias, snap),
+      pendentes: pendentesDe(ca, proof, evidencias, snap),
+    }
   })
 }
 
@@ -149,6 +191,20 @@ export function proofProblems(dir, mission) {
     .map(({ ca, estado }) => `${ca.id}: ${estado}`)
 }
 
+const hashAtual = (dir) => snapshot(dir)?.tree ?? ''
+
+const antesConfere = (payload, snap) => {
+  if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'antes')) return true
+  return typeof payload.antes === 'string' && payload.antes !== '' && payload.antes === snap
+}
+
+const snapshotParaGravar = (dir, payload, linhas) => {
+  if (!linhas.length) return ''
+  const snap = hashAtual(dir)
+  if (!snap || !antesConfere(payload, snap)) return ''
+  return snap
+}
+
 const registrar = (dir, payload) => {
   const ctx = contexto(dir)
   if (payload?.kind === 'command') {
@@ -156,7 +212,6 @@ const registrar = (dir, payload) => {
     const specText = latestSpec(dir)
     if (!specText) return 0
     const alvo = normalizarComando(payload.command)
-    const snap = snapshot(dir)?.tree ?? ''
     const quando = new Date().toISOString()
     const linhas = []
     for (const proof of parseProofs(specText)) {
@@ -166,12 +221,14 @@ const registrar = (dir, payload) => {
         tipo: proof.tipo,
         comando: alvo,
         resultado: payload.ok ? 'ok' : 'falhou',
-        snapshot: snap,
         quando,
         origem: payload.origin ?? 'desconhecido',
         chave: proof.chave,
       })
     }
+    const snap = snapshotParaGravar(dir, payload, linhas)
+    if (!snap) return 0
+    for (const l of linhas) l.snapshot = snap
     acrescentarEvidencia(dir, ctx, linhas)
     return 0
   }
@@ -181,7 +238,6 @@ const registrar = (dir, payload) => {
     if (!specText) return 0
     const proofs = parseProofs(specText).filter((p) => p.revisao)
     const rows = new Map(parseReview(String(payload.answer ?? '')).rows.map((r) => [r.id, r]))
-    const snap = snapshot(dir)?.tree ?? ''
     const quando = new Date().toISOString()
     const linhas = []
     for (const proof of proofs) {
@@ -192,24 +248,27 @@ const registrar = (dir, payload) => {
         tipo: 'revisao',
         comando: '',
         resultado: row.attended === 'sim' ? 'ok' : 'falhou',
-        snapshot: snap,
         quando,
         origem: 'review',
         chave: proof.chave,
       })
     }
+    const snap = snapshotParaGravar(dir, payload, linhas)
+    if (!snap) return 0
+    for (const l of linhas) l.snapshot = snap
     acrescentarEvidencia(dir, ctx, linhas)
     return 0
   }
   if (payload?.kind === 'security') {
     const achados = []
     for (const raw of String(payload.answer ?? '').split(/\r?\n/)) {
-      const m = /^\s*\[(CRITICO|IMPORTANTE)\|([^\]]+)\]\s*(.*)$/i.exec(raw)
+      const linha = raw.trim().replace(/^[-*+]\s+/, '')
+      const m = /^(?:\*\*)?\[(CRITICO|IMPORTANTE)\|([^\]]+)\](?:\*\*)?\s*(.*)$/i.exec(linha)
       if (!m) continue
       const sev = m[1].toUpperCase()
       const conf = m[2].trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
       if (!['alta', 'media'].includes(conf)) continue
-      const text = m[3].trim()
+      const text = m[3].trim().replace(/^\*\*\s*/, '').replace(/\s*\*\*$/, '').trim()
       if (!text) continue
       achados.push({ text, level: sev === 'CRITICO' ? 'critico' : 'alto' })
     }
@@ -240,10 +299,10 @@ const status = (dir) => {
   const linhas = estados(dir, ctx, specText)
   const out = []
   const pendentes = []
-  for (const { ca, proof, estado } of linhas) {
+  for (const { ca, estado, pendentes: comandosPendentes } of linhas) {
     out.push(`${ca.id}: ${estado}`)
-    if (estado !== 'provado' && proof?.comandos?.length) {
-      for (const cmd of proof.comandos) pendentes.push(`${ca.id}: ${cmd}`)
+    if (estado !== 'provado') {
+      for (const cmd of comandosPendentes) pendentes.push(`${ca.id}: ${cmd}`)
     }
   }
   if (pendentes.length) out.push('Comandos pendentes:', ...pendentes.map((c) => `  ${c}`))
@@ -261,10 +320,17 @@ const conferir = (dir, mission) => {
   return 0
 }
 
+const imprimirSnapshot = (dir) => {
+  const tree = hashAtual(dir)
+  process.stdout.write(`${tree}\n`)
+  return tree ? 0 : 1
+}
+
 const main = ([cmd = 'status']) => {
   const dir = rethinkingDir()
   try {
     if (cmd === 'status') return status(dir)
+    if (cmd === 'snapshot') return imprimirSnapshot(dir)
     if (cmd === 'registrar') {
       const payload = JSON.parse(readFileSync(0, 'utf8'))
       return registrar(dir, payload)
@@ -273,7 +339,7 @@ const main = ([cmd = 'status']) => {
       const mission = JSON.parse(readFileSync(0, 'utf8'))
       return conferir(dir, mission)
     }
-    process.stderr.write('uso: proof.mjs [status|registrar|conferir]\n')
+    process.stderr.write('uso: proof.mjs [status|snapshot|registrar|conferir]\n')
     return 2
   } catch (err) {
     process.stderr.write(`rthk: ${err.message}\n`)
