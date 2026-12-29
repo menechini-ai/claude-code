@@ -460,13 +460,37 @@ const renderGovernance = (ui: ViewUi, g: Panel['governanca'], w: number): Render
   return out
 }
 
+const renderEvidences = (ui: ViewUi, evidencias: Panel['entrega']['evidencias'], w: number): RenderElement[] => {
+  const { Text } = ui
+  if (!evidencias.length) {
+    return [<Text key="del-ev-empty" dimColor>{fit('sem dados: sem evidências registradas', w)}</Text>]
+  }
+  const out: RenderElement[] = []
+  const mostrar = recent(evidencias)
+  mostrar.forEach((item, i) => {
+    if (typeof item === 'string') {
+      out.push(<Text key={`del-ev-${i}`}>{fit(`• ${item}`, w)}</Text>)
+      return
+    }
+    const e = (item ?? {}) as Record<string, unknown>
+    const ca = fit(e.criterio || '—', 12)
+    const resultado = fit(e.resultado || '—', 10)
+    const data = fit(e.quando || '—', 24)
+    const comando = fit(e.comando || '—', Math.max(8, w - ca.length - resultado.length - data.length - 12))
+    out.push(<Text key={`del-ev-${i}`}>{fit(`• ${ca} · ${resultado} · ${comando} · ${data}`, w)}</Text>)
+  })
+  const more = moreLine(ui, evidencias.length - mostrar.length, 'del-ev-more')
+  if (more) out.push(more)
+  return out
+}
+
 const renderDelivery = (ui: ViewUi, t: Panel['entrega'], criterios: Panel['missoes']['criterios'], w: number): RenderElement[] => {
   const { Text } = ui
   const out: RenderElement[] = []
   out.push(<Text key="del-ver-h" bold>{'\nVERIFICAÇÕES'}</Text>)
   out.push(...renderCriteria(ui, criterios, w, 'del-ver'))
   out.push(<Text key="del-ev-h" bold>{'\nEVIDÊNCIAS'}</Text>)
-  out.push(...renderItems(ui, t.evidencias, w, 'del-ev', 'sem dados: sem evidências registradas'))
+  out.push(...renderEvidences(ui, t.evidencias, w))
   out.push(<Text key="del-art-h" bold>{'\nARTEFATOS'}</Text>)
   out.push(...renderItems(ui, t.artefatos, w, 'del-art', 'sem dados: sem artefatos registrados'))
   out.push(<Text key="del-rel-h" bold>{'\nRELATÓRIOS'}</Text>)
@@ -496,7 +520,7 @@ export const renderView = (ui: ViewUi, view: View, estado: ViewState, width: num
   const dados = estado.dados
   const motivo = estado.erro ? flat(estado.erro) : ''
   const stale = dados !== null && estado.goal !== undefined && normGoal(dados.goal) !== normGoal(estado.goal)
-  const semMissao = dados !== null && !dados.missaoId && !normGoal(dados.goal)
+  const semMissao = dados !== null && !dados.missaoId && !normGoal(dados.goal) && !dados.projetos
   const normal = dados !== null && !estado.carregando && !motivo && !stale && !semMissao
   const back = estado.voltar ?? ui.voltar
   const health = normal && dados ? (HEALTH[dados.saude.nivel] ?? HEALTH.verde) : null

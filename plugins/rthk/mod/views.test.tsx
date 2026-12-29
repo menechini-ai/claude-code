@@ -416,8 +416,47 @@ test('achado 6: Governança desenha os bloqueios (delegações)', async ($, on) 
   await ui.unmount()
 })
 
-test('achado 8: sem missão, as visões mostram o texto EMPTY com o que fazer', async ($, on) => {
+test('achado 1: projeto sem missão continua na visão Projetos', async ($, on) => {
   const data = dados({ missaoId: null, goal: '' })
+  world(on, {}, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('Projeto de teste')
+  expect(text).not.toContain('sem dados: sem projeto')
+  await ui.unmount()
+})
+
+test('achado 4: evidências mostram as mais novas, uma linha por evidência', async ($, on) => {
+  const n = (prefix: string, i: number) => `${prefix}${String(i).padStart(2, '0')}`
+  const data = dados({
+    entrega: {
+      evidencias: Array.from({ length: 13 }, (_, i) => ({
+        criterio: n('CA', i + 1),
+        resultado: 'ok',
+        comando: n('cmd', i + 1),
+        quando: `2026-10-03T18:00:${String(i + 1).padStart(2, '0')}.000Z`,
+      })),
+      artefatos: [],
+      relatorios: [],
+      commits: [],
+      naoVerificado: [],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-entrega' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('CA13 · ok · cmd13 · 2026-10-03T18:00:13.000Z')
+  expect(text).toContain('CA02')
+  expect(text).not.toContain('CA01')
+  await ui.unmount()
+})
+
+test('achado 8: sem missão, as visões mostram o texto EMPTY com o que fazer', async ($, on) => {
+  const data = dados({ missaoId: null, goal: '', projetos: null })
   world(on, {}, { result: () => okResult(data) })
   const { ui, drawn } = await open($)
   for (const key of ['view-agentes', 'view-missoes', 'view-execucao', 'view-governanca', 'view-entrega']) {

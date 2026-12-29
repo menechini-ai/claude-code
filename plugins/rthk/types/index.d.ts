@@ -107,7 +107,7 @@ export type PanelMissions = {
 /** Execution view data: branch, worktrees and usage figures. */
 export type PanelExecution = {
   branch: string | null
-  worktrees: { id: string; branch: string; base: string; arquivos: string[]; patch: boolean }[]
+  worktrees: { id: string; branch: string; base: string; arquivos: string[]; patch: string | null }[]
   pico: number
   ms: number
   tokens: Record<string, Tokens>
