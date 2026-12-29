@@ -310,7 +310,7 @@ const GIT_SUBCOMANDOS = ['status', 'log', 'diff', 'show', 'add', 'commit', 'chec
 const BASH = [
   ...GIT_SUBCOMANDOS.map((sub) => `Bash(git ${sub}:*)`),
   `Bash(node ${PLUGIN_ROOT}/scripts/*)`,
-  `Bash(node "${PLUGIN_ROOT}/scripts/*")`,
+  `Bash(node "${PLUGIN_ROOT}/scripts/*)`,
   'Bash(node --test:*)',
   'Bash(cd:*)',
   'Bash(pwd)',

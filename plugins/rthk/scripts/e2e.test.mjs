@@ -236,7 +236,7 @@ describe('ferramentas das sessões e2e', () => {
   test('restringe node ao plugin e git aos subcomandos usados, sem sandbox', () => {
     const esperadas = [
       `Bash(node ${PLUGIN_ROOT}/scripts/*)`,
-      `Bash(node "${PLUGIN_ROOT}/scripts/*")`,
+      `Bash(node "${PLUGIN_ROOT}/scripts/*)`,
       'Bash(node --test:*)',
     ]
     const subs = ['status', 'log', 'diff', 'show', 'add', 'commit', 'checkout', 'merge', 'branch', 'rev-parse', 'rev-list', 'ls-files', 'worktree', 'apply']
