@@ -344,7 +344,7 @@ const status = (dir) => {
       for (const cmd of comandosPendentes) pendentes.push(`${ca.id}: ${cmd}`)
     }
   }
-  if (pendentes.length) out.push('Comandos pendentes:', ...pendentes.map((c) => `  - ${c}`))
+  if (pendentes.length) out.push('Comandos pendentes:', ...pendentes.map((c) => `  ${c}`))
   process.stdout.write(`${out.join('\n')}\n`)
   return linhas.every(({ estado }) => estado === 'provado') ? 0 : 1
 }
