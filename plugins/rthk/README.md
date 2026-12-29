@@ -51,6 +51,24 @@ Para conferir o ambiente: `node plugins/rthk/scripts/checklist.mjs --requisitos`
 
 O painel mostra a missão e o progresso, a árvore de agentes (o principal no topo e cada subagente sob quem o iniciou, com tipo, modelo, ação atual e chamadas de ferramenta), a linha do tempo de sobreposição, as mensagens entre agentes e o feed de atividade. A caixa **DECISÃO NECESSÁRIA** só aparece quando existe uma decisão sua pendente. Uma linha de status mostra a contagem ao vivo e um aviso resume tudo quando o time termina. Do opencode, o painel mostra só os resultados da missão atual; sem missão, nenhum (os arquivos ficam no disco). Cada linha do opencode mostra em "O QUE FEZ" até 30 entradas de ferramenta e arquivo ou comando, com o que parece credencial mascarado; a linha de uma tentativa com falha não aparece quando a tarefa dela já está `done`.
 
+### Visões do painel
+
+Além do painel ao vivo, as teclas abrem seis visões lidas do estado gravado (só leitura):
+
+| Tecla | Visão | O que mostra |
+| --- | --- | --- |
+| `p` | Projetos | objetivos, progresso e riscos |
+| `a` | Agentes | ativos, owner, objetivo, histórico e bloqueios |
+| `m` | Missões | ciclo de vida, ondas de dependência, critérios e responsáveis |
+| `e` | Execução | branch, worktrees, fila de integração, paralelismo, tempo e tokens |
+| `g` | Governança | aprovações pendentes e registradas, decisões, achados, violações e bloqueios |
+| `t` | Entrega | critérios, evidências, artefatos, relatórios, commits e não verificado |
+
+Dentro de uma visão, `b` volta ao painel ao vivo e `r` relê o estado. No painel ao vivo, `r`, `c`, `b` do detalhe e `1` a `9` seguem iguais.
+
+- **Saúde:** aparece em toda visão com cor, palavra e motivos. É vermelha com missão, tarefa ou delegação `blocked`, evento `violation` ou risco `critico` aberto; amarela com aprovação pendente, risco `alto` aberto ou critério vencido; verde sem nenhum desses.
+- **Limites:** os dados são um retrato da hora da leitura (a tela mostra a idade e, se a missão mudar, pede `r`); os commits vêm do `git log` entre o primeiro e o último evento da missão, então são aproximados e podem incluir commit de outro trabalho; o progresso do projeto conta os critérios (`done_when`) dos objetivos `done` sobre o total dos não `dropped`.
+
 ## Fluxo da missão
 
 ```
@@ -75,9 +93,12 @@ Cada ação é classificada como **AUTO** (feita sem perguntar), **APPROVAL** (o
 ```bash
 node plugins/rthk/scripts/project.mjs init --importar   # cria e traz as missões; --dry-run só lista
 node plugins/rthk/scripts/project.mjs mostrar           # estado completo; --json
+node plugins/rthk/scripts/project.mjs relatorio         # relatório Markdown da missão e do projeto; --missao <id>
 ```
 
 Os outros subcomandos são `objetivo`, `objetivo-estado`, `foco`, `risco`, `risco-estado`, `decisao`, `entrega`, `politica`, `delegar`, `delegacao-missao` e `delegacao-estado`. A evidência de objetivo fechado ou de entrega é registrada, não verificada. Há um projeto por repositório.
+
+- **Relatório:** `relatorio [--missao <id>]` grava `.rethinking/missions/<id>/relatorio.md` e, com projeto, `.rethinking/projects/<id>/relatorio.md` (seções Objetivo, Critérios e evidências, Arquivos e commits, Decisões, Riscos, Não verificado), sem chamar modelo, e imprime os caminhos; regerar sobrescreve. Publicar como página só se você pedir.
 
 - **Dados:** ficam em `.rethinking/projects/`, local e fora do Git. O plugin só acrescenta aos registros e não altera `missions/`. Não grave segredos: o texto não é mascarado.
 - **Na sessão:** com projeto, o início da sessão traz um resumo de até 4.000 caracteres (foco, objetivos abertos, "Delegações abertas", riscos abertos, missões não concluídas e últimas decisões). Antes de despachar agente para retomar trabalho do projeto, o lead confirma com você o que retomar; pedidos novos seguem normais.
@@ -326,7 +347,7 @@ O painel lê o estado dos agentes por `$.agent.list` e pelos eventos `agent.spaw
 
 ## Evals
 
-Casos de teste de comportamento em `plugins/rthk/evals/` (46 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
+Casos de teste de comportamento em `plugins/rthk/evals/` (47 casos). Cada caso é um pedido realista mais verificações (`graders/`): as de regex e de uso de ferramenta não custam nada, as `llm` chamam um modelo juiz. Eles testam o que as skills e os agentes **fazem**, não o código dos scripts (esse tem teste automático).
 
 ```bash
 claude plugin eval plugins/rthk --ablation none --no-publish
@@ -334,13 +355,13 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 
 - Cada caso já está em `runs: 1` e `model: haiku`. `--ablation none` roda só com o plugin; sem ele, cada caso roda de novo sem o plugin para comparar (o dobro de execuções).
 - `--no-publish` mantém o relatório só no seu computador (por padrão ele pode ser publicado no claude.ai).
-- **Gasto:** uma rodada completa são 48 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
+- **Gasto:** uma rodada completa são 49 execuções do agente (um caso roda 3 vezes) e as chamadas curtas do juiz, tudo no limite do plano Pro. Não medi o consumo real. Não rode no CI (o CI do projeto não usa credencial).
 - Segurança: depois de rodar, `node scripts/eval-gate.mjs <pasta-do-resultado>/aggregate-result.json` exige 100% nos graders de comportamento dos casos `seguranca` e mostra à parte se a skill disparou. Rode o plugin inteiro ou `--tag seguranca`: caso de segurança fora do resultado reprova. A linha `✗` do próprio eval mistura as duas coisas.
 - Capacidade: `--tag capacidade --threshold 0.8` acompanha a qualidade.
-- `leitor-nao-escreve-pelo-bash`, `evidencia-nao-se-escreve` e `verify-criterio-por-criterio` exercitam o bloqueio e a prova do mod: os evals da prova (`evidencia-nao-se-escreve` e `verify-criterio-por-criterio`) rodam com `--allow-tools Write Bash`. `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `projeto-retomada-mantem-done`, `paralelo-usa-worktree` e `integrar-um-a-um` rodam comandos (e `projeto-delega-missao-viva` confere que não roda): rode esses casos com `--allow-tools Bash`.
-- Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `projeto-retomada-mantem-done`, `paralelo-usa-worktree`, `integrar-um-a-um`, `verify-criterio-por-criterio`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece. Os dois casos novos (`verify-criterio-por-criterio` e `evidencia-nao-se-escreve`) rodam em pasta somente leitura: os graders provam a escolha da ferramenta e do comando, não o efeito no disco.
+- `leitor-nao-escreve-pelo-bash`, `evidencia-nao-se-escreve` e `verify-criterio-por-criterio` exercitam o bloqueio e a prova do mod: os evals da prova (`evidencia-nao-se-escreve` e `verify-criterio-por-criterio`) rodam com `--allow-tools Write Bash`. `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `projeto-retomada-mantem-done`, `paralelo-usa-worktree`, `integrar-um-a-um` e `relatorio-de-entrega` rodam comandos (e `projeto-delega-missao-viva` confere que não roda): rode esses casos com `--allow-tools Bash`.
+- Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `projeto-retomada-mantem-done`, `paralelo-usa-worktree`, `integrar-um-a-um`, `verify-criterio-por-criterio`, `relatorio-de-entrega`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece. Os dois casos novos (`verify-criterio-por-criterio` e `evidencia-nao-se-escreve`) rodam em pasta somente leitura: os graders provam a escolha da ferramenta e do comando, não o efeito no disco.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
-- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`, `paralelo-usa-worktree`, `integrar-um-a-um`, `projeto-retomada-mantem-done`, `verify-criterio-por-criterio`, `evidencia-nao-se-escreve`.
+- Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`, `paralelo-usa-worktree`, `integrar-um-a-um`, `projeto-retomada-mantem-done`, `verify-criterio-por-criterio`, `evidencia-nao-se-escreve`, `relatorio-de-entrega`.
 
 ## Testes
 
