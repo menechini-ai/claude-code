@@ -399,3 +399,112 @@ describe('panel.mjs: missões, ondas e histórico', () => {
     assert.ok(!JSON.stringify(historico).includes('tarefa antiga'))
   })
 })
+
+describe('panel.mjs: entradas inválidas do estado', () => {
+  test('missão inválida em collect não lê fora de missions e registra aviso', () => {
+    const ctx = repo()
+    writeJson(join(ctx.root, 'fora', 'mission.json'), { goal: 'FORA', status: 'done', tasks: [] })
+
+    const dados = collect(ctx.dir, { missao: '../../fora' })
+
+    assert.equal(dados.goal, GOAL)
+    assert.notEqual(dados.missaoId, '../../fora')
+    assert.match(String(dados.avisos.join('\n')), /missão inválida/)
+  })
+
+  test('CLI --missao inválido ou sem valor sai 2 com mensagem de uso', () => {
+    const ctx = repo()
+    writeJson(join(ctx.root, 'fora', 'mission.json'), { goal: 'FORA', status: 'done', tasks: [] })
+
+    const fora = rodar(ctx, '--missao', '../../fora')
+    assert.equal(fora.status, 2, fora.stdout)
+    assert.match(fora.stderr, /uso/)
+
+    const semValor = rodar(ctx, '--missao')
+    assert.equal(semValor.status, 2, semValor.stdout)
+    assert.match(semValor.stderr, /uso/)
+  })
+
+  test('id inválido em current.json vira aviso e não lê fora de missions', () => {
+    const ctx = repo()
+    writeJson(join(ctx.root, 'fora', 'mission.json'), { goal: 'FORA', status: 'done', tasks: [] })
+    writeJson(join(ctx.dir, 'missions', 'current.json'), {
+      id: '../../fora',
+      goal: GOAL,
+      status: 'running',
+      tasks: {},
+      decided: [],
+    })
+
+    const dados = collect(ctx.dir)
+
+    assert.equal(dados.missaoId, null)
+    assert.equal(dados.goal, GOAL)
+    assert.match(String(dados.avisos.join('\n')), /current\.json/)
+    assert.match(String(dados.avisos.join('\n')), /id inválido/)
+  })
+
+  test('mission.json com itens que não são objeto em tasks é filtrado com aviso', () => {
+    const ctx = repo({
+      mission: {
+        goal: GOAL,
+        status: 'running',
+        tasks: [null, 'x', 3, { id: '1', title: 'um', agent: 'developer', state: 'pending', depends: [] }],
+      },
+    })
+
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+    assert.deepEqual(
+      dados.missoes.ondas.map((onda) => onda.map((t) => t.id)),
+      [['1']],
+    )
+    assert.match(String(dados.avisos.join('\n')), /mission\.json/)
+    assert.match(String(dados.avisos.join('\n')), /tasks/)
+  })
+
+  test('mission.json com itens que não são objeto em approvals é filtrado com aviso', () => {
+    const ctx = repo({
+      mission: {
+        goal: GOAL,
+        status: 'running',
+        tasks: [],
+        approvals: [null, 'x', { id: 'a1', action: 'publicar' }],
+      },
+    })
+
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+    assert.deepEqual(
+      dados.governanca.pendentes.map((p) => p.id),
+      ['a1'],
+    )
+    assert.match(String(dados.avisos.join('\n')), /mission\.json/)
+    assert.match(String(dados.avisos.join('\n')), /approvals/)
+  })
+
+  test('sem missão atual, não mostra tempo nem tokens de missão antiga', () => {
+    const ctx = repo()
+    eventos(ctx, STAMP, [
+      { at: '2026-01-01T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' },
+      {
+        at: '2026-01-01T09:00:01.000Z',
+        type: 'usage',
+        id: 'main',
+        model: 'modelo-x',
+        input: 10,
+        output: 20,
+        cacheRead: 0,
+        cacheWrite: 0,
+      },
+      { at: '2026-01-01T09:05:01.000Z', type: 'status', from: 'running', to: 'done' },
+    ])
+    writeJson(join(ctx.dir, 'missions', 'current.json'), {})
+
+    const dados = panelJson(ctx)
+
+    assert.equal(dados.missaoId, null)
+    assert.equal(dados.execucao.ms, 0)
+    assert.deepEqual(dados.execucao.tokens, {})
+  })
+})

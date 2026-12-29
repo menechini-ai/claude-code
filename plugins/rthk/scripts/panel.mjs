@@ -48,6 +48,19 @@ const lerJsonl = (file, avisos) => {
   return out
 }
 
+const MISSAO = /^\d{14}$/
+
+const ehObjeto = (valor) => valor !== null && typeof valor === 'object' && !Array.isArray(valor)
+
+const listaDeObjetos = (valor, origem, campo, avisos) => {
+  if (!Array.isArray(valor)) return []
+  const validos = valor.filter(ehObjeto)
+  if (validos.length !== valor.length) {
+    avisos.push(`${origem}: ${campo} tem itens que não são objetos e foram ignorados`)
+  }
+  return validos
+}
+
 const lerListaMissoes = (dir, idAtual, current, avisos) => {
   let nomes
   try {
@@ -90,34 +103,53 @@ const ondasDe = (tarefas) => {
 /** Lê o estado gravado de `.rethinking/` sem alterar arquivo, devolvendo os dados das seis visões. */
 export function collect(dir, { missao } = {}) {
   const avisos = []
-  const current = lerJson(join(dir, 'missions', 'current.json'), avisos, { opcional: true })
-  const idAtual = typeof current?.id === 'string' ? current.id : null
-  const missaoId = missao ?? idAtual
+  const currentFile = join(dir, 'missions', 'current.json')
+  const current = lerJson(currentFile, avisos, { opcional: true })
+  const idBruto = current?.id
+  const idAtual = typeof idBruto === 'string' && MISSAO.test(idBruto) ? idBruto : null
+  if (idBruto !== undefined && idAtual === null) avisos.push(`${currentFile}: id inválido`)
+  let missaoValida
+  if (missao !== undefined && missao !== null) {
+    if (typeof missao === 'string' && MISSAO.test(missao)) missaoValida = missao
+    else avisos.push(`missão inválida: ${JSON.stringify(missao)}`)
+  }
+  const missaoId = missaoValida ?? idAtual
 
   const candidatos = []
   const arquivoMissaoDir = missaoId ? join(dir, 'missions', missaoId, 'mission.json') : null
-  if (missao && missao !== idAtual) {
+  if (missaoValida && missaoValida !== idAtual) {
     if (arquivoMissaoDir) candidatos.push(arquivoMissaoDir)
   } else {
     candidatos.push(join(dir, 'mission.json'))
     if (arquivoMissaoDir) candidatos.push(arquivoMissaoDir)
   }
   let mission = null
+  let origemMissao = join(dir, 'mission.json')
   for (const file of candidatos) {
     if (!existsSync(file)) continue
     const lido = lerJson(file, avisos)
     if (lido) {
       mission = lido
+      origemMissao = file
       break
     }
   }
   if (!mission && current && typeof current.goal === 'string') {
     mission = { goal: current.goal, status: current.status, tasks: [] }
+    origemMissao = currentFile
+  }
+  if (ehObjeto(mission)) {
+    mission = {
+      ...mission,
+      tasks: listaDeObjetos(mission.tasks, origemMissao, 'tasks', avisos),
+      ...(mission.approvals !== undefined && {
+        approvals: listaDeObjetos(mission.approvals, origemMissao, 'approvals', avisos),
+      }),
+    }
   }
   const goal = typeof mission?.goal === 'string' ? mission.goal : typeof current?.goal === 'string' ? current.goal : ''
 
-  const estadosAtuais =
-    current && idAtual === missaoId && current.tasks && typeof current.tasks === 'object' ? current.tasks : {}
+  const estadosAtuais = current && idAtual === missaoId && ehObjeto(current.tasks) ? current.tasks : {}
   const tarefas = (Array.isArray(mission?.tasks) ? mission.tasks : []).map((t) => ({
     id: String(t.id),
     title: typeof t.title === 'string' ? t.title : '',
@@ -138,6 +170,8 @@ export function collect(dir, { missao } = {}) {
   let projetos = null
   let projeto = null
   let decisoes = []
+  let riscosProjeto = []
+  let delegacoesProjeto = []
   try {
     const p = loadProject(dir)
     if (p) {
@@ -150,8 +184,11 @@ export function collect(dir, { missao } = {}) {
           avisos.push(`${snapshotFile}: ${err.message}`)
         }
       }
+      const origemProjeto = join(dir, 'projects', p.id, 'events.jsonl')
       const contar = (o) => (Array.isArray(o.done_when) ? o.done_when.length : 0)
-      const objetivosBrutos = Array.isArray(p.objectives) ? p.objectives : []
+      const objetivosBrutos = listaDeObjetos(p.objectives, origemProjeto, 'objectives', avisos)
+      riscosProjeto = listaDeObjetos(p.risks, origemProjeto, 'risks', avisos)
+      delegacoesProjeto = listaDeObjetos(p.delegations, origemProjeto, 'delegations', avisos)
       const provados = objetivosBrutos.filter((o) => o.state === 'done').reduce((n, o) => n + contar(o), 0)
       const total = objetivosBrutos.filter((o) => o.state !== 'dropped').reduce((n, o) => n + contar(o), 0)
       const objetivos = objetivosBrutos.map((o) => ({
@@ -160,7 +197,7 @@ export function collect(dir, { missao } = {}) {
         estado: o.state,
         total: contar(o),
       }))
-      const riscos = (Array.isArray(p.risks) ? p.risks : [])
+      const riscos = riscosProjeto
         .filter((r) => r.state === 'open')
         .map((r) => ({ id: r.id, nivel: r.level, texto: r.text }))
       projetos = { id: p.id, nome: p.name, provados, total, objetivos, riscos }
@@ -293,10 +330,12 @@ export function collect(dir, { missao } = {}) {
   }
 
   let resumo = null
-  try {
-    resumo = load(dir, missaoId)[0] ?? null
-  } catch (err) {
-    avisos.push(`histórico: ${err.message}`)
+  if (missaoId) {
+    try {
+      resumo = load(dir, missaoId)[0] ?? null
+    } catch (err) {
+      avisos.push(`histórico: ${err.message}`)
+    }
   }
   const ms = resumo?.ms ?? (tempos.length ? Math.max(...tempos) - Math.min(...tempos) : 0)
   const tokens = resumo?.models ?? {}
@@ -304,10 +343,10 @@ export function collect(dir, { missao } = {}) {
   const validas = validApprovals(mission, Date.now())
   const pendentes = validas.filter((a) => !a.decision)
   const aprovacoes = validas.filter((a) => Boolean(a.decision))
-  const achados = (Array.isArray(projeto?.risks) ? projeto.risks : [])
+  const achados = riscosProjeto
     .filter((r) => r.state === 'open')
     .map((r) => ({ id: r.id, nivel: r.level, texto: r.text }))
-  const bloqueios = (Array.isArray(projeto?.delegations) ? projeto.delegations : []).map((d) => ({
+  const bloqueios = delegacoesProjeto.map((d) => ({
     id: d.id,
     estado: d.state,
     owner: d.owner,
@@ -359,10 +398,9 @@ export function collect(dir, { missao } = {}) {
     commits = saida ? saida.split('\n').filter(Boolean) : []
   }
 
-  const delegacao =
-    mission?.delegationId && Array.isArray(projeto?.delegations)
-      ? projeto.delegations.find((d) => d.id === mission.delegationId)
-      : null
+  const delegacao = mission?.delegationId
+    ? (delegacoesProjeto.find((d) => d.id === mission.delegationId) ?? null)
+    : null
 
   const dados = {
     schema: 1,
@@ -421,10 +459,20 @@ export function health(dados) {
   return { nivel: 'verde', motivos: [] }
 }
 
+const USO = 'uso: node panel.mjs [--missao <id>]\n'
+
 const main = (argv) => {
   let missao
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--missao' && argv[i + 1]) missao = argv[++i]
+    if (argv[i] === '--missao') {
+      const valor = argv[i + 1]
+      if (!valor || !MISSAO.test(valor)) {
+        process.stderr.write(USO)
+        return 2
+      }
+      missao = valor
+      i++
+    }
   }
   const dados = collect(rethinkingDir(), { missao })
   process.stdout.write(`${JSON.stringify(dados, null, 2)}\n`)
