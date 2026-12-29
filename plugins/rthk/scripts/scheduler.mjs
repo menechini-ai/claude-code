@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
+import { validApprovals } from './approval.mjs'
 import { globToRegex, specTasks } from './dispatch.mjs'
 import { normalizePath } from './opencode.mjs'
 import { rethinkingDir } from './root.mjs'
@@ -85,7 +86,7 @@ function run(dir, { spec, max }) {
   const records = readdirSync(planDir)
     .filter((f) => /^tarefa-.+\.wt\.json$/.test(f))
     .map((f) => readJson(join(planDir, f)))
-  const approved = mission.approvals?.some((a) => a.id === 'paralelo' && a.decision === 'approved')
+  const approved = validApprovals(mission).some((a) => a.id === 'paralelo' && a.decision === 'approved')
   return schedule({
     tasks,
     states: Object.fromEntries((mission.tasks ?? []).map((t) => [t.id, t.state])),
