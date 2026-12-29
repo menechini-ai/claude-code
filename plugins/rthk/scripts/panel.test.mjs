@@ -1,0 +1,400 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { collect, health } from './panel.mjs'
+
+const SCRIPT = fileURLToPath(new URL('./panel.mjs', import.meta.url))
+const PROJECT = fileURLToPath(new URL('./project.mjs', import.meta.url))
+const STAMP = '20260101090000'
+const GOAL = 'objetivo da missão'
+const dirs = []
+after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
+
+const git = (root, ...args) => {
+  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return r.stdout.trim()
+}
+
+const writeJson = (file, value) => {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify(value))
+}
+
+const repo = ({ mission = { goal: GOAL, status: 'running', tasks: [] }, current = {}, comProjeto = false } = {}) => {
+  const root = mkdtempSync(join(tmpdir(), 'rthk-panel-'))
+  dirs.push(root)
+  git(root, 'init', '-q', '-b', 'main')
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
+  git(root, 'config', 'commit.gpgsign', 'false')
+  writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
+  writeFileSync(join(root, 'app.js'), 'um\n')
+  git(root, 'add', '.')
+  git(root, 'commit', '-q', '-m', 'base')
+  const dir = join(root, '.rethinking')
+  mkdirSync(join(dir, 'plan'), { recursive: true })
+  mkdirSync(join(dir, 'missions', STAMP), { recursive: true })
+  writeJson(join(dir, 'mission.json'), mission)
+  writeJson(join(dir, 'missions', 'current.json'), {
+    id: STAMP,
+    goal: mission.goal,
+    status: mission.status,
+    tasks: {},
+    decided: [],
+    ...current,
+  })
+  const ctx = { root, dir }
+  if (comProjeto) projeto(ctx, 'init', '--nome', 'Projeto X')
+  return ctx
+}
+
+const projeto = (ctx, ...args) => {
+  const r = spawnSync(process.execPath, [PROJECT, ...args], { cwd: ctx.root, encoding: 'utf8' })
+  assert.equal(r.status, 0, `${args[0]}: ${r.stderr}`)
+  return r.stdout
+}
+
+const projetoId = (ctx) => JSON.parse(readFileSync(join(ctx.dir, 'projects', 'current.json'), 'utf8')).id
+const projetoDir = (ctx) => join(ctx.dir, 'projects', projetoId(ctx))
+
+const rodar = (ctx, ...args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ctx.root, encoding: 'utf8' })
+const panelJson = (ctx, ...args) => {
+  const r = rodar(ctx, ...args)
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout.trim())
+}
+
+const eventos = (ctx, id, lista) =>
+  writeFileSync(
+    join(ctx.dir, 'missions', id, 'events.jsonl'),
+    `${lista.map((e) => JSON.stringify(e)).join('\n')}\n`,
+  )
+
+const SPEC_PROVA = [
+  '# Spec: x',
+  '',
+  '- Status: confirmada pelo usuário',
+  '',
+  '## Critérios de aceitação',
+  '- CA1 (C1): algo',
+  '',
+  '## Provas',
+  '- CA1 [unidade]: `node --test a.test.mjs`',
+  '',
+].join('\n')
+
+const retrato = (dir) =>
+  readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name))
+    .sort()
+    .map((f) => [relative(dir, f), readFileSync(f, 'base64')])
+
+const elemento = (dados) => {
+  const verificado = health(dados)
+  assert.equal(verificado.nivel, dados.saude.nivel)
+  return dados
+}
+
+describe('panel.mjs: coleta sem alterar o estado', () => {
+  test('CA2: depois de node panel.mjs, todos os arquivos de .rethinking/ têm o mesmo conteúdo', () => {
+    const ctx = repo({ comProjeto: true })
+    projeto(ctx, 'objetivo', 'entregar', '--pronto', 'testes verdes')
+    eventos(ctx, STAMP, [
+      { at: '2026-01-01T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' },
+      { at: '2026-01-01T09:00:01.000Z', type: 'spawn', id: 'a1', agent: 'rthk:developer', task: 'tarefa 1' },
+    ])
+    const antes = retrato(ctx.dir)
+
+    const dados = panelJson(ctx)
+
+    assert.equal(dados.schema, 1)
+    assert.equal(dados.missaoId, STAMP)
+    assert.deepEqual(retrato(ctx.dir), antes)
+  })
+
+  test('CA3: sem projeto, panel.mjs sai 0, projetos é null e goal é o da missão', () => {
+    const ctx = repo()
+
+    const r = rodar(ctx)
+    const dados = JSON.parse(r.stdout.trim())
+
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(dados.projetos, null)
+    assert.equal(dados.goal, GOAL)
+    assert.equal(dados.missaoId, STAMP)
+  })
+
+  test('CA4: com project.json ilegível, panel.mjs sai 0 e avisos cita o arquivo', () => {
+    const ctx = repo({ comProjeto: true })
+    projeto(ctx, 'objetivo', 'entregar', '--pronto', 'testes verdes')
+    writeFileSync(join(projetoDir(ctx), 'project.json'), '{')
+
+    const r = rodar(ctx)
+    const dados = JSON.parse(r.stdout.trim())
+
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(String(dados.avisos.join('\n')), /project\.json/)
+    assert.equal(dados.goal, GOAL)
+  })
+
+  test('CA4: com o log do projeto ilegível, panel.mjs sai 0 e avisos cita o arquivo', () => {
+    const ctx = repo({ comProjeto: true })
+    projeto(ctx, 'objetivo', 'entregar', '--pronto', 'testes verdes')
+    writeFileSync(join(projetoDir(ctx), 'events.jsonl'), '{')
+
+    const r = rodar(ctx)
+    const dados = JSON.parse(r.stdout.trim())
+
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(String(dados.avisos.join('\n')), /events\.jsonl/)
+    assert.equal(dados.goal, GOAL)
+  })
+})
+
+describe('panel.mjs: saúde e progresso', () => {
+  test('CA5: provados soma os done_when de objetivos done; total exclui dropped', () => {
+    const ctx = repo({ comProjeto: true })
+    projeto(ctx, 'objetivo', 'aberto', '--pronto', 'a', '--pronto', 'b')
+    projeto(ctx, 'objetivo', 'fechado', '--pronto', 'c', '--pronto', 'd', '--pronto', 'e')
+    projeto(ctx, 'objetivo-estado', 'o2', 'done', '--evidencia', 'testes verdes')
+    projeto(ctx, 'objetivo', 'descartado', '--pronto', 'f')
+    projeto(ctx, 'objetivo-estado', 'o3', 'dropped')
+    projeto(ctx, 'objetivo', 'outro fechado', '--pronto', 'g')
+    projeto(ctx, 'objetivo-estado', 'o4', 'done', '--evidencia', 'ok')
+    projeto(ctx, 'risco', 'risco aberto', '--nivel', 'alto')
+    projeto(ctx, 'risco', 'risco fechado', '--nivel', 'critico')
+    projeto(ctx, 'risco-estado', 'r2', 'closed')
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+
+    assert.ok(dados.projetos, 'projetos preenchido')
+    assert.equal(dados.projetos.provados, 4)
+    assert.equal(dados.projetos.total, 6)
+    assert.ok(Array.isArray(dados.projetos.objetivos))
+    const fechado = dados.projetos.objetivos.find((o) => o.id === 'o2')
+    assert.equal(fechado?.estado, 'done')
+    assert.equal(fechado?.total, 3)
+    const risco = dados.projetos.riscos.find((r) => r.id === 'r1')
+    assert.equal(risco?.nivel, 'alto')
+    assert.equal(risco?.texto, 'risco aberto')
+  })
+
+  const causaVermelha = {
+    'missão blocked': (ctx) => {
+      writeJson(join(ctx.dir, 'mission.json'), { goal: GOAL, status: 'blocked', tasks: [] })
+      writeJson(join(ctx.dir, 'missions', 'current.json'), {
+        id: STAMP,
+        goal: GOAL,
+        status: 'blocked',
+        tasks: {},
+        decided: [],
+      })
+    },
+    'tarefa blocked': (ctx) => {
+      writeJson(join(ctx.dir, 'mission.json'), {
+        goal: GOAL,
+        status: 'running',
+        tasks: [{ id: '1', title: 'Passo 1', agent: 'developer', state: 'blocked', depends: [] }],
+      })
+    },
+    'delegação blocked': (ctx) => {
+      projeto(ctx, 'objetivo', 'entregar', '--pronto', 'testes verdes')
+      projeto(ctx, 'delegar', 'o1', '--owner', 'backend', '--resultado', 'rota', '--criterio', 'responde', '--prova', 'teste')
+      writeFileSync(
+        join(ctx.dir, 'plan', 'spec-202601010900.md'),
+        [
+          '# Spec',
+          '',
+          '- Status: confirmada pelo usuário',
+          '- Delegação: d1',
+          '',
+          '## Tarefas',
+          '- [ ] 1. Passo 1. — arquivos: src/api/pedidos.js — depende de: nada — entrega: passo',
+          '',
+        ].join('\n'),
+      )
+      projeto(ctx, 'delegacao-missao', 'd1', '--spec', '.rethinking/plan/spec-202601010900.md')
+      projeto(ctx, 'delegacao-estado', 'd1', 'blocked')
+      writeJson(join(ctx.dir, 'mission.json'), {
+        goal: GOAL,
+        status: 'running',
+        tasks: [],
+        delegationId: 'd1',
+      })
+    },
+    'evento violation': (ctx) => {
+      eventos(ctx, STAMP, [
+        { at: '2026-01-01T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' },
+        { at: '2026-01-01T09:00:01.000Z', type: 'violation', agent: 'rthk:developer', tool: 'Bash', reason: 'comando proibido' },
+      ])
+    },
+    'risco crítico aberto': (ctx) => {
+      projeto(ctx, 'init', '--nome', 'Projeto X')
+      projeto(ctx, 'risco', 'grave', '--nivel', 'critico')
+    },
+  }
+
+  for (const [caso, estragar] of Object.entries(causaVermelha)) {
+    test(`CA6: ${caso} dá saúde vermelha com motivo`, () => {
+      const ctx = repo()
+      estragar(ctx)
+
+      const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+      assert.equal(dados.saude.nivel, 'vermelha')
+      assert.ok(Array.isArray(dados.saude.motivos) && dados.saude.motivos.length > 0)
+    })
+  }
+
+  test('CA7: aprovação sem decisão dá saúde amarela', () => {
+    const ctx = repo({
+      mission: { goal: GOAL, status: 'running', tasks: [], approvals: [{ id: 'a1', action: 'publicar' }] },
+    })
+
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+    assert.equal(dados.saude.nivel, 'amarela')
+    assert.ok(dados.saude.motivos.length > 0)
+  })
+
+  test('CA7: risco alto aberto dá saúde amarela', () => {
+    const ctx = repo({ comProjeto: true })
+    projeto(ctx, 'risco', 'prazo curto', '--nivel', 'alto')
+
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+    assert.equal(dados.saude.nivel, 'amarela')
+    assert.ok(dados.saude.motivos.length > 0)
+  })
+
+  test('CA7: CA vencida dá saúde amarela', () => {
+    const ctx = repo()
+    writeFileSync(join(ctx.dir, 'plan', `spec-${STAMP}.md`), SPEC_PROVA)
+    writeFileSync(
+      join(ctx.dir, 'missions', STAMP, 'evidence.jsonl'),
+      `${JSON.stringify({
+        criterio: 'CA1',
+        tipo: 'unidade',
+        comando: 'node --test a.test.mjs',
+        resultado: 'ok',
+        snapshot: 'desatualizado',
+        quando: '2026-01-01T09:00:00.000Z',
+        origem: 'lead',
+      })}\n`,
+    )
+
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+    assert.equal(dados.missoes.criterios[0]?.id, 'CA1')
+    assert.equal(dados.missoes.criterios[0]?.estado, 'vencida')
+    assert.equal(dados.saude.nivel, 'amarela')
+    assert.ok(dados.saude.motivos.length > 0)
+  })
+
+  test('CA7: sem pendência, risco alto ou CA vencida, a saúde é verde', () => {
+    const ctx = repo()
+
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+    assert.equal(dados.saude.nivel, 'verde')
+    assert.ok(Array.isArray(dados.saude.motivos))
+  })
+})
+
+describe('panel.mjs: missões, ondas e histórico', () => {
+  const comTarefas = (tasks) =>
+    repo({
+      mission: { goal: GOAL, status: 'running', tasks },
+      current: { tasks: Object.fromEntries(tasks.map((t) => [t.id, t.state])) },
+    })
+
+  test('CA8: tarefas 1, 2 dependente de 1 e 3 livre geram ondas [1,3] e [2]', () => {
+    const ctx = comTarefas([
+      { id: '1', title: 'um', agent: 'developer', state: 'pending', depends: [] },
+      { id: '2', title: 'dois', agent: 'developer', state: 'pending', depends: ['1'] },
+      { id: '3', title: 'três', agent: 'developer', state: 'pending', depends: [] },
+    ])
+
+    const dados = element(collect(ctx.dir, { missao: STAMP }))
+
+    assert.deepEqual(
+      dados.missoes.ondas.map((onda) => onda.map((t) => t.id)),
+      [['1', '3'], ['2']],
+    )
+    assert.deepEqual(dados.missoes.ciclo, [])
+  })
+
+  test('CA8: ciclo de dependências é apontado em ciclo', () => {
+    const ctx = comTarefas([
+      { id: '1', title: 'um', agent: 'developer', state: 'pending', depends: ['2'] },
+      { id: '2', title: 'dois', agent: 'developer', state: 'pending', depends: ['1'] },
+    ])
+
+    const dados = element(collect(ctx.dir, { missao: STAMP }))
+
+    assert.ok(Array.isArray(dados.missoes.ondas))
+    const ciclo = JSON.stringify(dados.missoes.ciclo)
+    assert.match(ciclo, /"1"/)
+    assert.match(ciclo, /"2"/)
+  })
+
+  test('CA9: o histórico traz só eventos da missão atual e resultados opencode iniciados depois dela', () => {
+    const ctx = repo()
+    const ANTIGA = '20260101080000'
+    const ATUAL = '20260102090000'
+    mkdirSync(join(ctx.dir, 'missions', ANTIGA), { recursive: true })
+    writeJson(join(ctx.dir, 'missions', ANTIGA, 'mission.json'), { goal: 'antiga', status: 'done', tasks: [] })
+    writeJson(join(ctx.dir, 'missions', ATUAL, 'mission.json'), { goal: GOAL, status: 'running', tasks: [] })
+    writeJson(join(ctx.dir, 'missions', 'current.json'), {
+      id: ATUAL,
+      goal: GOAL,
+      status: 'running',
+      tasks: {},
+      decided: [],
+    })
+    eventos(ctx, ANTIGA, [
+      { at: '2026-01-01T08:00:00.000Z', type: 'mission', goal: 'antiga', status: 'running' },
+      { at: '2026-01-01T08:00:01.000Z', type: 'spawn', id: 'velho', agent: 'rthk:developer', task: 'tarefa antiga' },
+      { at: '2026-01-01T08:01:00.000Z', type: 'done', id: 'velho', agent: 'rthk:developer', status: 'completed', ms: 59000 },
+    ])
+    eventos(ctx, ATUAL, [
+      { at: '2026-01-02T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' },
+      { at: '2026-01-02T09:00:01.000Z', type: 'spawn', id: 'novo', agent: 'rthk:developer', task: 'tarefa nova' },
+      { at: '2026-01-02T09:00:02.000Z', type: 'done', id: 'novo', agent: 'rthk:developer', status: 'completed', ms: 5000 },
+    ])
+    const antigoMs = Date.parse('2026-01-01T10:00:00.000Z')
+    const novoMs = Date.parse('2026-01-02T09:05:00.000Z')
+    writeJson(join(ctx.dir, 'plan', 'tarefa-antiga.resultado.json'), {
+      id: 'antiga',
+      agent: 'developer',
+      status: 'done',
+      at: antigoMs,
+      endedAt: antigoMs + 1000,
+      ok: true,
+    })
+    writeJson(join(ctx.dir, 'plan', 'tarefa-nova.resultado.json'), {
+      id: 'nova',
+      agent: 'developer',
+      status: 'done',
+      at: novoMs,
+      endedAt: novoMs + 2000,
+      ok: true,
+    })
+
+    const dados = panelJson(ctx, '--missao', ATUAL)
+    const historico = dados.agentes.historico
+
+    assert.ok(historico.some((h) => h.id === 'novo'))
+    assert.ok(historico.some((h) => h.id === 'nova'))
+    assert.ok(!historico.some((h) => h.id === 'velho'))
+    assert.ok(!historico.some((h) => h.id === 'antiga'))
+    assert.ok(!JSON.stringify(historico).includes('tarefa antiga'))
+  })
+})
