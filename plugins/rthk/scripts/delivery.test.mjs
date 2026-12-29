@@ -133,6 +133,15 @@ describe('delivery.mjs: relatórios de entrega', () => {
     assert.ok(readFileSync(relatorioProjeto, 'utf8').trim().length > 0)
   })
 
+  test('CA17: relatorios lista a evidência de cada CA com comando, data e resultado', () => {
+    const ctx = repo()
+    relatorios(ctx.dir, { missao: STAMP })
+    const textoRelatorio = readFileSync(join(ctx.missao, 'relatorio.md'), 'utf8')
+    assert.match(textoRelatorio, /^\s+- Comando: node --test app\.test\.mjs$/m)
+    assert.match(textoRelatorio, /^\s+- Data: \d{4}-\d{2}-\d{2}T\S+$/m)
+    assert.match(textoRelatorio, /^\s+- Resultado: ok$/m)
+  })
+
   test('CA17: relatorios recusa missão com path traversal sem gravar nada', () => {
     const ctx = repo()
     const alvo = resolve(ctx.dir, 'missions', '../../fora-m17')

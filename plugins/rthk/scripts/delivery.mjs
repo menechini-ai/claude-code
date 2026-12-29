@@ -25,7 +25,17 @@ const cabecalho = (dados, linhas) => [
 
 function markdown(dados, linhasObjetivo) {
   const criterios = dados.missoes.criterios
-  const criteriosLinhas = criterios.map((c) => `- ${umaLinha(c.id)} [${umaLinha(c.estado)}] ${texto(c.texto)}`)
+  const evidencias = dados.entrega.evidencias
+  const criteriosLinhas = criterios.flatMap((c) => [
+    `- ${umaLinha(c.id)} [${umaLinha(c.estado)}] ${texto(c.texto)}`,
+    ...evidencias
+      .filter((e) => e.criterio === c.id)
+      .flatMap((e) => [
+        `  - Comando: ${texto(e.comando)}`,
+        `  - Data: ${texto(e.quando)}`,
+        `  - Resultado: ${texto(e.resultado)}`,
+      ]),
+  ])
   const naoProvados = criterios
     .filter((c) => c.estado !== 'provado')
     .map((c) => `- ${umaLinha(c.id)}: ${umaLinha(c.estado)} — ${texto(c.texto)}`)
@@ -54,6 +64,10 @@ function markdown(dados, linhasObjetivo) {
 export function relatorios(dir, { missao } = {}) {
   if (missao != null) validaMissao(missao)
   const dados = collect(dir, { missao })
+  if (missao == null) {
+    const idInvalido = dados.avisos.find((a) => String(a).endsWith(': id inválido'))
+    if (idInvalido) throw new Error(`missão inválida: ${umaLinha(idInvalido)}`)
+  }
   if (dados.missaoId) validaMissao(dados.missaoId)
   const caminhos = []
   if (dados.missaoId) {
