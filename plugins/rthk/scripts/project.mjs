@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { atomicWrite } from './atomic.mjs'
 import { checkMission, estimateCost, parseSpec } from './checklist.mjs'
+import { relatorios } from './delivery.mjs'
 import { globToRegex, specTasks } from './dispatch.mjs'
 import { withLock } from './lock.mjs'
 import { loadPolicy } from './policy.mjs'
@@ -712,6 +713,13 @@ const COMANDOS = {
         return { type: 'delegacao_estado', id, state, evidence: evidencia }
       })
       return `${id}: ${state}`
+    },
+  },
+  relatorio: {
+    options: { missao: { type: 'string' } },
+    run(dir, { missao }, args) {
+      if (args.length) throw uso('uso: relatorio [--missao <id>]')
+      return relatorios(dir, { missao }).join('\n')
     },
   },
   decisao: {
