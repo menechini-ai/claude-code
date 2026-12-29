@@ -15,6 +15,7 @@ const world = (
     listSpawns?: boolean
     exitCode?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => number
     stdout?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => string
+    processThrows?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => boolean
     toolResult?: (e: { tool?: string; command?: string }) => unknown
   } = {},
 ): World => {
@@ -60,6 +61,7 @@ const world = (
   on('turn.complete', () => ({ text: '' }))
   on('process.run', (_$: unknown, e: { argv: readonly string[]; init?: { cwd?: string; stdin?: string } }) => {
     runs.push({ argv: [...e.argv], init: e.init })
+    if (opts.processThrows?.(e.argv, e.init)) throw new Error('process failed')
     const exitCode = opts.exitCode?.(e.argv, e.init) ?? 0
     const stdout = opts.stdout?.(e.argv, e.init) ?? ''
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -536,6 +538,52 @@ test('CA10: Write ou Edit com done é recusado quando proof.mjs conferir sai com
   expect(w.toolCalls()).toBe(1)
 })
 
+test('CA9: sem projects/current.json, Write com done passa e conferir não roda', async ($, on) => {
+  const w = world(
+    on,
+    {
+      [M]: mission(),
+      [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+      [EVENTS]: '',
+    },
+    undefined,
+    { exitCode: argv => (argv.includes('conferir') ? 1 : 0) },
+  )
+  const done = mission({ status: 'done' })
+  const result = await $.tool.call({ tool: 'Write', file_path: `/proj/${M}`, content: JSON.stringify(done) } as never)
+  expect((result as { deny?: string }).deny).toBeUndefined()
+  expect(w.runs.filter(r => r.argv.includes('conferir')).length).toBe(0)
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA10: erro de process.run ao conferir done em projeto recusa', async ($, on) => {
+  const w = world(
+    on,
+    {
+      [M]: mission(),
+      [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+      [PROJETO]: { id: 'p-20261003-ab12' },
+    },
+    undefined,
+    { processThrows: argv => argv.includes('conferir') },
+  )
+  const done = mission({ status: 'done' })
+  const result = await $.tool.call({ tool: 'Write', file_path: `/proj/${M}`, content: JSON.stringify(done) } as never)
+  expect((result as { deny?: string }).deny).toBeTruthy()
+  expect(w.runs.filter(r => r.argv.includes('conferir')).length).toBe(1)
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CRITICO: Bash com isError true envia ok false ao proof.mjs registrar', async ($, on) => {
+  const w = world(on, activeMission(), undefined, {
+    toolResult: () => ({ isError: true, result: 'error', text: 'comando falhou' }),
+  })
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  const registrars = w.runs.filter(r => r.argv.includes('registrar'))
+  expect(registrars.length).toBe(1)
+  expect(JSON.parse(registrars[0]!.init?.stdin ?? '{}')).toMatchObject({ kind: 'command', command: 'node --test', ok: false })
+})
+
 test('CA12: escrita em evidence.jsonl e proof.mjs registrar são recusadas para lead e subagente', async ($, on) => {
   const w = world(on)
   const developer = JSON.parse(await spawn($, 'a'))
@@ -554,6 +602,21 @@ test('CA12: escrita em evidence.jsonl e proof.mjs registrar são recusadas para 
   expect(await call('Bash', undefined, { command: 'node plugins/rthk/scripts/proof.mjs status' })).toBe('')
   expect(await call('Bash', developer.agentId, { command: `cat ${evidence}` })).toBe('')
   expect(w.toolCalls()).toBe(2)
+})
+
+test('CA12: com o hook falhando, escrever evidence.jsonl é recusado para lead e subagente', async ($, on) => {
+  const w = world(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  w.failClock()
+  const evidence = '/proj/.rethinking/missions/20261003180000/evidence.jsonl'
+  const call = async (tool: string, agentId: string | undefined, input: Record<string, unknown>) =>
+    ((await $.tool.call({ tool, ...(agentId ? { agentId } : {}), ...input } as never)) as { deny?: string }).deny || ''
+
+  for (const agentId of [undefined, developer.agentId]) {
+    expect(await call('Write', agentId, { file_path: evidence, content: '{}' })).toBeTruthy()
+    expect(await call('Bash', agentId, { command: `echo x >> ${evidence}` })).toBeTruthy()
+  }
+  expect(w.toolCalls()).toBe(0)
 })
 
 test('CA16: recusa de despacho e de ferramenta grava violation com agent, tool e reason', async ($, on) => {
@@ -591,6 +654,27 @@ test('CA18: merge-develop é recusado sem PASS visto do pr-audit para o headSha'
   expect(await denied(7)).toBeTruthy()
   expect(await denied(8)).toBeTruthy()
   expect(await denied('')).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA18: PASS de rthk:developer não libera o merge', async ($, on) => {
+  const sha = '2222222222222222222222222222222222222222'
+  const w = world(on, { ...prAudit(11, sha) })
+  const dev = JSON.parse(await spawn($, 'implementar', 'rthk:developer'))
+  await $.turn.complete({ agentId: dev.agentId, answer: `PASS\nSHA: ${sha}\n` } as never)
+  const denied = ((await $.tool.call({ tool: 'Bash', command: mergeCmd(11) } as never)) as { deny?: string }).deny
+  expect(denied).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA18: PASS seguido de FAIL no mesmo SHA recusa o merge', async ($, on) => {
+  const sha = '3333333333333333333333333333333333333333'
+  const w = world(on, { ...prAudit(12, sha) })
+  const audit = JSON.parse(await spawn($, 'auditar', 'rthk:pr-audit'))
+  await $.turn.complete({ agentId: audit.agentId, answer: `PASS\nSHA: ${sha}\n` } as never)
+  await $.turn.complete({ agentId: audit.agentId, answer: `FAIL\nSHA: ${sha}\n` } as never)
+  const denied = ((await $.tool.call({ tool: 'Bash', command: mergeCmd(12) } as never)) as { deny?: string }).deny
+  expect(denied).toBeTruthy()
   expect(w.toolCalls()).toBe(0)
 })
 
