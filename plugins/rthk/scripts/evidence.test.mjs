@@ -30,7 +30,7 @@ const project = () => {
   }
   writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
   writeFileSync(join(root, 'app.txt'), 'um\n')
-  git(root, 'init', '-q', '-b', 'feature/x')
+  git(root, 'init', '-q', '-b', 'main')
   git(root, 'add', '.')
   git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base')
   return { root, dir: join(root, '.rethinking') }

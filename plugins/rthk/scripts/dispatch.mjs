@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { validApprovals } from './approval.mjs'
 import { atomicWrite } from './atomic.mjs'
 import { parsePerfil, parseSpec, RISCOS, riskRank } from './checklist.mjs'
 import { rethinkingDir } from './root.mjs'
@@ -117,11 +118,16 @@ const lines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean)
 const NOT_CODE = /(\.md|\.test\.[\w]+|(^|\/)registry(\.local)?\.json)$/i
 
 /** Arquivos e linhas novas desde a base (`develop`, ou HEAD), incluindo o que ainda não foi commitado. */
-const BASES = ['develop', 'origin/develop', 'main', 'origin/main', 'master', 'origin/master']
+const BASES = ['develop', 'origin/develop', 'main', 'origin/main', 'master', 'origin/master', 'origin/HEAD']
+const NO_BASE = 'sem branch base: crie ou busque develop/main (ou origin/HEAD) para comparar o diff'
 
 export function changes(cwd) {
   // Sem base, o que já foi commitado some do diff e os portões passam em silêncio.
-  const base = BASES.reduce((found, ref) => found || git(cwd, ['merge-base', 'HEAD', ref]).trim(), '') || 'HEAD'
+  // Com HEAD (ao menos um commit) e nenhuma base conhecida, avisa.
+  const head = git(cwd, ['rev-parse', '--verify', 'HEAD']).trim()
+  const resolved = BASES.reduce((found, ref) => found || git(cwd, ['merge-base', 'HEAD', ref]).trim(), '')
+  const error = head && !resolved ? NO_BASE : undefined
+  const base = resolved || 'HEAD'
   const untracked = lines(git(cwd, ['ls-files', '--others', '--exclude-standard'])).filter((f) => !f.startsWith('.rethinking/'))
   const files = union(lines(git(cwd, ['diff', '--name-only', base])), untracked)
   let added = ''
@@ -135,7 +141,7 @@ export function changes(cwd) {
       added += readFileSync(join(cwd, f), 'utf8').slice(0, 200_000)
     } catch {}
   }
-  return { files, added }
+  return { files, added, error }
 }
 
 const newest = (dir, prefix) => {
@@ -152,6 +158,7 @@ export function run(dir, { files = null, diff = false } = {}) {
   let added = ''
   if (diff) {
     const c = changes(dirname(resolve(dir)))
+    if (c.error) return { error: c.error }
     added = c.added
     const known = new Set(tasks.flatMap((t) => t.files))
     const extra = c.files.filter((f) => !known.has(f))
@@ -168,8 +175,8 @@ const WAIVER = 'dispensa-'
  * do usuário com id `dispensa-<portão>` no mission.json.
  */
 /** O último veredito do `qa` nesta missão, gravado pelo mod. */
-function qaRefused(dir, mission) {
-  const approvals = Array.isArray(mission?.approvals) ? mission.approvals : []
+function qaRefused(dir, mission, now = Date.now()) {
+  const approvals = validApprovals(mission, now)
   if (approvals.some((a) => a?.decision === 'approved' && a.id === `${WAIVER}qa`)) return []
   try {
     const { id } = JSON.parse(readFileSync(join(dir, 'missions', 'current.json'), 'utf8'))
@@ -181,20 +188,22 @@ function qaRefused(dir, mission) {
   return [`o qa julgou os testes INSUFICIENTES: corrija e despache o qa de novo, ou aprovação do usuário com id "${WAIVER}qa"`]
 }
 
-export function gateProblems(dir, mission) {
-  const verdict = qaRefused(dir, mission)
+export function gateProblems(dir, mission, now = Date.now()) {
+  const approvals = validApprovals(mission, now)
+  const verdict = qaRefused(dir, mission, now)
   const root = dirname(resolve(dir))
-  const { files, added } = changes(root)
+  const { files, added, error } = changes(root)
+  if (error) verdict.push(error)
   if (!files.length) return verdict
   const ficha = newest(join(dir, 'plan'), 'ficha')
   const p = plan({ registry: loadRegistry(dir), tasks: [{ id: 'diff', files }], added, perfil: ficha ? parsePerfil(ficha) : null })
-  const waived = new Set((Array.isArray(mission?.approvals) ? mission.approvals : []).filter((a) => a?.decision === 'approved' && String(a.id).startsWith(WAIVER)).map((a) => a.id.slice(WAIVER.length)))
+  const waived = new Set(approvals.filter((a) => a?.decision === 'approved' && String(a.id).startsWith(WAIVER)).map((a) => a.id.slice(WAIVER.length)))
   const met = {
     security: (Array.isArray(mission?.tasks) ? mission.tasks : []).some((t) => t?.agent === 'security'),
     design: newest(join(dir, 'plan'), 'design') !== null,
     docs: files.some((f) => /\.md$/i.test(f)),
     qa: (Array.isArray(mission?.tasks) ? mission.tasks : []).some((t) => t?.agent === 'qa'),
-    approval: (Array.isArray(mission?.approvals) ? mission.approvals : []).some((a) => a?.id === 'critico' && a?.decision === 'approved'),
+    approval: approvals.some((a) => a?.id === 'critico' && a?.decision === 'approved'),
   }
   const because = (gate) => p.signals.filter((s) => s.requires.includes(gate)).map((s) => s.why).join(', ')
   const how = { security: 'falta a tarefa do agente security', design: 'falta o design em plan/', docs: 'nenhum .md mudou', qa: 'falta a tarefa do agente qa', approval: 'risco crítico pede aprovação do usuário com id "critico"' }
@@ -245,6 +254,10 @@ function main(argv) {
   }
   dir ??= rethinkingDir()
   const p = run(dir, { files, diff })
+  if (p?.error) {
+    process.stderr.write(`${p.error}\n`)
+    return 1
+  }
   if (!p) {
     process.stderr.write('nada para analisar: passe --arquivos, --diff ou tenha uma spec com "arquivos:" nas tarefas\n')
     return 1

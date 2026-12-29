@@ -98,7 +98,7 @@ export const reconcile = (list: Agent[], listed: ListedAgent[], now: number): { 
 }
 
 /** The result file `scripts/opencode.mjs` writes per task (`.rethinking/plan/tarefa-<id>.resultado.json`). */
-export type OpencodeRun = { status?: string; id?: string; agent?: string; model?: string; tools?: number; at?: number; endedAt?: number; timeoutS?: number; ok?: boolean; fallback?: boolean; reason?: string; files?: string[]; text?: string }
+export type OpencodeRun = { status?: string; id?: string; agent?: string; model?: string; tools?: number; at?: number; endedAt?: number; timeoutS?: number; ok?: boolean; fallback?: boolean; reason?: string; files?: string[]; text?: string; log?: string[] }
 
 /**
  * An opencode task as a row of the tree, like a subagent. The process is not in `$.agent.list()`, so the
@@ -111,6 +111,7 @@ export const opencodeAgent = (r: OpencodeRun, now: number, title?: string): { id
   const failed = r.status === 'done' ? r.fallback === true || r.ok === false : stale
   const status = r.status === 'running' && !stale ? 'running' : failed ? 'failed' : 'completed'
   const files = (r.files ?? []).filter(f => typeof f === 'string').slice(0, 30)
+  const log = (Array.isArray(r.log) ? r.log : []).filter(l => typeof l === 'string')
   const result = status === 'failed' ? (r.reason ?? (stale ? 'o processo terminou sem gravar o resultado' : '')) : (r.text ?? '')
   return {
     id: `opencode-${r.id}`,
@@ -123,8 +124,10 @@ export const opencodeAgent = (r: OpencodeRun, now: number, title?: string): { id
       status,
       startedAt: r.at,
       ...(r.model ? { model: r.model } : {}),
-      ...(status !== 'running' ? { endedAt: r.endedAt ?? now, busy: false } : { busy: true }),
+      // A script that died wrote no end: it ended when its time ran out, not at each new read.
+      ...(status !== 'running' ? { endedAt: r.endedAt ?? (stale ? r.at + ((r.timeoutS ?? 600) + 60) * 1000 : now), busy: false } : { busy: true }),
       ...(files.length ? { files } : {}),
+      ...(log.length ? { log } : {}),
       ...(result ? { result: result.replace(/\s+/g, ' ').trim().slice(0, 300) } : {}),
       doing: status === 'running' ? 'rodando na worktree' : status === 'failed' ? 'falhou: fallback para o developer' : `terminou: ${files.length} arquivo(s)`,
     },

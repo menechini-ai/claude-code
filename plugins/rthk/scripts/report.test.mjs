@@ -36,4 +36,15 @@ describe('relatório da missão', () => {
     assert.equal(load(dir, '*').length, 2)
     assert.match(format(load(dir)[0]), /Recusa: máximo 2/)
   })
+
+  test('conta violation como recusa no resumo e no relatório', () => {
+    const s = summarize([
+      { at: '2026-01-01T00:00:00Z', type: 'mission', goal: 'g', status: 'running' },
+      { at: '2026-01-01T00:00:01Z', type: 'spawn', agent: 'rthk:developer', id: 'a1' },
+      { at: '2026-01-01T00:00:02Z', type: 'violation', agent: 'rthk:developer', tool: 'Bash', reason: 'comando proibido' },
+    ])
+    assert.equal(s.agents['rthk:developer'].denied, 1)
+    assert.deepEqual(s.denials, ['comando proibido'])
+    assert.match(format({ id: '20260101000000', ...s }), /Recusa: comando proibido/)
+  })
 })

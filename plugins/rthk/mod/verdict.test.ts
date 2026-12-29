@@ -19,3 +19,13 @@ test('done is refused over an insufficient verdict unless the user waived it', a
   expect(doneDenial(done({ approvals: [{ id: 'dispensa-qa' }] }), saved)).toContain('dispensa-qa')
   expect(doneDenial(done(), JSON.stringify({ goal: 'g', verdict: 'SUFICIENTE' }))).toBe(undefined)
 })
+
+
+test('dispensa vencida ou de outro escopo não fecha a missão', async () => {
+  const waiver = (over: Record<string, unknown>) => done({ approvals: [{ id: 'dispensa-qa', action: 'dispensar', decision: 'approved', ...over }] })
+  expect(doneDenial(waiver({ until: '2000-01-01T00:00:00.000Z' }), saved)).toContain('dispensa-qa')
+  expect(doneDenial(waiver({ scope: 'outra-missão' }), saved)).toContain('dispensa-qa')
+  expect(doneDenial(waiver({ scope: 'g' }), saved)).toBe(undefined)
+  expect(doneDenial(waiver({ until: '2999-01-01T00:00:00.000Z' }), saved)).toBe(undefined)
+  expect(doneDenial(waiver({ until: { inválida: true } }), saved)).toContain('dispensa-qa')
+})

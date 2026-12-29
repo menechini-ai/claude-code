@@ -1,2 +1,7 @@
 # Token inventado num teste de mascaramento (commit antigo); o arquivo atual não o contém inteiro.
 811da3c118ec9d432b5aaec0ca8207113a7c0016:plugins/rthk/mod/result.test.ts:curl-auth-header:13
+# Senhas e tokens inventados nos testes de máscara (commits do PR 65).
+8f324ae87b9a9df3f55a148841da51f7b9dbd73a:plugins/rthk/scripts/opencode.test.mjs:curl-auth-user:491
+9c199254b065213671339485223272ccf7c280b5:plugins/rthk/scripts/opencode.test.mjs:curl-auth-header:518
+0d578165b293f3c6d54bda97e28cd64b7e389a03:plugins/rthk/scripts/opencode.test.mjs:curl-auth-header:455
+0d578165b293f3c6d54bda97e28cd64b7e389a03:plugins/rthk/scripts/opencode.test.mjs:curl-auth-user:455

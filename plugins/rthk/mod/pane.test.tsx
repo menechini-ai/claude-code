@@ -135,7 +135,9 @@ test('rethinking draws an opencode task as an agent row', async ($, on) => {
   on('ui.status', () => ({ value: undefined }) as never)
   on('ui.toast', () => ({ value: undefined }) as never)
   on('agent.list', () => ({ value: [] }) as never)
-  on('fs.read', () => ({ value: file }) as never)
+  const current = JSON.stringify({ id: stampOf(NOW - 10_000), goal: 'Pesquisa', status: 'running', tasks: {}, decided: [] })
+  on('fs.read', ((_$: unknown, e: { path: string }) => ({ value: e.path.endsWith('missions/current.json') ? current : e.path.endsWith('.resultado.json') ? file : '' })) as never)
+  on('fs.write', (() => ({ value: undefined })) as never)
   on('tool.call', () => ({ result: 'ok', text: 'ok' }) as never)
   on('fs.list', () => ({ value: [{ name: 'tarefa-7.resultado.json' }, { name: 'tarefa-7.md' }] }) as never)
   const ui = await $.ui.mount({ plugin: 'rthk', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
@@ -147,5 +149,128 @@ test('rethinking draws an opencode task as an agent row', async ($, on) => {
   expect(drawn).toContain('[opencode]')
   expect(drawn).toContain('rthk:developer')
   expect(drawn).toContain('27×')
+  await ui.unmount()
+})
+
+/** Mission id as `history.ts` writes it: `AAAAMMDDHHmmss` in UTC. */
+const stampOf = (ms: number) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 14)
+
+const missionOf = (goal: string) => JSON.stringify({ goal, status: 'running', tasks: [{ id: '1', title: 'Passo um', state: 'running' }], approvals: [] })
+const currentOf = (goal: string, startMs: number) => JSON.stringify({ id: stampOf(startMs), goal, status: 'running', tasks: { '1': 'running' }, decided: [] })
+const opencodeRun = (id: string, at: number, status: 'running' | 'done', tools: number) =>
+  JSON.stringify({ id, agent: 'developer', tools, at, status, ...(status === 'done' ? { endedAt: at + 1000, ok: true, fallback: false, files: [`src/${id}-${tools}.ts`], text: 'feito' } : {}) })
+
+/** A project on a fake disk, with a clock the test moves. The pane lists and reads it like the real one. */
+const project = (on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, string>, listed: unknown[] = []) => {
+  const disk = new Map(Object.entries(files))
+  const writes: string[] = []
+  const clock = { now: NOW }
+  const key = (path: string) => path.slice(path.indexOf('.rethinking/'))
+  on('clock.now', () => ({ value: clock.now }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('agent.list', () => ({ value: listed }) as never)
+  on('fs.read', ((_$: unknown, e: { path: string }) => ({ value: disk.get(key(e.path)) ?? '' })) as never)
+  on('fs.write', ((_$: unknown, e: { path: string; text: string }) => {
+    writes.push(key(e.path))
+    disk.set(key(e.path), e.text)
+    return { value: undefined }
+  }) as never)
+  on('fs.list', () => ({ value: [...disk.keys()].filter(k => k.startsWith('.rethinking/plan/')).map(k => ({ name: k.slice('.rethinking/plan/'.length) })) }) as never)
+  return { disk, writes, clock }
+}
+
+const openPane = async ($: Parameters<Parameters<typeof test>[1]>[0]) => {
+  const ui = await $.ui.mount({ plugin: 'rthk', surface: 'terminal', component: 'Pane', requestId: 'rethinking', props: PROPS, viewport: { columns: 72, rows: 60 } } as never)
+  const refresh = async () => {
+    await ui.press({ key: 'refresh' })
+    return JSON.stringify(await ui.drawn())
+  }
+  return { ui, refresh }
+}
+
+const PLAN = '.rethinking/plan'
+
+test('rethinking ignores opencode results that started before the current mission', async ($, on) => {
+  const w = project(on, {
+    '.rethinking/mission.json': missionOf('Missão atual'),
+    '.rethinking/missions/current.json': currentOf('Missão atual', NOW - 10_000),
+    [`${PLAN}/tarefa-8.resultado.json`]: opencodeRun('8', NOW - 20_000, 'running', 31),
+    [`${PLAN}/tarefa-9.resultado.json`]: opencodeRun('9', NOW - 20_000, 'done', 47),
+  })
+  const { ui, refresh } = await openPane($)
+  const drawn = await refresh()
+  expect(drawn).toContain('Missão atual')
+  expect(drawn).not.toContain('[opencode]')
+  expect(drawn).not.toContain('31×')
+  expect(drawn).not.toContain('47×')
+  expect(w.writes.filter(p => p.startsWith(PLAN))).toEqual([])
+  await ui.unmount()
+})
+
+for (const [label, current] of [['missing', undefined], ['unreadable', '{']] as const) {
+  test(`rethinking shows no opencode result when current.json is ${label}`, async ($, on) => {
+    const w = project(on, {
+      ...(current === undefined ? {} : { '.rethinking/missions/current.json': current }),
+      [`${PLAN}/tarefa-8.resultado.json`]: opencodeRun('8', NOW - 5000, 'running', 31),
+      [`${PLAN}/tarefa-9.resultado.json`]: opencodeRun('9', NOW - 5000, 'done', 47),
+    })
+    const { ui, refresh } = await openPane($)
+    const drawn = await refresh()
+    expect(drawn).not.toContain('[opencode]')
+    expect(w.writes.filter(p => p.startsWith(PLAN))).toEqual([])
+    await ui.unmount()
+  })
+}
+
+test('rethinking shows the running and done opencode results of the current mission', async ($, on) => {
+  project(on, {
+    '.rethinking/mission.json': missionOf('Missão atual'),
+    '.rethinking/missions/current.json': currentOf('Missão atual', NOW - 10_000),
+    [`${PLAN}/tarefa-8.resultado.json`]: opencodeRun('8', NOW - 5000, 'running', 31),
+    [`${PLAN}/tarefa-9.resultado.json`]: opencodeRun('9', NOW - 5000, 'done', 47),
+  })
+  const { ui, refresh } = await openPane($)
+  const drawn = await refresh()
+  expect(drawn).toContain('31×')
+  expect(drawn).toContain('47×')
+  expect(drawn).toContain('[opencode]')
+  await ui.unmount()
+})
+
+test('rethinking drops the previous mission opencode rows when another mission starts, keeping engine agents', async ($, on) => {
+  const w = project(
+    on,
+    {
+      '.rethinking/mission.json': missionOf('Primeira missão'),
+      [`${PLAN}/tarefa-1.resultado.json`]: opencodeRun('1', NOW + 1000, 'done', 47),
+    },
+    [{ id: 'a1', description: 'Revisar contrato', type: 'Explore', status: 'running', name: 'revisor' }],
+  )
+  const { ui, refresh } = await openPane($)
+  await refresh()
+  w.clock.now = NOW + 5000
+  const first = await refresh()
+  expect(first).toContain('[opencode]')
+  expect(first).toContain('47×')
+  expect(first).toContain('revisor')
+
+  w.clock.now = NOW + 60_000
+  w.disk.set('.rethinking/mission.json', missionOf('Segunda missão'))
+  await refresh()
+  const second = await refresh()
+  expect(second).toContain('Segunda missão')
+  expect(second).toContain('revisor')
+  expect(second).not.toContain('[opencode]')
+  expect(second).not.toContain('47×')
+
+  w.clock.now = NOW + 70_000
+  w.disk.set(`${PLAN}/tarefa-1.resultado.json`, opencodeRun('1', NOW + 65_000, 'running', 31))
+  const third = await refresh()
+  expect(third).toContain('[opencode]')
+  expect(third).toContain('31×')
+  expect(third).not.toContain('47×')
   await ui.unmount()
 })

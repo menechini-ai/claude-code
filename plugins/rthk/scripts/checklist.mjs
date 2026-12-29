@@ -14,7 +14,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { checkEvidence, isProjectMissionDir } from './evidence.mjs'
 import { gateProblems } from './dispatch.mjs'
+import { proofProblems, parseProofs, specClosedByOther } from './proof.mjs'
 import { checkHooks, checkMissionBranch, checkPlugin, checkWorktrees } from './health.mjs'
+import { loadPolicy } from './policy.mjs'
 import { isValidated, lessonId, readLessons, searchLessons, validateLesson } from './lessons.mjs'
 import { rethinkingDir } from './root.mjs'
 
@@ -272,20 +274,31 @@ export function run(dir, { evidence = true } = {}) {
 
   const plan = join(dir, 'plan')
   const specStamp = stamps(plan, 'spec')[0]
-  const spec = specStamp ? parseSpec(readFileSync(join(plan, `spec-${specStamp}.md`), 'utf8')) : null
+  const specText = specStamp ? readFileSync(join(plan, `spec-${specStamp}.md`), 'utf8') : null
+  const spec = specText ? parseSpec(specText) : null
   const fichaStamp = stamps(plan, 'ficha')[0]
   const fichaText = fichaStamp && readFileSync(join(plan, `ficha-${fichaStamp}.md`), 'utf8')
   const perfil = fichaText ? parsePerfil(fichaText) : null
-  add('spec-ligacoes', 20, spec ? null : 'sem spec em plan/', spec ? checkSpec(spec, perfil) : null)
+  const missionFile = join(dir, 'mission.json')
+  const mission = existsSync(missionFile) ? readJson(missionFile) : null
+  const m = mission?.value
+  const hasProject = isProjectMissionDir(dir) && existsSync(join(dir, 'projects', 'current.json'))
+  let specResult = spec ? checkSpec(spec, perfil) : null
+  if (spec && hasProject && !specClosedByOther(dir, m, specText)) {
+    const provados = new Set(parseProofs(specText).map((p) => p.id))
+    const semProva = spec.cas.filter((ca) => !provados.has(ca.id)).map((ca) => `${ca.id} sem linha em ## Provas`)
+    if (semProva.length) {
+      specResult.total += semProva.length
+      specResult.problems.push(...semProva)
+    }
+  }
+  add('spec-ligacoes', 20, spec ? null : 'sem spec em plan/', specResult)
 
   add('ficha-completa', 10, fichaStamp ? null : 'sem ficha em plan/ (tarefa pequena não leva)', fichaStamp ? checkFicha(fichaText) : null)
 
   const seams = spec ? checkSeams(spec) : null
   add('costuras', 10, seams?.total ? null : 'nenhuma tarefa alimenta outra', seams?.total ? seams : null)
 
-  const missionFile = join(dir, 'mission.json')
-  const mission = existsSync(missionFile) ? readJson(missionFile) : null
-  const m = mission?.value
   let missionItem
   if (!mission) missionItem = { id: 'missao-valida', points: 15, na: 'sem mission.json' }
   else if (mission.error) missionItem = { id: 'missao-valida', points: 15, total: 1, problems: [`mission.json não é JSON válido: ${mission.error}`] }
@@ -298,7 +311,7 @@ export function run(dir, { evidence = true } = {}) {
 
   // Os sinais do diff valem mais que o risco que a própria missão declarou.
   if (m?.status === 'done' && isProjectMissionDir(dir)) {
-    const problems = gateProblems(dir, m)
+    const problems = [...gateProblems(dir, m), ...(hasProject ? proofProblems(dir, m) : [])]
     missionItem.total += 1 + problems.length
     missionItem.problems.push(...problems)
   }
@@ -335,7 +348,7 @@ export function run(dir, { evidence = true } = {}) {
  * Missão `docs` ou `prompt` não tem fase vermelha. O teto soma a folga das 2 voltas de correção, cada uma com
  * developer, tester, reviewer e os portões que o risco chama.
  */
-export function estimateCost(spec, perfil = null) {
+export function estimateCost(spec, perfil = null, tetoMax = Infinity) {
   const tasks = spec.tasks.length
   const red = ['docs', 'prompt'].includes(perfil?.tipo) ? 0 : tasks
   const rank = riskRank(perfil?.risco)
@@ -343,7 +356,7 @@ export function estimateCost(spec, perfil = null) {
   const sonnet = 1 + tasks + red + 1 + gates
   const haiku = red + 1
   const total = sonnet + haiku
-  const teto = total + CORRECTION_ROUNDS * (3 + gates)
+  const teto = Math.min(total + CORRECTION_ROUNDS * (3 + gates), tetoMax)
   // O aviso olha o tamanho da missão, como antes: a fase vermelha do developer não a torna maior.
   const aviso = total - red > 8 ? ' Passa de 8 despachos sem contar os testes vermelhos: recomende dividir a missão.' : ''
   return { total, sonnet, haiku, teto, linha: `Despachos previstos: ${total} (${sonnet} Sonnet, ${haiku} Haiku); teto: ${teto}; em paralelo: até 2; voltas de correção: até ${CORRECTION_ROUNDS}.${aviso}` }
@@ -477,7 +490,14 @@ function main(argv) {
     }
     const fichaStamp = stamps(join(dir, 'plan'), 'ficha')[0]
     const perfil = fichaStamp ? parsePerfil(readFileSync(join(dir, 'plan', `ficha-${fichaStamp}.md`), 'utf8')) : null
-    const cost = estimateCost(parseSpec(readFileSync(join(dir, 'plan', `spec-${specStamp}.md`), 'utf8')), perfil)
+    const mission = readJson(join(dir, 'mission.json')).value
+    let tetoMax = Infinity
+    if (typeof mission?.delegationId === 'string' && mission.delegationId) {
+      const policy = loadPolicy(dir)
+      for (const aviso of policy.avisos) process.stderr.write(`rthk: ${aviso}\n`)
+      if (policy.dispatchesDeclarado) tetoMax = policy.dispatches
+    }
+    const cost = estimateCost(parseSpec(readFileSync(join(dir, 'plan', `spec-${specStamp}.md`), 'utf8')), perfil, tetoMax)
     process.stdout.write(`${json ? JSON.stringify(cost, null, 2) : cost.linha}\n`)
     try {
       if (!saveBudget(dir, cost)) process.stderr.write('teto não salvo: sem mission.json com objetivo. O mod não vai cobrar o orçamento.\n')

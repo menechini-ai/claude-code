@@ -22,6 +22,14 @@
     "product": {"skill": "lens-product", "paths": []},
     "release": {"skill": "lens-release", "paths": []}
   },
+  "owners": {
+    "backend": {"agents": ["architect", "developer"], "lenses": ["backend", "data"], "skills": [], "writes": true, "verification": ["test", "review"]},
+    "frontend": {"agents": ["architect", "developer"], "lenses": ["frontend", "ux"], "skills": [], "writes": true, "verification": ["test", "review"]},
+    "quality": {"agents": ["tester", "qa", "reviewer"], "lenses": [], "skills": ["verification-planning"], "writes": false, "verification": ["test", "review"]},
+    "security": {"agents": ["security"], "lenses": [], "skills": ["security-review"], "writes": false, "verification": ["review"]},
+    "research": {"agents": ["search"], "lenses": ["product"], "skills": [], "writes": false, "verification": ["review"]},
+    "infrastructure": {"agents": ["architect", "developer"], "lenses": ["infra", "sre", "cloud"], "skills": [], "writes": true, "verification": ["test", "review"]}
+  },
   "signals": {
     "auth": {"paths": ["**/auth/**", "**/*auth*.*", "**/*session*.*", "**/*token*.*"], "diff": ["password", "\\bjwt\\b", "oauth", "\\brole\\s*[!=]==?", "\\bis_?admin\\b", "\\bpermissions?\\b\\s*[.\\[(=]"], "requires": ["security"], "risk": "alto"},
     "secrets": {"paths": [], "diff": ["\\bapi_?key\\b", "\\bsecret_?key\\b", "\\b(client|access)_?(secret|token)\\b", "process\\.env\\.\\w*(KEY|SECRET|TOKEN)"], "requires": ["security"], "risk": "alto"},

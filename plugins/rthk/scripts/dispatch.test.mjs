@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -96,10 +96,18 @@ describe('entradas', () => {
     assert.equal(run(mkdtempSync(join(tmpdir(), 'rthk-vazio-'))), null)
   })
 
+  test('CLI sem spec e sem --arquivos falha com "nada para analisar"', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rthk-cli-vazio-'))
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, 'dispatch.mjs'), dir], { encoding: 'utf8' })
+    assert.equal(r.status, 1)
+    assert.match(r.stderr, /nada para analisar/)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   test('--diff acrescenta o que mudou e lê o texto novo, sem contar markdown e teste', () => {
     const root = mkdtempSync(join(tmpdir(), 'rthk-diff-'))
     const g = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
-    g('init', '-q')
+    g('init', '-qb', 'main')
     g('commit', '-q', '--allow-empty', '-m', 'base')
     writeFileSync(join(root, 'run.js'), "import { execFileSync } from 'node:child_process'\n")
     writeFileSync(join(root, 'notas.md'), 'password\n')
@@ -115,7 +123,7 @@ describe('portões exigidos pelos sinais', () => {
   const project = (mission) => {
     const root = mkdtempSync(join(tmpdir(), 'rthk-gate-'))
     const g = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
-    g('init', '-q')
+    g('init', '-qb', 'main')
     writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
     g('add', '-A')
     g('commit', '-q', '-m', 'base')
@@ -150,6 +158,51 @@ describe('portões exigidos pelos sinais', () => {
   })
 })
 
+describe('validade das dispensas nos portões', () => {
+  const project = (approvals) => {
+    const root = mkdtempSync(join(tmpdir(), 'rthk-dispensa-'))
+    const g = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    g('init', '-qb', 'main')
+    writeFileSync(join(root, '.gitignore'), '.rethinking/\n')
+    g('add', '-A')
+    g('commit', '-q', '-m', 'base')
+    mkdirSync(join(root, '.rethinking', 'plan'), { recursive: true })
+    writeFileSync(join(root, 'login.js'), 'const password = input\n')
+    const mission = {
+      goal: 'g',
+      status: 'done',
+      result: 'ok',
+      tasks: [{ id: '1', title: 't', agent: 'developer', state: 'done' }],
+      approvals,
+      requests: [{ pedido: 'p', onde: 'a:1' }],
+    }
+    return { dir: join(root, '.rethinking'), mission }
+  }
+  const waived = (over = {}) => [
+    { id: 'dispensa-qa', action: 'a', decision: 'approved' },
+    { id: 'dispensa-security', action: 'a', decision: 'approved', ...over },
+  ]
+
+  test('T1: dispensa com until vencido não libera o portão', () => {
+    const { dir, mission } = project(waived({ until: '2020-01-01T00:00:00.000Z' }))
+    assert.match(gateProblems(dir, mission).join('\n'), /portão security exigido/)
+  })
+
+  test('T1: dispensa com scope de outra missão não libera o portão', () => {
+    const { dir, mission } = project(waived({ scope: 'outra-missao' }))
+    assert.match(gateProblems(dir, mission).join('\n'), /portão security exigido/)
+  })
+
+  test('T1/CA14: dispensa com until futuro e scope igual ao goal ou delegationId libera o portão', () => {
+    const until = '2999-01-01T00:00:00.000Z'
+    const porGoal = project(waived({ until, scope: 'g' }))
+    assert.deepEqual(gateProblems(porGoal.dir, porGoal.mission), [])
+
+    const porDelegacao = project(waived({ until, scope: 'd1' }))
+    assert.deepEqual(gateProblems(porDelegacao.dir, { ...porDelegacao.mission, delegationId: 'd1' }), [])
+  })
+})
+
 describe('níveis de risco', () => {
   test('médio chama o qa; crítico pede aprovação e não tem dispensa', () => {
     assert.deepEqual(agents(of(['a.js'], { perfil: { risco: 'medio' } })), ['qa'])
@@ -174,6 +227,48 @@ describe('base da comparação', () => {
     git('commit', '-qm', 'auth')
     assert.deepEqual(changes(d).files, ['src/auth/login.js'])
     assert.ok(gateProblems(join(d, '.rethinking'), { tasks: [] }).some((p) => p.includes('portão security')))
+    rmSync(d, { recursive: true, force: true })
+  })
+
+  test('sem branch base conhecida, changes, portões e CLI falham com o motivo', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-sem-base-'))
+    const git = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    git('init', '-qb', 'trunk')
+    git('commit', '-qm', 'base', '--allow-empty')
+    git('switch', '-c', 'feature/x')
+    mkdirSync(join(d, 'src', 'auth'), { recursive: true })
+    writeFileSync(join(d, 'src', 'auth', 'login.js'), 'export const a = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'auth')
+    assert.match(changes(d).error ?? '', /sem branch base/)
+    assert.ok(gateProblems(join(d, '.rethinking'), { tasks: [], approvals: [] }).some((p) => p.includes('sem branch base')))
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, 'dispatch.mjs'), join(d, '.rethinking'), '--diff'], { encoding: 'utf8' })
+    assert.equal(r.status, 1)
+    rmSync(d, { recursive: true, force: true })
+  })
+
+  test('só com origin/HEAD apontando para outro nome, compara com ele', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-origin-head-'))
+    const git = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    git('init', '-qb', 'feature/x')
+    git('commit', '-qm', 'base', '--allow-empty')
+    git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+    writeFileSync(join(d, 'novo.js'), 'export const a = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'novo')
+    const c = changes(d)
+    assert.equal(c.error, undefined)
+    assert.deepEqual(c.files, ['novo.js'])
+    rmSync(d, { recursive: true, force: true })
+  })
+
+  test('com um único commit e sem branch base, changes avisa', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-um-commit-'))
+    const git = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' })
+    git('init', '-qb', 'trunk')
+    git('commit', '-qm', 'unico', '--allow-empty')
+    assert.match(changes(d).error ?? '', /sem branch base/)
     rmSync(d, { recursive: true, force: true })
   })
 })

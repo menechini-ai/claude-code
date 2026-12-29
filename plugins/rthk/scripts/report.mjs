@@ -38,7 +38,7 @@ export function summarize(events) {
       row(e.agent).spawns++
       if (e.task) row(e.agent).tasks.push(e.task)
     }
-    else if (e.type === 'deny') row(e.agent).denied++
+    else if (e.type === 'deny' || e.type === 'violation') row(e.agent).denied++
     else if (e.type === 'done') {
       row(e.agent).ms += e.ms ?? 0
       if (e.status !== 'completed') row(e.agent).failed++
@@ -57,7 +57,7 @@ export function summarize(events) {
     ms: at.length ? Math.max(...at) - Math.min(...at) : 0,
     agents,
     models,
-    denials: events.filter((e) => e.type === 'deny').map((e) => e.reason),
+    denials: events.filter((e) => e.type === 'deny' || e.type === 'violation').map((e) => e.reason),
     approvals: events.filter((e) => e.type === 'approval').map((e) => `${e.approval}: ${e.decision}`),
     failedCommands: events.filter((e) => e.type === 'command' && !e.ok).map((e) => e.command),
   }

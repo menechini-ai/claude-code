@@ -16,11 +16,12 @@
 //   passa a tarefa ao rthk:developer.
 //   exit 2: uso errado.
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
+import { globToRegex } from './dispatch.mjs'
 import { AGENT_PREFIX, DEFAULT_AGENT, installAgents, listAgents } from './opencode-agents.mjs'
 
 export { atomicWrite }
@@ -36,12 +37,41 @@ export const PREAMBLE = [
 ].join('\n')
 
 const RATE = /\b429\b|rate.?limit|too many requests|quota|overloaded|usage limit|insufficient_quota|capacity/i
+const AGENT_NOT_FOUND = /Agent not found/i
+const DICA_AGENTE = 'use um id novo'
+
+const safeLine = (line) =>
+  String(line)
+    .slice(0, 2000)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/]+@/gi, '$1***@')
+    .replace(/(\bcookie\s*:\s*)[^"'\n]+/gi, '$1***')
+    .replace(/(\b(?:proxy-)?authorization\s*:\s*)[^"'\n]+/gi, '$1***')
+    .replace(/(^|\s)((?:-u|--user)(?:\s+|=))[^\s:@]+:[^\s]+/gi, '$1$2***')
+    .replace(/(^|\s)-u[^\s:@]+:[^\s]+/gi, '$1-u***')
+    .replace(/(\bmysql\b[^\n;|&]*?\s-p)[^\s]+/gi, '$1***')
+    .replace(/([A-Za-z0-9_.-]{0,64}(?:secret|token|password|passwd|pass|pwd|key|authorization)[A-Za-z0-9_.-]{0,64}\s*["']?\s*[=:]\s*)(["'])[^"']*\s[^"']*\2/gi, '$1***')
+    .replace(/([A-Za-z0-9_.-]{0,64}(?:secret|token|password|passwd|pass|pwd|key|authorization)[A-Za-z0-9_.-]{0,64}\s*["']?\s*[=:]\s*)(?:(?:bearer|basic)\s+)?["']?[^\s"']+/gi, '$1***')
+    .replace(/((?:^|\s)--?[A-Za-z0-9_-]*(?:password|passwd|token|secret|api[_-]?key|key)[ \t]+)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, '$1***')
+    .replace(/\b(?:bearer|basic)\s+[^\s"']+/gi, '***')
+    .replace(/\b(?:github_pat_|gh[pousr]_|sk-|AKIA)[A-Za-z0-9_-]{12,}/g, '***')
+    .slice(0, 120)
+
+function toolLine(ev) {
+  const part = ev?.part
+  const tool = part?.tool ?? ev?.tool
+  if (typeof tool !== 'string' || !tool) return ''
+  const input = part?.state?.input ?? part?.input ?? ev?.input
+  const campo = (keys) => (input && typeof input === 'object' && keys.map((k) => input[k]).find((v) => typeof v === 'string' && v.trim())) || ''
+  const alvo = campo(['command', 'cmd']) || campo(['path', 'filePath', 'file_path', 'file'])
+  return safeLine(alvo ? `${tool} ${alvo}` : tool)
+}
 
 /** Lê a saída `--format json` do opencode (um evento por linha) e diz se deu certo. */
 export function classify({ code, stdout, stderr, timedOut = false, spawnError = null }) {
-  if (spawnError) return { ok: false, fallback: true, reason: spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`, text: '' }
-  if (timedOut) return { ok: false, fallback: true, reason: 'timeout', text: '' }
   const texts = []
+  const logs = []
   let tools = 0
   let eventError = ''
   for (const line of stdout.split('\n')) {
@@ -52,20 +82,39 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
       continue
     }
     if (ev?.type === 'text' && typeof ev.part?.text === 'string') texts.push(ev.part.text)
-    if (ev?.type === 'tool_use') tools++
+    if (ev?.type === 'tool_use') {
+      tools++
+      const registro = toolLine(ev)
+      if (registro) logs.push(registro)
+    }
     if (ev?.type === 'error') eventError = JSON.stringify(ev.error ?? ev).slice(0, 300)
   }
+  const log = logs.slice(-30)
   const text = texts.join('\n').trim()
   const noise = `${eventError}\n${stderr}`
-  if (eventError) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`, text }
+  const dica = (reason) =>
+    AGENT_NOT_FOUND.test([reason, eventError, stderr, text].join('\n')) && !reason.includes(DICA_AGENTE) ? `${reason} (${DICA_AGENTE})` : reason
+  if (spawnError) return { ok: false, fallback: true, reason: dica(spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`), text: '', log }
+  if (timedOut) return { ok: false, fallback: true, reason: dica('timeout'), text: '', log }
+  if (eventError) return { ok: false, fallback: true, reason: dica(RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`), text, log }
   if (code !== 0) {
     const tail = stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)
-    return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${tail}` : `saiu com código ${code}: ${tail}`, text }
+    return { ok: false, fallback: true, reason: dica(RATE.test(noise) ? `429/limite: ${tail}` : `saiu com código ${code}: ${tail}`), text, log }
   }
-  if (!text) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia', text }
+  if (!text) return { ok: false, fallback: true, reason: dica(RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia'), text, log }
   // Um 429 que o opencode relata como texto normal de resposta.
-  if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: `429/limite: ${text}`, text }
-  return { ok: true, fallback: false, reason: '', text, tools }
+  if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: dica(`429/limite: ${text}`), text, log }
+  if (tools === 0) return { ok: false, fallback: true, reason: dica('resposta sem uso de ferramenta'), text, log }
+  return { ok: true, fallback: false, reason: '', text, tools, ...(log.length ? { log } : {}) }
+}
+
+/** Mata o grupo de processos do filho (detached), caindo para o filho se o grupo não existir. */
+function killTree(child, sig) {
+  try {
+    process.kill(-child.pid, sig)
+  } catch {
+    try { child.kill(sig) } catch {}
+  }
 }
 
 export function runOpencode({ prompt, model, agent, timeoutS = DEFAULT_TIMEOUT_S, cwd = process.cwd(), bin = 'opencode' }) {
@@ -74,22 +123,31 @@ export function runOpencode({ prompt, model, agent, timeoutS = DEFAULT_TIMEOUT_S
     let stdout = ''
     let stderr = ''
     let timedOut = false
-    const child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    let killTimer
+    const child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     children.add(child)
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill('SIGTERM')
+      killTree(child, 'SIGTERM')
+      killTimer = setTimeout(() => {
+        killTree(child, 'SIGKILL')
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }, 2000)
     }, timeoutS * 1000)
     child.stdout.on('data', (d) => (stdout += d))
     child.stderr.on('data', (d) => (stderr += d))
     child.on('error', (spawnError) => {
       children.delete(child)
       clearTimeout(timer)
+      clearTimeout(killTimer)
       resolve(classify({ code: 1, stdout, stderr, spawnError }))
     })
     child.on('close', (code) => {
       children.delete(child)
       clearTimeout(timer)
+      clearTimeout(killTimer)
+      if (timedOut) killTree(child, 'SIGKILL')
       resolve(classify({ code: code ?? 1, stdout, stderr, timedOut }))
     })
   })
@@ -102,6 +160,15 @@ export const safeId = (id) => typeof id === 'string' && /^[A-Za-z0-9][\w.-]{0,63
 const paths = (root, id) => ({ wt: join(root, '.rethinking', 'wt', id), branch: `rthk/tarefa-${id}`, patch: join(root, '.rethinking', 'plan', `tarefa-${id}.patch`) })
 
 const resultFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.resultado.json`)
+const recordFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.wt.json`)
+
+function readRecord(root, id) {
+  try {
+    return JSON.parse(readFileSync(recordFile(root, id), 'utf8'))
+  } catch {
+    return null
+  }
+}
 const alive = (pid) => {
   try {
     process.kill(pid, 0)
@@ -125,51 +192,160 @@ export function readStatus(root, id) {
   return r
 }
 
+/** Remove a worktree e a branch da tarefa. Não lança: devolve o que sobrou no estado final. */
 export function removeWorktree(root, id) {
   const { wt, branch } = paths(root, id)
-  try { git(root, ['worktree', 'remove', '--force', wt]) } catch {}
-  rmSync(wt, { recursive: true, force: true })
-  try { git(root, ['worktree', 'prune']) } catch {}
-  try { git(root, ['branch', '-D', branch]) } catch {}
+  const tentar = (fn) => { try { return fn() } catch {} }
+  const travada = () => tentar(() => git(root, ['worktree', 'list', '--porcelain']).split('\n\n').some((b) => b.split('\n')[0].endsWith(`/.rethinking/wt/${id}`) && /^locked/m.test(b)))
+  // Travada: o `remove --force` falha e a pasta fica, para aparecer na sobra.
+  tentar(() => git(root, ['worktree', 'remove', '--force', wt]))
+  if (!travada()) tentar(() => rmSync(wt, { recursive: true, force: true }))
+  tentar(() => git(root, ['worktree', 'prune']))
+  tentar(() => git(root, ['branch', '-D', branch]))
+  const leftovers = [
+    ...(existsSync(wt) ? [wt] : []),
+    ...(tentar(() => git(root, ['branch', '--list', branch]).trim()) ? [branch] : []),
+  ]
+  return { ok: leftovers.length === 0, leftovers }
+}
+
+const sobrou = (leftovers) => `sobrou: ${leftovers.join(', ')}`
+/** Remove a worktree e, se algo ficar, anexa a sobra ao `reason`. */
+function limparComMotivo(root, id, reason) {
+  const { leftovers } = cleanTask(root, id)
+  return leftovers.length ? `${reason} (${sobrou(leftovers)})` : reason
 }
 
 /** Worktree numa branch descartável, já com o que está sem commit na árvore principal (testes e tarefas anteriores). */
-export function createWorktree(root, id) {
-  const { wt, branch } = paths(root, id)
-  removeWorktree(root, id)
+export function createWorktree(root, id, meta = {}) {
+  const { wt, branch, patch } = paths(root, id)
+  if (existsSync(wt)) throw new Error(`worktree da tarefa ${id} já existe`)
+  if (git(root, ['branch', '--list', branch]).trim()) throw new Error(`branch ${branch} já existe`)
+  if (existsSync(patch)) throw new Error(`patch da tarefa ${id} já existe`)
+  if (existsSync(recordFile(root, id))) throw new Error(`registro da tarefa ${id} já existe`)
   git(root, ['worktree', 'add', '-b', branch, wt, 'HEAD'])
   const dirty = git(root, ['diff', 'HEAD', '--binary'])
   if (dirty) git(wt, ['apply', '--binary', '-'], dirty)
   for (const f of git(root, ['ls-files', '-o', '--exclude-standard', '-z']).split('\0').filter((f) => f && !f.startsWith('.rethinking/'))) {
+    const src = join(root, f)
+    let st
+    try {
+      st = statSync(src)
+    } catch {
+      continue
+    }
+    if (!st.isFile()) continue
     mkdirSync(dirname(join(wt, f)), { recursive: true })
-    copyFileSync(join(root, f), join(wt, f))
+    copyFileSync(src, join(wt, f))
   }
   git(wt, ['add', '-A'])
   git(wt, [...GIT_ID, 'commit', '--allow-empty', '-q', '-m', 'rthk: base da tarefa'])
+  const base = git(wt, ['rev-parse', 'HEAD']).trim()
+  const origem = meta.branch ?? git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()
+  const record = { id, goal: meta.goal ?? '', files: meta.files ?? [], base, branch: origem, at: Date.now() }
+  atomicWrite(recordFile(root, id), `${JSON.stringify(record, null, 2)}\n`)
   return wt
 }
 
 /** O que o opencode mudou na worktree, em relação à base: grava o patch e lista os arquivos. */
 export function collect(root, id) {
   const { wt, patch } = paths(root, id)
+  const base = readRecord(root, id)?.base ?? 'HEAD'
   git(wt, ['add', '-A', '--', '.', `:(exclude).opencode/agents/${AGENT_PREFIX}*`])
-  const files = git(wt, ['diff', '--cached', '--name-only', 'HEAD']).split('\n').filter(Boolean)
-  atomicWrite(patch, git(wt, ['diff', '--cached', '--binary', 'HEAD']))
+  const files = git(wt, ['diff', '--cached', '--no-renames', '--name-only', base]).split('\n').filter(Boolean)
+  atomicWrite(patch, git(wt, ['diff', '--cached', '--no-renames', '--binary', base]))
   return { files, patch }
 }
 
-export function applyTask(root, id) {
+// No início da linha: marcador de lista e negrito opcionais, "arquivos" ou "arquivos permitidos" e dois-pontos.
+const FILES_LINE = /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?arquivos(?:[ \t]+permitidos)?(?:\*\*)?:(?:\*\*)?(.*)$/im
+// `**` de negrito em volta da entrada; o de glob (`src/**`, `**/a.js`) fica.
+const BOLD = /^\*\*(?=[^/*])|(?<=[^/*])\*\*$/g
+
+/** Caminho comparável: barras normais, sem `./` inicial, sem `//` nem `\`. */
+export const normalizePath = (p) =>
+  String(p)
+    .replace(/\\/g, '/')
+    .replace(/\/{2,}/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\/\.\//g, '/')
+
+/** Arquivos da linha `arquivos:` da tarefa. Sem a linha, null; linha vazia, []. */
+export function allowedFiles(text) {
+  const line = FILES_LINE.exec(text)
+  if (!line) return null
+  return line[1].split(',').map((f) => normalizePath(f.replaceAll('`', '').trim().replace(BOLD, ''))).filter(Boolean)
+}
+
+/** Os arquivos fora da lista. Só entrada com `*` é glob; as outras exigem o caminho exato. */
+export function outsideAllowed(files, allowed) {
+  const matches = allowed.map((a) => {
+    if (!a.includes('*')) return (f) => f === a
+    const re = globToRegex(a)
+    return (f) => re.test(f)
+  })
+  return files.filter((f) => !matches.some((match) => match(f)))
+}
+
+/** Arquivos que o patch toca. O patch sai sem renames, então cada registro traz um caminho só. */
+const patchFiles = (root, patch) => git(root, ['apply', '--numstat', '-z', patch]).split('\0').filter(Boolean).map((r) => r.split('\t').slice(2).join('\t'))
+
+/** Confere e aplica o patch da tarefa na árvore principal, sem limpar worktree nem registro. */
+export function applyPatch(root, id, { allowed } = {}) {
   const { patch } = paths(root, id)
   if (!existsSync(patch)) return { ok: false, reason: `sem patch da tarefa ${id}` }
+  if (allowed === undefined) {
+    const task = join(root, '.rethinking', 'plan', `tarefa-${id}.md`)
+    allowed = existsSync(task) ? allowedFiles(readFileSync(task, 'utf8')) : null
+  }
+  let files
   try {
+    files = patchFiles(root, patch)
+    const fora = allowed ? outsideAllowed(files, allowed) : []
+    if (fora.length) return { ok: false, reason: `fora dos arquivos permitidos: ${fora.join(', ')}`, fora }
     git(root, ['apply', '--check', '--binary', patch])
     git(root, ['apply', '--binary', patch])
   } catch (e) {
     return { ok: false, reason: `o patch não aplica na árvore principal: ${String(e.stderr ?? e.message).trim().slice(0, 300)}` }
   }
-  removeWorktree(root, id)
+  return { ok: true, reason: '', files, allowed: allowed !== null }
+}
+
+/** Move o patch da tarefa para plan/arquivo, com sufixo de data se já existir. */
+function archivePatch(root, id) {
+  const { patch } = paths(root, id)
+  if (!existsSync(patch)) return null
+  const dir = join(root, '.rethinking', 'plan', 'arquivo')
+  mkdirSync(dir, { recursive: true })
+  let dest = join(dir, `tarefa-${id}.patch`)
+  if (existsSync(dest)) {
+    const d = new Date()
+    const p = (n) => String(n).padStart(2, '0')
+    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+    dest = join(dir, `tarefa-${id}-${stamp}.patch`)
+    for (let i = 1; existsSync(dest); i++) dest = join(dir, `tarefa-${id}-${stamp}-${i}.patch`)
+  }
+  renameSync(patch, dest)
+  return dest
+}
+
+/** Remove worktree, branch, patch e registro da tarefa. Não lança: devolve sobras. */
+export function cleanTask(root, id) {
+  const { patch } = paths(root, id)
   rmSync(patch, { force: true })
-  return { ok: true, reason: '' }
+  rmSync(recordFile(root, id), { force: true })
+  return removeWorktree(root, id)
+}
+
+export function applyTask(root, id) {
+  const r = applyPatch(root, id)
+  if (!r.ok) return r
+  const { leftovers } = cleanTask(root, id)
+  const avisos = [
+    ...(r.allowed ? [] : ['sem linha arquivos: na tarefa, o patch não foi conferido']),
+    ...(leftovers.length ? [sobrou(leftovers)] : []),
+  ]
+  return { ok: true, reason: '', ...(avisos.length ? { aviso: avisos.join('; ') } : {}) }
 }
 
 /** Agente da tarefa: --agent, ou a linha `agente: <nome>` do arquivo, ou developer. Nome fora de agents/ vira developer. */
@@ -178,32 +354,37 @@ export function pickAgent(text, flag) {
   return listAgents().includes(name) ? name : DEFAULT_AGENT
 }
 
+const missionGoal = (root) => {
+  try {
+    return JSON.parse(readFileSync(join(root, '.rethinking', 'mission.json'), 'utf8')).goal ?? ''
+  } catch {
+    return ''
+  }
+}
+
 export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode' }) {
+  const task = readFileSync(file, 'utf8')
   let wt
   try {
-    wt = createWorktree(root, id)
+    wt = createWorktree(root, id, { goal: missionGoal(root), files: allowedFiles(task) ?? [] })
   } catch (e) {
-    return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id }
+    return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id, log: [] }
   }
-  const task = readFileSync(file, 'utf8')
   let name
   try {
     name = pickAgent(task, agent)
     installAgents(wt)
   } catch (e) {
-    removeWorktree(root, id)
-    return { ok: false, fallback: true, reason: `não consegui instalar os agentes: ${e.message}`, text: '', id }
+    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui instalar os agentes: ${e.message}`), text: '', id, log: [] }
   }
   const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${task}`, model, agent: `${AGENT_PREFIX}${name}`, timeoutS, cwd: wt, bin })
   if (r.fallback) {
-    removeWorktree(root, id)
-    return { ...r, id }
+    return { ...r, reason: limparComMotivo(root, id, r.reason), id }
   }
   try {
     return { ...r, id, agent: name, ...collect(root, id) }
   } catch (e) {
-    removeWorktree(root, id)
-    return { ok: false, fallback: true, reason: `não consegui coletar o diff: ${e.message}`, text: r.text, id }
+    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui coletar o diff: ${e.message}`), text: r.text, id, log: r.log ?? [] }
   }
 }
 
@@ -216,10 +397,15 @@ async function main(argv) {
     const id = opt(mode)
     if (!safeId(id)) return usage()
     if (mode === '--discard') {
-      removeWorktree(root, id)
-      rmSync(paths(root, id).patch, { force: true })
-      rmSync(resultFile(root, id), { force: true })
-      out({ ok: true, id })
+      const { leftovers } = removeWorktree(root, id)
+      if (leftovers.length) {
+        out({ ok: false, id, reason: sobrou(leftovers), leftovers })
+      } else {
+        archivePatch(root, id)
+        rmSync(resultFile(root, id), { force: true })
+        rmSync(recordFile(root, id), { force: true })
+        out({ ok: true, id })
+      }
     } else {
       const r = applyTask(root, id)
       if (r.ok) rmSync(resultFile(root, id), { force: true })
@@ -247,9 +433,9 @@ async function main(argv) {
   // Cortado (timeout do Bash, Ctrl+C, fim da sessão): mata o opencode, limpa a worktree e deixa o fallback gravado.
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {
-      for (const c of children) c.kill('SIGTERM')
-      removeWorktree(root, id)
-      const o = { ...meta, status: 'done', endedAt: Date.now(), ok: false, fallback: true, reason: `interrompido (${sig}): passe a tarefa ao rthk:developer`, text: '' }
+      for (const c of children) killTree(c, 'SIGKILL')
+      const reason = limparComMotivo(root, id, `interrompido (${sig}): passe a tarefa ao rthk:developer`)
+      const o = { ...meta, status: 'done', endedAt: Date.now(), ok: false, fallback: true, reason, text: '', log: [] }
       write(o)
       out(o)
       process.exit(0)
