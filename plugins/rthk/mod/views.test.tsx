@@ -263,3 +263,171 @@ test('CA17: textos removem controles C1 e marcas bidi', async ($, on) => {
   expect(text).not.toMatch(/\\u(0085|202e)/i)
   await ui.unmount()
 })
+
+test('achado 1: Entrega e Execução formatam listas de string e tokens por modelo', async ($, on) => {
+  const data = dados({
+    execucao: {
+      branch: 'main',
+      worktrees: [],
+      pico: 1,
+      ms: 5000,
+      tokens: { 'claude-opus-4': { input: 12000, output: 3000, cacheRead: 800, cacheWrite: 100 } },
+    },
+    entrega: {
+      evidencias: [{ criterio: 'CA1', comando: 'node --test a.test.mjs', resultado: 'ok' }],
+      artefatos: ['src/login.ts', 'src/perfil.ts'],
+      relatorios: ['.rethinking/missions/x/relatorio.md'],
+      commits: ['abc123 ajusta login'],
+      naoVerificado: ['visual nao conferido'],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-entrega' })
+  await flush()
+  const entrega = await drawn()
+  expect(entrega).toContain('CA1')
+  expect(entrega).toContain('abc123 ajusta login')
+  expect(entrega).toContain('src/login.ts')
+  expect(entrega).toContain('visual nao conferido')
+  expect(entrega).not.toContain('0: a')
+  expect(entrega).not.toContain('0: s')
+  await ui.press({ key: 'view-execucao' })
+  await flush()
+  const execucao = await drawn()
+  expect(execucao).toContain('claude-opus-4')
+  expect(execucao).toContain('saída 3k')
+  expect(execucao).not.toContain('{\\"input\\"')
+  await ui.unmount()
+})
+
+test('achado 4: goal com espaços, quebra de linha e corte longo não é dado como mudado', async ($, on) => {
+  const raw = `Objetivo   com\nquebras e ${'x'.repeat(230)}`
+  world(on, { [MISSION]: missionOf(raw) }, { result: () => okResult(dados({ goal: raw })) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'refresh' })
+  await flush()
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('Projeto de teste')
+  expect(text).not.toContain('a missão mudou')
+  await ui.unmount()
+})
+
+test('achado 5: listas cortadas em 12 mostram os itens mais novos', async ($, on) => {
+  const n = (prefix: string, i: number) => `${prefix}-${String(i).padStart(2, '0')}`
+  const data = dados({
+    missoes: {
+      lista: Array.from({ length: 13 }, (_, i) => ({
+        id: n('id', i + 1),
+        goal: n('MISS', i + 1),
+        state: 'done',
+      })),
+      status: 'done',
+      ondas: [],
+      ciclo: [],
+      criterios: [],
+    },
+    agentes: {
+      owner: 'lead',
+      objetivo: 'Missão atual',
+      historico: Array.from({ length: 13 }, (_, i) => ({
+        id: n('h', i + 1),
+        agente: 'developer',
+        status: 'done',
+        ms: 1000,
+        tarefa: n('HIST', i + 1),
+        bloqueios: [],
+      })),
+    },
+    governanca: {
+      pendentes: Array.from({ length: 13 }, (_, i) => ({
+        id: n('p', i + 1),
+        action: n('PEND', i + 1),
+        reason: '',
+        impact: '',
+        recommendation: '',
+      })),
+      aprovacoes: Array.from({ length: 13 }, (_, i) => ({
+        id: n('a', i + 1),
+        action: n('APR', i + 1),
+        reason: '',
+        impact: '',
+        recommendation: '',
+        decision: 'approved',
+      })),
+      decisoes: Array.from({ length: 13 }, (_, i) => ({ id: n('d', i + 1), texto: n('DEC', i + 1) })),
+      achados: [],
+      violacoes: Array.from({ length: 13 }, (_, i) => ({ agente: 'developer', motivo: n('VIO', i + 1) })),
+      bloqueios: [],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+
+  await ui.press({ key: 'view-missoes' })
+  await flush()
+  const missoes = await drawn()
+  expect(missoes).toContain('MISS-13')
+  expect(missoes).not.toContain('MISS-01')
+
+  await ui.press({ key: 'view-agentes' })
+  await flush()
+  const agentes = await drawn()
+  expect(agentes).toContain('HIST-13')
+  expect(agentes).not.toContain('HIST-01')
+
+  await ui.press({ key: 'view-governanca' })
+  await flush()
+  const governanca = await drawn()
+  for (const [novo, velho] of [
+    ['PEND-13', 'PEND-01'],
+    ['APR-13', 'APR-01'],
+    ['DEC-13', 'DEC-01'],
+    ['VIO-13', 'VIO-01'],
+  ]) {
+    expect(governanca).toContain(novo!)
+    expect(governanca).not.toContain(velho!)
+  }
+  await ui.unmount()
+})
+
+test('achado 6: Governança desenha os bloqueios (delegações)', async ($, on) => {
+  const data = dados({
+    governanca: {
+      pendentes: [],
+      aprovacoes: [],
+      decisoes: [],
+      achados: [],
+      violacoes: [],
+      bloqueios: [{ id: 'd7', estado: 'blocked', owner: 'backend' }],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-governanca' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('BLOQUEIOS')
+  expect(text).toContain('d7')
+  expect(text).toContain('backend')
+  expect(text).toContain('blocked')
+  await ui.unmount()
+})
+
+test('achado 8: sem missão, as visões mostram o texto EMPTY com o que fazer', async ($, on) => {
+  const data = dados({ missaoId: null, goal: '' })
+  world(on, {}, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  for (const key of ['view-agentes', 'view-missoes', 'view-execucao', 'view-governanca', 'view-entrega']) {
+    await ui.press({ key })
+    await flush()
+    const text = await drawn()
+    expect(text).toContain('sem dados')
+    expect(text).toContain('rode /rthk:run')
+    await ui.press({ key: 'back-live' })
+    await flush()
+  }
+  await ui.unmount()
+})

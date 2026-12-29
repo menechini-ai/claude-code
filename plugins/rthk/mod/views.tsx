@@ -1,7 +1,7 @@
 import type { BoxProps, ButtonProps, ElementConstructor, RenderElement, TextProps } from 'claude-code'
 
 import type { Agent, Panel, PanelItem, View } from '../types'
-import { ago, clip, elapsed } from './format'
+import { ago, clip, elapsed, tokenLine } from './format'
 import { BLUE, GOLD_HI, GREEN, RED } from './theme'
 
 export type ViewUi = {
@@ -83,11 +83,51 @@ const moreLine = (ui: ViewUi, hidden: number, key: string): RenderElement | null
     <ui.Text key={key} dimColor>{`  + ${hidden}`}</ui.Text>
   ) : null
 
-const renderItems = (ui: ViewUi, items: PanelItem[], w: number, prefix: string, empty: string, color?: string): RenderElement[] => {
+const recent = <T,>(items: T[]): T[] => items.slice(-MAX)
+const normGoal = (s: string | null | undefined): string =>
+  typeof s === 'string' ? clip(s.replace(/\s+/g, ' ').trim(), 200) : ''
+
+const renderTokens = (tokens: Panel['execucao']['tokens']): string => {
+  const entries = Object.entries(tokens ?? {})
+  if (!entries.length) return '—'
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  return entries
+    .map(([model, usage]) => {
+      if (!usage || typeof usage !== 'object') return `${flat(model)}: ${scalar(usage)}`
+      const t = usage as Record<string, unknown>
+      const line = tokenLine({
+        input: num(t.input),
+        output: num(t.output),
+        cacheRead: num(t.cacheRead),
+        cacheWrite: num(t.cacheWrite),
+      })
+      return `${flat(model)}: ${line || 'sem uso'}`
+    })
+    .join(' · ')
+}
+
+const renderItems = (
+  ui: ViewUi,
+  items: (PanelItem | string)[],
+  w: number,
+  prefix: string,
+  empty: string,
+  color?: string,
+  newest = false,
+): RenderElement[] => {
   const { Text } = ui
   if (!items.length) return [<Text key={`${prefix}-empty`} dimColor>{fit(empty, w)}</Text>]
+  const mostrar = newest ? recent(items) : items.slice(0, MAX)
   const out: RenderElement[] = []
-  items.slice(0, MAX).forEach((item, i) => {
+  mostrar.forEach((item, i) => {
+    if (typeof item === 'string') {
+      out.push(
+        <Text key={`${prefix}-${i}`} color={color}>
+          {fit(`• ${item}`, w)}
+        </Text>,
+      )
+      return
+    }
     const entries = Object.entries(item ?? {})
     if (!entries.length) {
       out.push(<Text key={`${prefix}-${i}`} dimColor>{'• —'}</Text>)
@@ -102,7 +142,7 @@ const renderItems = (ui: ViewUi, items: PanelItem[], w: number, prefix: string, 
       )
     })
   })
-  const more = moreLine(ui, items.length - MAX, `${prefix}-more`)
+  const more = moreLine(ui, items.length - mostrar.length, `${prefix}-more`)
   if (more) out.push(more)
   return out
 }
@@ -214,7 +254,7 @@ const renderAgents = (ui: ViewUi, a: Panel['agentes'], ativos: Agent[] | undefin
   if (moreLive) out.push(moreLive)
   out.push(<Text key="ag-hist-h" bold>{'\nHISTÓRICO'}</Text>)
   if (!a.historico.length) out.push(<Text key="ag-hist-empty" dimColor>{'  sem dados: nenhum agente registrado nesta missão'}</Text>)
-  a.historico.slice(0, MAX).forEach((row, i) => {
+  recent(a.historico).forEach((row, i) => {
     const color = toneOf(row.status)
     out.push(
       <Text key={`ag-hist-${i}`}>
@@ -248,7 +288,7 @@ const renderMissions = (ui: ViewUi, m: Panel['missoes'], w: number): RenderEleme
   )
   out.push(<Text key="ms-list-h" bold>{'\nMISSÕES'}</Text>)
   if (!m.lista.length) out.push(<Text key="ms-list-empty" dimColor>{'  sem dados: sem missão registrada'}</Text>)
-  m.lista.slice(0, MAX).forEach((x, i) => {
+  recent(m.lista).forEach((x, i) => {
     const color = toneOf(x.state)
     out.push(
       <Text key={`ms-list-${i}`}>
@@ -322,8 +362,7 @@ const renderExecution = (ui: ViewUi, e: Panel['execucao'], w: number): RenderEle
       <Text>{elapsed(e.ms)}</Text>
     </Text>,
   )
-  const tokens = Object.entries(e.tokens ?? {})
-  const tokensText = tokens.length ? tokens.map(([k, v]) => `${flat(k)} ${scalar(v)}`).join(' · ') : '—'
+  const tokensText = renderTokens(e.tokens)
   out.push(
     <Text key="ex-tokens">
       <Text bold>{'tokens: '}</Text>
@@ -371,7 +410,7 @@ const renderGovernance = (ui: ViewUi, g: Panel['governanca'], w: number): Render
   const out: RenderElement[] = []
   out.push(<Text key="gov-pend-h" bold>{'\nAPROVAÇÕES PENDENTES'}</Text>)
   if (!g.pendentes.length) out.push(<Text key="gov-pend-empty" dimColor>{'  nenhuma aprovação pendente'}</Text>)
-  g.pendentes.slice(0, MAX).forEach((a, i) => {
+  recent(g.pendentes).forEach((a, i) => {
     out.push(
       <Text key={`gov-pend-${i}-action`} color={GOLD_HI} bold>{`● ${fit(a.action, Math.max(8, w - 4))}`}</Text>,
     )
@@ -384,7 +423,7 @@ const renderGovernance = (ui: ViewUi, g: Panel['governanca'], w: number): Render
 
   out.push(<Text key="gov-ap-h" bold>{'\nAPROVAÇÕES'}</Text>)
   if (!g.aprovacoes.length) out.push(<Text key="gov-ap-empty" dimColor>{'  nenhuma aprovação registrada'}</Text>)
-  g.aprovacoes.slice(0, MAX).forEach((a, i) => {
+  recent(g.aprovacoes).forEach((a, i) => {
     const color = a.decision === 'approved' ? GREEN : a.decision === 'rejected' ? RED : GOLD_HI
     out.push(
       <Text key={`gov-ap-${i}`}>
@@ -397,11 +436,27 @@ const renderGovernance = (ui: ViewUi, g: Panel['governanca'], w: number): Render
   if (moreAp) out.push(moreAp)
 
   out.push(<Text key="gov-dec-h" bold>{'\nDECISÕES'}</Text>)
-  out.push(...renderItems(ui, g.decisoes, w, 'gov-dec', 'sem dados: sem decisões registradas'))
+  out.push(...renderItems(ui, g.decisoes, w, 'gov-dec', 'sem dados: sem decisões registradas', undefined, true))
   out.push(<Text key="gov-find-h" bold>{'\nACHADOS'}</Text>)
   out.push(...renderItems(ui, g.achados, w, 'gov-find', 'sem dados: sem achados abertos'))
   out.push(<Text key="gov-viol-h" bold color={g.violacoes.length ? RED : undefined}>{'\nVIOLAÇÕES'}</Text>)
-  out.push(...renderItems(ui, g.violacoes, w, 'gov-viol', 'sem dados: sem violações registradas', RED))
+  out.push(...renderItems(ui, g.violacoes, w, 'gov-viol', 'sem dados: sem violações registradas', RED, true))
+  out.push(<Text key="gov-bloq-h" bold>{'\nBLOQUEIOS'}</Text>)
+  const bloqueios = g.bloqueios ?? []
+  if (!bloqueios.length) out.push(<Text key="gov-bloq-empty" dimColor>{'  nenhum bloqueio registrado'}</Text>)
+  recent(bloqueios).forEach((b, i) => {
+    const color = toneOf(b.estado)
+    out.push(
+      <Text key={`gov-bloq-${i}`}>
+        <Text color={color}>{`${markOf(b.estado)} `}</Text>
+        <Text bold>{fit(b.id, 16)}</Text>
+        <Text>{`  ${fit(b.owner, Math.max(8, w - 44))}`}</Text>
+        <Text color={color}>{`  ${fit(b.estado, 12)}`}</Text>
+      </Text>,
+    )
+  })
+  const moreBloq = moreLine(ui, bloqueios.length - Math.min(bloqueios.length, MAX), 'gov-bloq-more')
+  if (moreBloq) out.push(moreBloq)
   return out
 }
 
@@ -440,8 +495,9 @@ export const renderView = (ui: ViewUi, view: View, estado: ViewState, width: num
   const now = estado.now ?? Date.now()
   const dados = estado.dados
   const motivo = estado.erro ? flat(estado.erro) : ''
-  const stale = dados !== null && estado.goal !== undefined && dados.goal !== estado.goal
-  const normal = dados !== null && !estado.carregando && !motivo && !stale
+  const stale = dados !== null && estado.goal !== undefined && normGoal(dados.goal) !== normGoal(estado.goal)
+  const semMissao = dados !== null && !dados.missaoId && !normGoal(dados.goal)
+  const normal = dados !== null && !estado.carregando && !motivo && !stale && !semMissao
   const back = estado.voltar ?? ui.voltar
   const health = normal && dados ? (HEALTH[dados.saude.nivel] ?? HEALTH.verde) : null
 
@@ -471,7 +527,7 @@ export const renderView = (ui: ViewUi, view: View, estado: ViewState, width: num
     body.push(<Text key="error" color={RED}>{fit(`${prefix}${clip(motivo, room)}${tail}`, w)}</Text>)
   } else if (stale) {
     body.push(<Text key="stale" color={GOLD_HI}>{'a missão mudou: tecle r'}</Text>)
-  } else if (!dados) {
+  } else if (!dados || semMissao) {
     body.push(<Text key="empty" dimColor>{fit(EMPTY[view], w)}</Text>)
   } else if (view === 'projetos') {
     body.push(...renderProject(ui, dados.projetos, w))

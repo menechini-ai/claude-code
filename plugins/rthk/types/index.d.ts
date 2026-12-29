@@ -110,7 +110,7 @@ export type PanelExecution = {
   worktrees: { id: string; branch: string; base: string; arquivos: string[]; patch: boolean }[]
   pico: number
   ms: number
-  tokens: Record<string, number>
+  tokens: Record<string, Tokens>
 }
 
 /** Governance view data: approvals, decisions, findings and violations. */
@@ -120,15 +120,16 @@ export type PanelGovernance = {
   decisoes: PanelItem[]
   achados: PanelItem[]
   violacoes: PanelItem[]
+  bloqueios: { id: string; estado: string; owner: string }[]
 }
 
 /** Delivery view data: evidence, artefacts, reports, commits and unverified items. */
 export type PanelDelivery = {
   evidencias: PanelItem[]
-  artefatos: PanelItem[]
-  relatorios: PanelItem[]
-  commits: PanelItem[]
-  naoVerificado: PanelItem[]
+  artefatos: string[]
+  relatorios: string[]
+  commits: string[]
+  naoVerificado: string[]
 }
 
 /** Snapshot read from the recorded state by `scripts/panel.mjs`, drawn by the Mission Control views. */
