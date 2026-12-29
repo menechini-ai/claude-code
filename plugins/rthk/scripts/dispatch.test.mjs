@@ -192,6 +192,15 @@ describe('validade das dispensas nos portões', () => {
     const { dir, mission } = project(waived({ scope: 'outra-missao' }))
     assert.match(gateProblems(dir, mission).join('\n'), /portão security exigido/)
   })
+
+  test('T1/CA14: dispensa com until futuro e scope igual ao goal ou delegationId libera o portão', () => {
+    const until = '2999-01-01T00:00:00.000Z'
+    const porGoal = project(waived({ until, scope: 'g' }))
+    assert.deepEqual(gateProblems(porGoal.dir, porGoal.mission), [])
+
+    const porDelegacao = project(waived({ until, scope: 'd1' }))
+    assert.deepEqual(gateProblems(porDelegacao.dir, { ...porDelegacao.mission, delegationId: 'd1' }), [])
+  })
 })
 
 describe('níveis de risco', () => {

@@ -200,6 +200,23 @@ describe('proof.mjs: provas declaradas e comando', () => {
     assert.match(linhaDe(r.stdout, 'CA2'), /provado/)
   })
 
+  test('CA5: evidência terminando em JSON cortado sem quebra de linha ainda aceita novo registro', () => {
+    const ctx = repo({
+      cas: ['CA1', 'CA2'],
+      provas: ['- CA1 [unidade]: `node --test a.test.mjs`', '- CA2 [unidade]: `node --test b.test.mjs`'],
+    })
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    const linhaCa1 = readFileSync(evidenceFile(ctx), 'utf8').trimEnd()
+    writeFileSync(evidenceFile(ctx), `${linhaCa1}\n{"criterio":"CA2","tipo":`)
+
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test b.test.mjs', ok: true, origin: 'lead' }).status, 0)
+
+    const r = status(ctx)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(linhaDe(r.stdout, 'CA1'), /provado/)
+    assert.match(linhaDe(r.stdout, 'CA2'), /provado/)
+  })
+
   test('CA6: com a missão atual de outro goal, proof.mjs não lê nem grava evidência', () => {
     const ctx = repo({ cas: ['CA1'], provas: ['- CA1 [unidade]: `node --test a.test.mjs`'] })
     assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
@@ -293,6 +310,31 @@ describe('proof.mjs: revisão, dispensa e segurança', () => {
     ]) {
       assert.match(problemas(approvals), /CA1/, caso)
     }
+  })
+
+  test('CA11/CA14: dispensa com until futuro e scope igual ao goal ou delegationId libera o CA', () => {
+    const ctx = repo({
+      cas: ['CA1', 'CA2'],
+      provas: ['- CA1 [unidade]: `node --test a.test.mjs`', '- CA2 [unidade]: `node --test b.test.mjs`'],
+    })
+    const dispensar = (over = {}) => ({
+      id: 'dispensa-evidencia-CA1',
+      action: 'Dispensar a evidência do CA1',
+      decision: 'approved',
+      until: '2999-01-01T00:00:00.000Z',
+      ...over,
+    })
+    const problemas = (approvals, extra = {}) => proofProblems(ctx.dir, { ...mission(approvals), ...extra }).join(' | ')
+
+    const porGoal = problemas([dispensar({ scope: GOAL })])
+    assert.doesNotMatch(porGoal, /CA1/)
+    assert.match(porGoal, /CA2/)
+
+    const porDelegacao = problemas([dispensar({ scope: 'd1' })], { delegationId: 'd1' })
+    assert.doesNotMatch(porDelegacao, /CA1/)
+    assert.match(porDelegacao, /CA2/)
+
+    assert.match(problemas([dispensar({ scope: 'outra-missao' })]), /CA1/)
   })
 
   test('CA11: conferir lista só os CA não provados e não dispensados, e sai 0 com a dispensa válida', () => {

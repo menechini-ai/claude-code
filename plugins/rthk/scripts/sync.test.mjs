@@ -338,6 +338,23 @@ describe('aviso de spec ou design mudado', () => {
     assert.match(writeText(cwd), /mudou depois da aprovação/)
   })
 
+  test('T7/CA20/CA21: .sync.json antigo sem approvals avisa com a spec editada e o aviso some após nova aprovação', () => {
+    const cwd = project()
+    const { dir, m } = preparar(cwd)
+    const stateFile = join(dir, '.sync.json')
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'))
+    writeFileSync(stateFile, JSON.stringify({ ...state, spec: { name: state.spec.name, sha: state.spec.sha } }))
+
+    writeFileSync(join(dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+
+    writeFileSync(
+      join(dir, 'mission.json'),
+      JSON.stringify({ ...m, approvals: [...m.approvals, { id: 'a2', action: 'Aprovar a spec', decision: 'approved' }] }),
+    )
+    assert.doesNotMatch(writeText(cwd), /mudou depois da aprovação/)
+  })
+
   test('T7: aprovação que só contém "spec" dentro de outra palavra não limpa o aviso', () => {
     const cwd = project()
     const { dir, m } = preparar(cwd)

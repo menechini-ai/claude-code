@@ -11,6 +11,7 @@ import { checkFicha, checkRequirements, estimateCost, listVerifications, parsePe
 
 const SCRIPT = fileURLToPath(new URL('./checklist.mjs', import.meta.url))
 const PROJECT = fileURLToPath(new URL('./project.mjs', import.meta.url))
+const PROOF = fileURLToPath(new URL('./proof.mjs', import.meta.url))
 const made = []
 const tmp = () => {
   const d = mkdtempSync(join(tmpdir(), 'rthk-checklist-'))
@@ -531,10 +532,33 @@ describe('prova da entrega presa ao projeto', () => {
 
     const r = run(dir, { evidence: false })
     assert.deepEqual(r.items.find((i) => i.id === 'spec-ligacoes').problems, [])
-    assert.ok(r.items.find((i) => i.id === 'missao-valida').problems.length > 0, 'CA sem evidência reprova missao-valida')
+    const problemas = r.items.find((i) => i.id === 'missao-valida').problems
+    assert.ok(problemas.includes('CA1: sem evidência'), 'CA sem evidência reprova missao-valida')
     const a = attest(dir)
     assert.equal(a.ok, false)
     assert.match(a.reason, /missao-valida/)
+  })
+
+  test('T4/CA8: com projeto e evidência ok no snapshot atual, missao-valida passa e o atestado é aceito', () => {
+    const { root, dir } = projectTmp()
+    const m = mission({ status: 'done', result: 'ok', requests: [{ pedido: 'p', onde: 'a:1' }] })
+    writeFileSync(join(dir, 'mission.json'), JSON.stringify(m))
+    currentMission(dir, m)
+    writeFileSync(join(dir, 'plan', 'spec-202612170900.md'), PROVA_SPEC)
+    writeFileSync(join(dir, 'plan', 'review-202612170900.md'), review('PASS', ['| CA1 | sim | a.test.mjs:3 |']))
+
+    const reg = spawnSync(process.execPath, [PROOF, 'registrar'], {
+      cwd: root,
+      input: JSON.stringify({ kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }),
+      encoding: 'utf8',
+    })
+    assert.equal(reg.status, 0, reg.stderr)
+
+    const r = run(dir, { evidence: false })
+    assert.deepEqual(r.items.find((i) => i.id === 'missao-valida').problems, [])
+
+    const a = attest(dir)
+    assert.equal(a.ok, true, a.reason)
   })
 
   test('T4/CA8: projeto sem missions/current.json não passa sem prova', () => {
