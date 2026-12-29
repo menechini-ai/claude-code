@@ -639,18 +639,17 @@ describe('prova da entrega presa ao projeto', () => {
 `
     const { root, dir } = projectTmp()
     const specFile = join(dir, 'plan', 'spec-202612170900.md')
-    writeFileSync(specFile, semProvas)
+    // A só marca a spec como fechada com tudo provado (dispensa não conta), então ela precisa declarar a prova.
+    const comProvas = `${semProvas}\n## Provas\n- CA1 [unidade]: \`node --test a.test.mjs\`\n`
+    writeFileSync(specFile, comProvas)
     const m = mission({ status: 'done', result: 'ok', requests: [{ pedido: 'p', onde: 'a:1' }] })
     writeFileSync(join(dir, 'mission.json'), JSON.stringify(m))
     currentMission(dir, m, '20261217090000')
-    const fechou = spawnSync(process.execPath, [PROOF, 'conferir'], {
-      cwd: root,
-      input: JSON.stringify({
-        ...m,
-        approvals: [{ id: 'dispensa-evidencia-CA1', action: 'Dispensar a evidência do CA1', decision: 'approved' }],
-      }),
-      encoding: 'utf8',
-    })
+    const proof = (args, payload) =>
+      spawnSync(process.execPath, [PROOF, ...args], { cwd: root, input: JSON.stringify(payload), encoding: 'utf8' })
+    const registrou = proof(['registrar'], { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' })
+    assert.equal(registrou.status, 0, registrou.stdout + registrou.stderr)
+    const fechou = proof(['conferir'], m)
     assert.equal(fechou.status, 0, fechou.stdout + fechou.stderr)
 
     currentMission(dir, m, '20261218090000')
