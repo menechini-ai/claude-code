@@ -491,6 +491,8 @@ describe('orçamento gravado pelo --custo', () => {
     const teto = 15 // SPEC: 2 tarefas, risco baixo
     assert.equal(custo({ delegacao: 'd1', politica: { budget: { dispatchesPerDelegation: 5 } } }), 5)
     assert.equal(custo({ delegacao: 'd1' }), teto)
+    // Um teto declarado maior que o calculado não afrouxa.
+    assert.equal(custo({ delegacao: 'd1', politica: { budget: { dispatchesPerDelegation: 20 } } }), teto)
     assert.equal(custo({ politica: { budget: { dispatchesPerDelegation: 5 } } }), teto)
   })
 })

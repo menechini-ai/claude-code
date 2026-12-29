@@ -103,6 +103,9 @@ test('opencode task shows as an agent row: running, done, failed and stale', () 
   expect(failed.patch.result).toBe('429/limite: x')
   const stale = opencodeAgent({ id: '3', at, timeoutS: 60, status: 'running' }, at + 200_000)!
   expect(stale.patch.status).toBe('failed')
+  // Died without writing: it ended when its time ran out, the same at every read.
+  expect(stale.patch.endedAt).toBe(at + 120_000)
+  expect(opencodeAgent({ id: '3', at, timeoutS: 60, status: 'running' }, at + 900_000)!.patch.endedAt).toBe(at + 120_000)
   expect(opencodeAgent({ id: '3' } as never, at)).toBeNull()
 })
 

@@ -426,6 +426,26 @@ test('the panel still shows a fresh opencode failure that no mission task carrie
   await ui.unmount()
 })
 
+test('a drawn opencode failure with no task of its id leaves the panel once it is old', async ($, on) => {
+  let now = NOW
+  world(on, orphanFiles(NOW - 60_000), () => ({ value: now }))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).toContain('[opencode]')
+  now = NOW + 5 * 60_000
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).not.toContain('[opencode]')
+  await ui.unmount()
+})
+
+test('an old opencode failure stays while the task of its id is not done', async ($, on) => {
+  world(on, panelFiles('running'), () => ({ value: NOW + 6 * 60_000 }))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).toContain('[opencode]')
+  await ui.unmount()
+})
+
 test('a reserved writer with a worktree refuses a second writer before the first appears in the list', async ($, on) => {
   const w = world(on, { [M]: mission({ tasks: writers }), [recordPath('1')]: worktree('1') }, undefined, { listSpawns: false })
   expect(await spawn($, '#1 a')).toContain('agentId')
