@@ -622,9 +622,11 @@ describe('proof.mjs: proofRows', () => {
     assert.equal(readFileSync(evidenceFile(ctx), 'utf8'), antes.evidencia, 'não altera a evidência')
     assert.equal(readFileSync(specFile, 'utf8'), antes.spec, 'não altera a spec')
     assert.equal(rows.length, 6, 'uma linha por CA')
+    const linhasStatus = r.stdout.split('\n')
+    const corte = linhasStatus.findIndex((l) => l.trim() === 'Comandos pendentes:')
     const estadoNoStatus = Object.fromEntries(
-      r.stdout
-        .split('\n')
+      linhasStatus
+        .slice(0, corte === -1 ? linhasStatus.length : corte)
         .map((l) => /^(CA\d+):\s*(.+)$/.exec(l.trim()))
         .filter(Boolean)
         .map((m) => [m[1], m[2].trim()]),
