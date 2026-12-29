@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { checkEvidence, isProjectMissionDir } from './evidence.mjs'
 import { gateProblems } from './dispatch.mjs'
+import { proofProblems, parseProofs } from './proof.mjs'
 import { checkHooks, checkMissionBranch, checkPlugin, checkWorktrees } from './health.mjs'
 import { isValidated, lessonId, readLessons, searchLessons, validateLesson } from './lessons.mjs'
 import { rethinkingDir } from './root.mjs'
@@ -272,11 +273,25 @@ export function run(dir, { evidence = true } = {}) {
 
   const plan = join(dir, 'plan')
   const specStamp = stamps(plan, 'spec')[0]
-  const spec = specStamp ? parseSpec(readFileSync(join(plan, `spec-${specStamp}.md`), 'utf8')) : null
+  const specText = specStamp ? readFileSync(join(plan, `spec-${specStamp}.md`), 'utf8') : null
+  const spec = specText ? parseSpec(specText) : null
   const fichaStamp = stamps(plan, 'ficha')[0]
   const fichaText = fichaStamp && readFileSync(join(plan, `ficha-${fichaStamp}.md`), 'utf8')
   const perfil = fichaText ? parsePerfil(fichaText) : null
-  add('spec-ligacoes', 20, spec ? null : 'sem spec em plan/', spec ? checkSpec(spec, perfil) : null)
+  const hasProject =
+    isProjectMissionDir(dir) &&
+    existsSync(join(dir, 'projects', 'current.json')) &&
+    existsSync(join(dir, 'missions', 'current.json'))
+  let specResult = spec ? checkSpec(spec, perfil) : null
+  if (spec && hasProject) {
+    const provados = new Set(parseProofs(specText).map((p) => p.id))
+    const semProva = spec.cas.filter((ca) => !provados.has(ca.id)).map((ca) => `${ca.id} sem linha em ## Provas`)
+    if (semProva.length) {
+      specResult.total += semProva.length
+      specResult.problems.push(...semProva)
+    }
+  }
+  add('spec-ligacoes', 20, spec ? null : 'sem spec em plan/', specResult)
 
   add('ficha-completa', 10, fichaStamp ? null : 'sem ficha em plan/ (tarefa pequena não leva)', fichaStamp ? checkFicha(fichaText) : null)
 
@@ -298,7 +313,7 @@ export function run(dir, { evidence = true } = {}) {
 
   // Os sinais do diff valem mais que o risco que a própria missão declarou.
   if (m?.status === 'done' && isProjectMissionDir(dir)) {
-    const problems = gateProblems(dir, m)
+    const problems = [...gateProblems(dir, m), ...(hasProject ? proofProblems(dir, m) : [])]
     missionItem.total += 1 + problems.length
     missionItem.problems.push(...problems)
   }
