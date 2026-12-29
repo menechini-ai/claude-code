@@ -1,11 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Agent, Approval, Beat, Lead, Limit, Mission, Msg, Tokens } from '../types'
+import type { Agent, Beat, Lead, Limit, Mission, Msg, Tokens } from '../types'
+import { validApprovals } from './approval'
+import { auditVerdict, mergeDenial } from './audit'
 import { evaluate, limitLine } from './limits'
 import { rethinkingSvg } from './card'
 import { demoData } from './demo'
 import { docsDenial } from './docs-guard'
+import { evidenceDenial } from './evidence-guard'
 import { BUDGET_FILE, budgetDenial, dependencyDenial, isOpen, parseBudget, parseFlow, spawnCount, taskIdOf } from './flow'
 import { isGoverned, spawnDenial } from './governance'
 import { advance, appendEvents, CURRENT_FILE, MISSIONS_DIR, parseCurrent, startOf } from './history'
@@ -75,6 +78,7 @@ const tickAtom = atom({ plugin: 'rthk', key: 'tick' } as const, 0)
 const limitsAtom = atom({ plugin: 'rthk', key: 'limits' } as const, [] as Limit[])
 const tokensAtom = atom({ plugin: 'rthk', key: 'tokens' } as const, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as Tokens)
 const announcedAtom = atom({ plugin: 'rthk', key: 'announced' } as const, {} as Record<string, { band: number; resetsAt: string }>)
+const auditsAtom = atom({ plugin: 'rthk', key: 'audits' } as const, {} as Record<string, string>)
 
 let lastStatus: string | undefined
 let wasLive = 0
@@ -148,16 +152,16 @@ const admit = ($: EngineInterface, e: { subagentType: string; description: strin
     // Bring the history up to date first: without it there is nowhere to count, or record, this dispatch.
     const m = typeof text === 'string' ? parseMission(text) : null
     if (m) await keep($, text as string, m)
+    const at = await $.clock.now()
+    const approvals = isOpen(mission) ? validApprovals(m, at) : []
     const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
     const events = current && current.goal === mission?.goal ? await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/events.jsonl`)).catch(() => '') : ''
-    const spent = budgetDenial(e.subagentType, spawnCount(events) + unrecorded, parseBudget(await $.fs.read(await inProject($, BUDGET_FILE)).catch(() => null)), mission)
+    const spent = budgetDenial(e.subagentType, spawnCount(events) + unrecorded, parseBudget(await $.fs.read(await inProject($, BUDGET_FILE)).catch(() => null)), mission ? { ...mission, approvals } : mission)
     if (spent) return { refused: spent }
     const limits = await read($, limitsAtom)
-    const at = await $.clock.now()
     const listed = await $.agent.list().catch(() => [])
     for (const slot of reserved) if (slot.id && listed.some(a => a.id === slot.id)) reserved.delete(slot)
     const live = listed.filter(a => isGoverned(a.type) && isLive(a.status)).length + reserved.size
-    const approvals = isOpen(mission) && Array.isArray(mission?.approvals) ? (mission.approvals as Approval[]) : []
     const refused = spawnDenial({ type: e.subagentType, model: e.model, parentModel: e.parentModel, live, limits, approvals, nowMs: at })
     if (refused) return { refused }
     const id = taskIdOf(e.description)
@@ -233,6 +237,62 @@ const pushStatus = async ($: EngineInterface) => {
 }
 
 const MISSION_PATH = '.rethinking/mission.json'
+const MERGE_SCRIPT = /(?:^|[\s;&|])node\s+(?:"[^"]*merge-develop\.mjs"|'[^']*merge-develop\.mjs'|[^\s"']*merge-develop\.mjs)(?:\s+(\S+))?(?:\s|$)/
+
+/** Runs `proof.mjs` for the mod; any failure is ignored so the rule fails closed on its own. */
+const runProof = async ($: EngineInterface, args: string[], stdin: string): Promise<{ exitCode: number } | undefined> => {
+  try {
+    const root = await $.session.root().catch(() => '')
+    if (!root) return undefined
+    return await $.process.run(['node', `${$.plugin.root}/scripts/proof.mjs`, ...args], { stdin, cwd: root })
+  } catch {
+    return undefined
+  }
+}
+
+const activeForProof = async ($: EngineInterface): Promise<boolean> => {
+  const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
+  if (!current || (current.status !== 'running' && current.status !== 'blocked')) return false
+  const text = await $.fs.read(await inProject($, MISSION_PATH)).catch(() => null)
+  const mission = typeof text === 'string' ? parseMission(text) : null
+  return !mission || mission.goal === current.goal
+}
+
+const registerCommandProof = async ($: EngineInterface, command: string, ok: boolean, origin: string) => {
+  if (!(await activeForProof($))) return
+  await runProof($, ['registrar'], JSON.stringify({ kind: 'command', command, ok, origin }))
+}
+
+const registerTurnProof = async ($: EngineInterface, kind: 'review' | 'security', answer: string) => {
+  await runProof($, ['registrar'], JSON.stringify({ kind, answer }))
+}
+
+const proofConferirDenial = async ($: EngineInterface, content: unknown): Promise<string | undefined> => {
+  if (typeof content !== 'string') return undefined
+  let status: unknown
+  try {
+    status = (JSON.parse(content) as { status?: unknown }).status
+  } catch {
+    return undefined
+  }
+  if (status !== 'done') return undefined
+  const project = await $.fs.read(await inProject($, '.rethinking/projects/current.json')).catch(() => '')
+  if (typeof project !== 'string' || !project.trim()) return undefined
+  const ran = await runProof($, ['conferir'], content)
+  if (ran && ran.exitCode === 0) return undefined
+  return ran
+    ? 'rthk: a missão não fecha como done: há critério sem prova na evidência da missão. Rode /rthk:verify, corrija o que falta ou peça ao usuário a dispensa do critério.'
+    : 'rthk: não foi possível conferir as provas da missão no fechamento. Tente de novo; se repetir, rode /rthk:doctor.'
+}
+
+const mergeCheck = async ($: EngineInterface, command: string): Promise<string | undefined> => {
+  const match = command.match(MERGE_SCRIPT)
+  if (!match) return undefined
+  const number = match[1]
+  const file = number && /^\d+$/.test(number) ? `.rethinking/plan/pr-audit-${number}.json` : ''
+  const text = file ? await $.fs.read(await inProject($, file)).catch(() => null) : null
+  return mergeDenial(command, typeof text === 'string' ? text : null, await read($, auditsAtom))
+}
 
 /** Content a Write or Edit would leave in a file, so the mission rules can be checked before it runs. */
 const editedContent = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<unknown> => {
@@ -383,7 +443,7 @@ export const register: Register = on => {
       const gate = await admit($, e)
       if ('refused' in gate) {
         await beat($, e.name || e.description, 'deny', gate.refused)
-        await record($, { type: 'deny', agent: e.subagentType, reason: gate.refused })
+        await record($, { type: 'violation', agent: e.subagentType, tool: 'Agent', reason: gate.refused })
         return { deny: gate.refused }
       }
       slot = gate.slot
@@ -406,6 +466,7 @@ export const register: Register = on => {
     const now = await $.clock.now()
     if (r.deny !== undefined) {
       await beat($, e.name || e.description, 'deny', `spawn refused: ${r.deny}`)
+      await record($, { type: 'violation', agent: e.subagentType, tool: 'Agent', reason: String(r.deny) })
       return r
     }
     if (r.agentId) {
@@ -438,28 +499,33 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const who = e.agentId
     const now = await $.clock.now()
+    const command = typeof input.command === 'string' ? input.command : ''
     // The docs agent is held to Markdown and .env.example, read-only agents cannot write through Bash,
     // no subagent writes the project files, and an rthk worktree agent only edits inside it or in /tmp.
     const type = who ? (await read($, agentsAtom)).find(a => a.id === who)?.type : undefined
-    let listedAgent: { id: string; cwd?: string } | undefined
+    let listedAgent: { id: string; cwd?: string; type?: string } | undefined
     let listDenial: string | undefined
-    if (who && isWriteTool(e.tool)) {
+    if (who && (isWriteTool(e.tool) || e.tool === 'Bash')) {
       try {
-        listedAgent = ((await $.agent.list()) as { id: string; cwd?: string }[]).find(a => a.id === who)
+        listedAgent = ((await $.agent.list()) as { id: string; cwd?: string; type?: string }[]).find(a => a.id === who)
       } catch {
-        if (isGoverned(type ?? agentTypes.get(who) ?? '')) {
+        if (isWriteTool(e.tool) && isGoverned(type ?? agentTypes.get(who) ?? '')) {
           listDenial = 'rthk: não foi possível conferir a cerca da worktree. Tente de novo; se repetir, rode /rthk:doctor.'
         }
       }
     }
+    const agentType = type ?? (who ? agentTypes.get(who) : undefined) ?? listedAgent?.type
+    const agentName = who ? (agentType ?? who) : 'lead'
     let refused =
       listDenial ??
+      evidenceDenial(e.tool, input) ??
       docsDenial(type, e.tool, input.file_path ?? input.notebook_path) ??
-      readOnlyDenial(type, e.tool, input.command) ??
+      readOnlyDenial(type, e.tool, command) ??
       fenceDenial(listedAgent?.cwd, e.tool, input) ??
       isolationDenial(e.tool, input) ??
       planFileDenial(who, e.tool, input) ??
       projectDenial(who, e.tool, input)
+    if (!refused && e.tool === 'Bash') refused = await mergeCheck($, command)
     if (!refused && isWriteTool(e.tool) && MISSION_FILE.test(String(input.file_path ?? ''))) {
       const content = await editedContent($, e.tool, input)
       refused = await worktreeDoneDenial($, content)
@@ -467,8 +533,10 @@ export const register: Register = on => {
         const current = parseCurrent(await $.fs.read(await inProject($, CURRENT_FILE)).catch(() => null))
         if (current) refused = doneDenial(content, await $.fs.read(await inProject($, `${MISSIONS_DIR}/${current.id}/qa.json`)).catch(() => null))
       }
+      if (!refused) refused = await proofConferirDenial($, content)
     }
     if (refused) {
+      await record($, { type: 'violation', agent: agentName, tool: e.tool, reason: refused })
       await beat($, nameOf(await read($, agentsAtom), who ?? ''), 'deny', refused)
       return { deny: refused } as never
     }
@@ -481,8 +549,13 @@ export const register: Register = on => {
       const ran = await next(e)
       handed = String((ran as { text?: string }).text ?? '')
       ok = ran.deny === undefined && ran.isError !== true
+      if (ran.deny !== undefined) await record($, { type: 'violation', agent: agentName, tool: e.tool, reason: String(ran.deny) })
       // What an rthk agent really ran, so its report can be checked against it.
-      if (who && e.tool === 'Bash' && type && isGoverned(type)) await record($, { type: 'command', id: who, command: safeCommand(String(input.command ?? '')), ok })
+      if (who && e.tool === 'Bash' && type && isGoverned(type)) await record($, { type: 'command', id: who, command: safeCommand(command), ok })
+      if (e.tool === 'Bash' && !input.run_in_background && ran.deny === undefined) {
+        const mayRegister = !who || (isGoverned(agentType ?? '') && listedAgent !== undefined && !isWorktreeCwd(listedAgent.cwd))
+        if (mayRegister) await registerCommandProof($, command, ok, who ? (agentType ?? who) : 'lead')
+      }
       if (ok && !who && e.tool === 'Write' && MISSION_FILE.test(String(input.file_path ?? ''))) {
         // Only the lead writes the mission file; a subagent can never approve its own action.
         const m = parseMission(String(input.content ?? ''))
@@ -515,6 +588,13 @@ export const register: Register = on => {
       }
     }
   }).catch(async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
+    const blocked = evidenceDenial(e.tool, input)
+    if (blocked) return { deny: blocked } as never
+    const command = typeof input.command === 'string' ? input.command : ''
+    if (e.tool === 'Bash' && MERGE_SCRIPT.test(command)) {
+      return { deny: 'rthk: não foi possível conferir o PASS do rthk:pr-audit para este merge; recusado.' } as never
+    }
     if (next.called || !e.agentId) return next(e)
     const type = agentTypes.get(e.agentId) ?? (await $.agent.list().catch(() => [])).find(a => a.id === e.agentId)?.type
     return type && isGoverned(type) ? ({ deny: 'rthk: não foi possível conferir as regras desta ferramenta. Tente de novo; se repetir, rode /rthk:doctor.' } as never) : next(e)
@@ -585,8 +665,14 @@ export const register: Register = on => {
     // An agent that ends before the list ever showed it gives its slot back here.
     for (const slot of reserved) if (id && slot.id === id) reserved.delete(slot)
     const out = e.usage?.output_tokens ?? 0
-    const type = id ? (await read($, agentsAtom)).find(a => a.id === id)?.type : undefined
-    if (id && type && REPORTING.has(type)) await report($, id, type, String((e as { answer?: unknown }).answer ?? ''))
+    const type = id ? ((await read($, agentsAtom)).find(a => a.id === id)?.type ?? agentTypes.get(id)) : undefined
+    const answer = String((e as { answer?: unknown }).answer ?? '')
+    if (id && type && REPORTING.has(type)) await report($, id, type, answer)
+    if (id && type === 'rthk:pr-audit') {
+      const verdict = auditVerdict(answer)
+      if (verdict) await update($, auditsAtom, list => ({ ...list, [verdict.sha]: verdict.verdict }))
+    }
+    if (id && (type === 'rthk:reviewer' || type === 'rthk:security')) await registerTurnProof($, type === 'rthk:reviewer' ? 'review' : 'security', answer)
     const u = e.usage
     if (u) await update($, tokensAtom, t => ({ input: t.input + u.input_tokens, output: t.output + u.output_tokens, cacheRead: t.cacheRead + u.cache_read_input_tokens, cacheWrite: t.cacheWrite + u.cache_creation_input_tokens }))
     if (u) await record($, { type: 'usage', id: id ?? 'main', model: u.model, input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens })
