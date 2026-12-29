@@ -205,8 +205,15 @@ describe('panel.mjs: saúde e progresso', () => {
       })
     },
     'delegação blocked': (ctx) => {
+      projeto(ctx, 'init', '--nome', 'Projeto X')
       projeto(ctx, 'objetivo', 'entregar', '--pronto', 'testes verdes')
       projeto(ctx, 'delegar', 'o1', '--owner', 'backend', '--resultado', 'rota', '--criterio', 'responde', '--prova', 'teste')
+      writeJson(join(ctx.dir, 'mission.json'), {
+        goal: GOAL,
+        status: 'running',
+        tasks: [],
+        delegationId: 'd1',
+      })
       writeFileSync(
         join(ctx.dir, 'plan', 'spec-202601010900.md'),
         [
@@ -222,12 +229,6 @@ describe('panel.mjs: saúde e progresso', () => {
       )
       projeto(ctx, 'delegacao-missao', 'd1', '--spec', '.rethinking/plan/spec-202601010900.md')
       projeto(ctx, 'delegacao-estado', 'd1', 'blocked')
-      writeJson(join(ctx.dir, 'mission.json'), {
-        goal: GOAL,
-        status: 'running',
-        tasks: [],
-        delegationId: 'd1',
-      })
     },
     'evento violation': (ctx) => {
       eventos(ctx, STAMP, [
@@ -322,7 +323,7 @@ describe('panel.mjs: missões, ondas e histórico', () => {
       { id: '3', title: 'três', agent: 'developer', state: 'pending', depends: [] },
     ])
 
-    const dados = element(collect(ctx.dir, { missao: STAMP }))
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
 
     assert.deepEqual(
       dados.missoes.ondas.map((onda) => onda.map((t) => t.id)),
@@ -337,7 +338,7 @@ describe('panel.mjs: missões, ondas e histórico', () => {
       { id: '2', title: 'dois', agent: 'developer', state: 'pending', depends: ['1'] },
     ])
 
-    const dados = element(collect(ctx.dir, { missao: STAMP }))
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
 
     assert.ok(Array.isArray(dados.missoes.ondas))
     const ciclo = JSON.stringify(dados.missoes.ciclo)
