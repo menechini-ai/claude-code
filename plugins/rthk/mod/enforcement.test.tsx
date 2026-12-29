@@ -1114,3 +1114,27 @@ test('falha ao gravar o registro da aprovação aparece para o usuário e no his
   expect(toasts.join()).toContain('não foi possível gravar a sua resposta')
   expect(eventsOf(w)).toContainEqual(expect.objectContaining({ type: 'violation', tool: 'AskUserQuestion' }))
 })
+
+test('CA7: o que já está approved no disco passa sem registro na mesma missão, e não em outra', async ($, on) => {
+  const w = world(on, { [M]: approving('approved', a1) })
+  const write = { tool: 'Write', file_path: `/proj/${M}` }
+  expect(await denyOf($, { ...write, content: approving('approved', a1) })).toBeUndefined()
+  expect(await denyOf($, { tool: 'Edit', file_path: `/proj/${M}`, old_string: '"status":"running"', new_string: '"status":"blocked"' })).toBeUndefined()
+  expect(w.toolCalls()).toBe(2)
+  const other = JSON.stringify({ ...JSON.parse(approving('approved', a1)), goal: 'outro' })
+  expect(await denyOf($, { ...write, content: other })).toContain(questionOf(LINE_A))
+  expect(w.toolCalls()).toBe(2)
+  expect(w.disk.get(APPROVALS)).toBe(undefined)
+})
+
+test('CA2: depois de Aprovar na pergunta, o Edit de pending para approved passa', async ($, on) => {
+  const question = questionOf(LINE_A)
+  const w = world(on, { [M]: approving('pending', a1) }, undefined, {
+    toolResult: e => (e.tool === 'AskUserQuestion' ? answered(question) : undefined),
+  })
+  const edit = { tool: 'Edit', file_path: `/proj/${M}`, old_string: '"decision":"pending"', new_string: '"decision":"approved"' }
+  expect(await denyOf($, edit)).toContain(question)
+  expect(await denyOf($, askInput(question))).toBeUndefined()
+  expect(await denyOf($, edit)).toBeUndefined()
+  expect(w.toolCalls()).toBe(2)
+})
