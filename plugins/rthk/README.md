@@ -30,7 +30,8 @@ Depois de importar, a nota do checklist de uma missão antiga sem `## Provas` po
 | --- | --- | --- |
 | Claude Code 2.1.287 ou superior | sim | o plugin usa módulos e hooks dessa versão |
 | `git`, em repositório, numa `feature/*` | sim | o guarda bloqueia commit em `main` e `develop` |
-| Ferramentas `Agent`, `Write`, `Read`, `Bash` e `AskUserQuestion` liberadas | sim | sem `Agent`, só a tarefa pequena, feita direto |
+| Ferramentas `Agent`, `Write`, `Read` e `Bash` liberadas | sim | sem `Agent`, só a tarefa pequena, feita direto |
+| `AskUserQuestion` liberada | só para decidir | sem ela, a decisão vai em texto e a missão fica `blocked` |
 | Node 22 ou superior | não | o checklist e o guarda só foram testados no Node 22 (o do CI) |
 | `gitleaks` | não | sem ele, o `security` marca `não verificado: segredos` |
 | `gh` | não | sem ele, você abre o PR à mão |

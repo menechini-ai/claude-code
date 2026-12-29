@@ -4,7 +4,7 @@ Confira antes de despachar qualquer agente. Obrigatório faltando: pare e diga o
 
 ## Ferramentas que o orquestrador precisa ter
 
-Você não consegue conferir isso por script: veja se elas estão na sua lista de ferramentas e se a permissão foi concedida. Se faltar, diga qual e pare.
+Você não consegue conferir isso por script: veja se elas estão na sua lista de ferramentas e se a permissão foi concedida. Se faltar uma obrigatória, diga qual e pare.
 
 | Ferramenta | Para quê | Obrigatória | Se faltar |
 | --- | --- | --- | --- |
