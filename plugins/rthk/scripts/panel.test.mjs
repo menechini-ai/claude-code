@@ -645,6 +645,61 @@ describe('panel.mjs: correções da revisão', () => {
     assert.equal(dados.governanca.violacoes.length, 2)
   })
 
+  test('bloqueios lista só delegações com estado blocked, não as concluídas', () => {
+    const ctx = repo({ comProjeto: true })
+    projeto(ctx, 'objetivo', 'entregar', '--pronto', 'testes verdes')
+    projeto(ctx, 'delegar', 'o1', '--owner', 'backend', '--resultado', 'rota', '--criterio', 'responde', '--prova', 'teste')
+    writeFileSync(
+      join(ctx.dir, 'plan', 'spec-202601010900.md'),
+      [
+        '# Spec',
+        '',
+        '- Status: confirmada pelo usuário',
+        '- Delegação: d1',
+        '',
+        '## Tarefas',
+        '- [ ] 1. Passo 1. — arquivos: src/api/pedidos.js — depende de: nada — entrega: passo',
+        '',
+      ].join('\n'),
+    )
+    writeJson(join(ctx.dir, 'mission.json'), {
+      goal: GOAL,
+      status: 'running',
+      tasks: [],
+      delegationId: 'd1',
+    })
+    projeto(ctx, 'delegacao-missao', 'd1', '--spec', '.rethinking/plan/spec-202601010900.md')
+    projeto(ctx, 'delegacao-estado', 'd1', 'verifying')
+    projeto(ctx, 'delegacao-estado', 'd1', 'done', '--evidencia', 'ok')
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+
+    assert.deepEqual(dados.governanca.bloqueios, [])
+  })
+
+  test('recusa de despacho (tool Agent) não se liga ao histórico e fica só em violações', () => {
+    const ctx = repo()
+    eventos(ctx, STAMP, [
+      { at: '2026-01-01T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' },
+      { at: '2026-01-01T09:00:01.000Z', type: 'spawn', id: 'a1', agent: 'rthk:developer', task: 'tarefa 1' },
+      {
+        at: '2026-01-01T09:00:02.000Z',
+        type: 'violation',
+        agent: 'rthk:developer',
+        tool: 'Agent',
+        reason: 'despacho recusado',
+      },
+    ])
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+    const historico = dados.agentes.historico
+
+    assert.equal(historico.length, 1)
+    assert.deepEqual(historico[0].bloqueios, [])
+    assert.equal(dados.governanca.violacoes.length, 1)
+    assert.equal(dados.governanca.violacoes[0].motivo, 'despacho recusado')
+  })
+
   test('worktrees em execução ignoram sobra de worktree de missão anterior', () => {
     const ctx = repo()
     writeJson(join(ctx.dir, 'plan', 'tarefa-1.wt.json'), {

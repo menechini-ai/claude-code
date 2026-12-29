@@ -336,11 +336,9 @@ export function collect(dir, { missao } = {}) {
     } else if (e.type === 'violation') {
       const motivo = typeof e.reason === 'string' ? e.reason : ''
       const agente = typeof e.agent === 'string' ? e.agent : ''
-      violacoes.push({
-        agente,
-        ferramenta: typeof e.tool === 'string' ? e.tool : '',
-        motivo,
-      })
+      const ferramenta = typeof e.tool === 'string' ? e.tool : ''
+      violacoes.push({ agente, ferramenta, motivo })
+      if (ferramenta === 'Agent') continue
       const chave = e.id !== undefined ? String(e.id) : null
       let row = chave ? porId.get(chave) : null
       if (!row && agente) {
@@ -426,7 +424,7 @@ export function collect(dir, { missao } = {}) {
   const achados = riscosProjeto
     .filter((r) => r.state === 'open')
     .map((r) => ({ id: r.id, nivel: r.level, texto: r.text }))
-  const bloqueios = delegacoesProjeto.map((d) => ({
+  const bloqueios = delegacoesProjeto.filter((d) => d.state === 'blocked').map((d) => ({
     id: d.id,
     estado: d.state,
     owner: d.owner,
