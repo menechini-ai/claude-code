@@ -41,7 +41,7 @@ No portão da spec, antes de pedir "Aprovar", inclua a linha de custo que o scri
 
 `Despachos previstos: <N> (<a> Sonnet, <b> Haiku); em paralelo: até 2; voltas de correção: até 2.`
 
-A conta do script: Sonnet = 1 `architect` + 2 `developer` por tarefa (testes vermelhos e código) + 1 `reviewer` (+ 1 `qa` com risco `medio` ou mais, + 1 `security` com `alto` ou mais); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. Missão `docs` ou `prompt` não tem fase vermelha (1 `developer` por tarefa). `search` não entra (só se faltar contexto). Acima de 8 despachos (sem contar os testes vermelhos) o script já acrescenta "recomende dividir a missão". O `teto` soma aos previstos as duas voltas de correção, cada uma com `developer`, `tester`, `reviewer` e os portões do risco. O `--custo` grava `.rethinking/budget.json` e o mod recusa o despacho que passar do teto, até o usuário aprovar `orcamento` em `approvals`.
+A conta do script: Sonnet = 1 `architect` + 2 `developer` por tarefa (testes vermelhos e código) + 1 `reviewer` (+ 1 `qa` com risco `medio` ou mais, + 1 `security` com `alto` ou mais); Haiku = 1 `tester` por tarefa (fase vermelha) + 1 `tester` de validação. Missão `docs` ou `prompt` não tem fase vermelha (1 `developer` por tarefa). `search` não entra (só se faltar contexto). Acima de 8 despachos (sem contar os testes vermelhos) o script já acrescenta "recomende dividir a missão". O `teto` soma aos previstos as duas voltas de correção, cada uma com `developer`, `tester`, `reviewer` e os portões do risco. O `--custo` grava `.rethinking/budget.json` e o mod recusa o despacho que passar do teto, até o usuário aprovar `orcamento` em `approvals`. Com `delegationId` no `mission.json` e `budget.dispatchesPerDelegation` declarado na política, o teto gravado é o menor entre o calculado e o declarado; sem a chave declarada ou sem `delegationId`, fica o calculado.
 
 ## Lições entre missões (`licoes.jsonl`)
 
@@ -65,7 +65,7 @@ Cada `CA` da spec tem uma linha em `## Provas` (`references/spec.md`). A evidên
 node "${CLAUDE_PLUGIN_ROOT}/scripts/proof.mjs"
 ```
 
-Use `/rthk:verify` (ou rode cada comando pendente, um Bash por vez, exatamente como está na spec); `revisão` pendente pede despachar o `reviewer`. Ninguém escreve `evidence.jsonl` à mão nem roda `proof.mjs registrar`. Com projeto, `CA` não provado e sem aprovação `dispensa-evidencia-CA<n>` válida impede `done` e atestado. Spec com o mesmo conteúdo já conferida por outra missão (linha `spec-fechada` no `evidence.jsonl`, gravada quando o `done` passa) não é cobrada de novo; editar a spec volta a cobrar.
+Use `/rthk:verify` (ou rode cada comando pendente, um Bash por vez, exatamente como está na spec); `revisão` pendente pede despachar o `reviewer`. Ninguém escreve `evidence.jsonl` à mão nem roda `proof.mjs registrar` ou `proof.mjs conferir`. Com projeto, `CA` não provado e sem aprovação `dispensa-evidencia-CA<n>` válida impede `done` e atestado. Spec com o mesmo conteúdo já conferida por outra missão (linha `spec-fechada` no `evidence.jsonl`, gravada quando o `done` passa) não é cobrada de novo; editar a spec volta a cobrar. CA dispensado por aprovação passa no `conferir`, mas não grava `spec-fechada` nem fecha a spec.
 
 ## Atestado da entrega (`attest.jsonl`)
 

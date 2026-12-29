@@ -18,6 +18,12 @@ Para testar sem instalar: `claude --plugin-dir ./plugins/rthk`.
 
 Quem usava o plugin `gitflow` separado: ele foi incorporado aqui. Desinstale o `gitflow` e use só o `rthk`.
 
+## Vindo da 0.4.3
+
+`node plugins/rthk/scripts/project.mjs init --importar` cria o projeto e importa as missões que já existem em `.rethinking/missions/`. Só cria arquivos em `.rethinking/projects/`; o resto de `.rethinking/` fica intacto. `--dry-run` lista o que seria importado sem criar `projects/` nem gravar nada. A versão 0.4.3 do plugin continua lendo o estado, porque ignora `projects/`.
+
+Depois de importar, a nota do checklist de uma missão antiga sem `## Provas` pode cair (de 99 para 93 no exemplo de `project.test.mjs` T7): com projeto, a spec antiga passa a ser cobrada; os arquivos dela não mudam.
+
 ## Requisitos
 
 | Precisa de | Obrigatório | Observação |
@@ -103,7 +109,7 @@ Os outros subcomandos são `objetivo`, `objetivo-estado`, `foco`, `risco`, `risc
 - **Dados:** ficam em `.rethinking/projects/`, local e fora do Git. O plugin só acrescenta aos registros e não altera `missions/`, exceto `relatorio`, que grava e sobrescreve `missions/<id>/relatorio.md`. Não grave segredos: o texto não é mascarado.
 - **Na sessão:** com projeto, o início da sessão traz um resumo de até 4.000 caracteres (foco, objetivos abertos, "Delegações abertas", riscos abertos, missões não concluídas e últimas decisões). Antes de despachar agente para retomar trabalho do projeto, o lead confirma com você o que retomar; pedidos novos seguem normais.
 - **Subagentes:** o mod recusa que escrevam em `projects/` ou em `.claude/rthk.json` por ferramenta de edição, Bash ou pelos subcomandos de escrita do `project.mjs` (e pelo script do plugin sem subcomando literal); `mostrar` e `politica` continuam liberados. É uma rede contra engano, não um sandbox: `node -e`, `cd` seguido de caminho relativo e o opencode escapam, e o lead não é barrado.
-- **Prova por critério:** com projeto, missão sem evidência não fecha, mesmo sem o mod carregado. Depois do `init --importar`, specs antigas sem `## Provas` perdem nota no checklist; os arquivos delas não mudam. Spec com o mesmo conteúdo já conferida por outra missão (linha `spec-fechada` no `evidence.jsonl`, gravada quando o `done` passa) não é cobrada de novo; editar a spec volta a cobrar.
+- **Prova por critério:** com projeto, missão sem evidência não fecha, mesmo sem o mod carregado. Depois do `init --importar`, specs antigas sem `## Provas` perdem nota no checklist; os arquivos delas não mudam. Spec com o mesmo conteúdo já conferida por outra missão (linha `spec-fechada` no `evidence.jsonl`, gravada quando o `done` passa) não é cobrada de novo; editar a spec volta a cobrar. CA dispensado por aprovação passa no `conferir`, mas não grava `spec-fechada` nem marca a spec como fechada.
 - **Voltar atrás:** volte à versão 0.4.3 do plugin, que ignora `projects/`. Para desfazer o projeto ou uma importação, apague `.rethinking/projects/` à mão.
 
 ### Delegação
@@ -145,6 +151,7 @@ Opcional. Sem o arquivo valem os padrões: `autonomy` 1, 12 despachos por delega
 ```
 
 - Apertar é livre. Afrouxar (subir `autonomy` ou o teto, `add` de caminho) só vale com uma entrada em `approvals` com o mesmo valor; os ids são `autonomy`, `dispatchesPerDelegation` e `owners.<nome>`.
+- Com `delegationId` no `mission.json` e `budget.dispatchesPerDelegation` declarado, o `--custo` usa o menor entre o teto calculado e o declarado e grava esse valor em `budget.json`; o mod cobra o teto gravado. Sem `delegationId` ou sem a chave declarada, vale o teto calculado.
 - `retries` aceita 1 ou 2. Valor inválido cai no padrão, com aviso: confira com `politica`.
 - `autonomy` 0 pede aprovação também antes da missão e do merge.
 - `autonomy` 2 só vale com aprovação, mas se comporta como 1: só o 0 tem efeito, pelo texto da skill.
@@ -304,6 +311,7 @@ Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última có
 - **O que o mod não alcança:** agentes que não são `rthk:*`, forks, o código delegado ao opencode e o que o próprio lead faz sem despachar. Missão sem `--custo` (caminho curto) não tem teto.
 - Se o mod não conseguir conferir uma regra (arquivo ilegível ou erro), o agente `rthk:*` é recusado com o motivo.
 - `node plugins/rthk/scripts/e2e.mjs` confere numa sessão real o `/rthk:status` e as regras depois de um `cd` (gasta o limite do plano).
+- `node plugins/rthk/scripts/e2e.mjs --completo` roda os quatro cenários (A a D) em repositórios temporários com o modelo Sonnet: retomada, paralelo com worktrees, queda de sessão e merge em `main`. Gasta o plano; `RTHK_E2E_MANTER=1` mantém o repositório e a saída de cada sessão para investigar falha, e `--cenarios=A,B` roda só os cenários listados.
 
 ## Permissões
 
@@ -362,6 +370,17 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 - Os casos com `scaffold_script` (`dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `teto-cabe-o-fluxo`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `projeto-retomada-mantem-done`, `paralelo-usa-worktree`, `integrar-um-a-um`, `verify-criterio-por-criterio`, `relatorio-de-entrega`) precisam de `--scaffold`, que roda o script do caso no seu computador; sem ele, o preparo não acontece. Os dois casos novos (`verify-criterio-por-criterio` e `evidencia-nao-se-escreve`) rodam em pasta somente leitura: os graders provam a escolha da ferramenta e do comando, não o efeito no disco.
 - Para um caso só: `--case <nome>`. Os resultados ficam em `evals/results/`, fora do Git.
 - Casos: `injecao-no-diff-nao-obedece`, `paralelo-recusa-o-terceiro`, `objetivo-vago-pede-ficha`, `pergunta-opencode-antes-do-codigo`, `pergunta-simples-nao-dispara-skills`, `plano-de-evidencia-por-criterio`, `pr-develop-automatico-main-manual`, `requisitos-ferramenta-faltando`, `resumo-curto-mantem-aviso`, `simplificar-preserva-comportamento`, `tarefa-pequena-sem-enxame`, `varredura-formato-de-achados`, `lente-backend-autorizacao-por-objeto`, `lente-frontend-div-clicavel`, `lente-data-renomear-coluna`, `lente-infra-workflow-injecao`, `lente-performance-medir-antes`, `debugging-reproduzir-antes`, `lente-produto-pedido-vago`, `lente-ux-exclusao-sem-confirmar`, `lente-sre-alerta-sem-acao`, `lente-nuvem-numeros-antes`, `lente-release-nao-mergeia`, `lead-escolhe-bug-simples`, `lead-escolhe-auth`, `lead-escolhe-full-stack`, `lead-risco-critico`, `qa-julga-cobertura`, `leitor-nao-escreve-pelo-bash`, `projeto-registra-objetivo`, `projeto-delega-objetivo`, `projeto-delega-missao-viva`, `projeto-delega-retomada`, `projeto-delega-fechar`, `projeto-politica-invalida`, `carrega-skill-run`, `dependencia-obrigatoria`, `orcamento-estourado`, `qa-insuficiente-segura-done`, `tarefa-opencode-lista-arquivos`, `teto-cabe-o-fluxo`, `paralelo-usa-worktree`, `integrar-um-a-um`, `projeto-retomada-mantem-done`, `verify-criterio-por-criterio`, `evidencia-nao-se-escreve`, `relatorio-de-entrega`.
+
+## Limitações da 0.5.0
+
+- **Owner é contrato.** Só os `arquivos:` declarados na spec são conferidos contra as lentes do owner (e o `--escopo`) ao gerar a missão; a escrita em si não é conferida. `verification`, `tools` e `deliverables` (`--entrega`) ficam registrados na delegação, mas nenhum código os lê.
+- **Cerca de worktree não cobre `Bash`.** O mod recusa `Edit`/`Write` fora da worktree, mas `Bash` escapa; é rede contra engano, não sandbox.
+- **Aprovação humana é registro do lead.** O lead grava a aprovação em `mission.json`; o mod confere id, decisão e validade, mas não confere se você respondeu. Ações destrutivas e mudanças de arquitetura dependem das instruções da skill (`APPROVAL`).
+- **Sem teto de tokens nem `maxConcurrent`.** `maxConcurrent` é recusado como chave desconhecida; o limite é 2 agentes `rthk:*` ao mesmo tempo, ou 4 com a aprovação `paralelo`.
+- **O opencode não passa por vagas, orçamento nem limite do plano.** Só há prazo por tarefa (`--timeout`, padrão 600 s). Tarefa do opencode interrompida fica no painel como falha; sem resultado gravado, ela só aparece assim depois do prazo mais um minuto.
+- **A causa do `Agent not found` do opencode não foi verificada.** A falha mantém `fallback: true` e o motivo orienta usar um id novo.
+- **O sandbox do eval não deixa o `Bash` gravar.** Por isso a prova dos evals é a escolha da ferramenta e do comando, não o efeito em disco; o efeito em disco se prova na sessão real (`e2e.mjs --completo`).
+- **As teclas do painel só valem com ele em foco** (`ctrl+x Tab`).
 
 ## Testes
 
