@@ -48,6 +48,17 @@ test('proof.mjs registrar por Bash é recusado em qualquer caminho', async () =>
   }
 })
 
+test('proof.mjs conferir por Bash é recusado em qualquer caminho', async () => {
+  const commands = [
+    `node ${PROOF} conferir`,
+    `echo '{"status":"done"}' | node ${PROOF} conferir`,
+    'cd plugins/rthk/scripts && node proof.mjs conferir',
+  ]
+  for (const command of commands) {
+    expect([command, typeof evidenceDenial('Bash', { command })]).toEqual([command, 'string'])
+  }
+})
+
 test('ler evidence.jsonl e os outros subcomandos do proof.mjs passam', async () => {
   const free: [string, Record<string, unknown>][] = [
     ['Read', { file_path: EVIDENCE }],
@@ -55,7 +66,6 @@ test('ler evidence.jsonl e os outros subcomandos do proof.mjs passam', async () 
     ['Bash', { command: `grep -n CA1 ${EVIDENCE}` }],
     ['Bash', { command: `head ${EVIDENCE}` }],
     ['Bash', { command: `node ${PROOF} status` }],
-    ['Bash', { command: `node "\${CLAUDE_PLUGIN_ROOT}/scripts/proof.mjs" conferir` }],
     ['Bash', { command: `node --check ${PROOF}` }],
     ['Bash', { command: `echo "evidence.jsonl"` }],
     ['Write', { file_path: '/proj/src/a.ts', content: 'x' }],

@@ -576,4 +576,22 @@ describe('proof.mjs: spec fechada por outra missão', () => {
     assert.equal(b.status, 1)
     assert.match(b.stdout, /CA1/)
   })
+
+  test('PR5: status diz que a spec foi fechada por outra missão em vez de listar os CA', () => {
+    const ctx = repo(SPEC)
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    assert.equal(conferir(ctx, mission()).status, 0)
+
+    const B = '20260102090000'
+    mkdirSync(join(ctx.dir, 'missions', B), { recursive: true })
+    writeFileSync(
+      join(ctx.dir, 'missions', 'current.json'),
+      JSON.stringify({ id: B, goal: GOAL, status: 'running', tasks: {}, decided: [] }),
+    )
+
+    const r = status(ctx)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /fechada por outra missão/)
+    assert.doesNotMatch(r.stdout, /\bCA1\b/)
+  })
 })

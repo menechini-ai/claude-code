@@ -319,6 +319,10 @@ const status = (dir) => {
     return 2
   }
   const ctx = contexto(dir)
+  if (ctx?.active && specFechadaPorOutra(dir, ctx.id, spec.text)) {
+    process.stdout.write('spec fechada por outra missão; nada pendente\n')
+    return 0
+  }
   const linhas = estados(dir, ctx, spec.text)
   const out = []
   const pendentes = []

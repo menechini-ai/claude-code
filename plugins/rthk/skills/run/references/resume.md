@@ -65,7 +65,7 @@ Cada `CA` da spec tem uma linha em `## Provas` (`references/spec.md`). A evidên
 node "${CLAUDE_PLUGIN_ROOT}/scripts/proof.mjs"
 ```
 
-Use `/rthk:verify` (ou rode cada comando pendente, um Bash por vez, exatamente como está na spec); `revisão` pendente pede despachar o `reviewer`. Ninguém escreve `evidence.jsonl` à mão nem roda `proof.mjs registrar`. Com projeto, `CA` não provado e sem aprovação `dispensa-evidencia-CA<n>` válida impede `done` e atestado.
+Use `/rthk:verify` (ou rode cada comando pendente, um Bash por vez, exatamente como está na spec); `revisão` pendente pede despachar o `reviewer`. Ninguém escreve `evidence.jsonl` à mão nem roda `proof.mjs registrar`. Com projeto, `CA` não provado e sem aprovação `dispensa-evidencia-CA<n>` válida impede `done` e atestado. Spec com o mesmo conteúdo já conferida por outra missão (linha `spec-fechada` no `evidence.jsonl`, gravada quando o `done` passa) não é cobrada de novo; editar a spec volta a cobrar.
 
 ## Atestado da entrega (`attest.jsonl`)
 
