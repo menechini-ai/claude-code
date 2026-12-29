@@ -123,16 +123,17 @@ Missão com `delegationId` (`rthk:project`): mantenha `projectId` e `delegationI
 Cada subagente já começa com contexto vazio; quem acumula contexto é você. Ao fechar uma fase (spec aprovada, testes vermelhos, verde, validação), grave o `mission.json` e o `plan/` completos, de modo que a próxima fase só precise deles (nada importante fica só na conversa). Depois diga em uma linha: `Fase N fechada. Rode /clear e depois /rthk:run para retomar.` O plugin não consegue executar `/clear` sozinho: só o usuário digita. A retomada (passo 0b) continua da fase certa. Só peça isso se o contexto estiver pesado (Claude Code avisa), não a cada tarefa pequena.
 
 ## Quando precisar de decisão
-Grave a aprovação no `mission.json`, depois pergunte (AskUserQuestion) com as opções Aprovar, Rejeitar e Ajustar, neste formato e nada mais:
+O mod só grava `decision: "approved"` se você viu o usuário responder `Aprovar` à pergunta no formato exato:
+1. Grave o `mission.json` com a aprovação **sem** `decision` (`id` só com letras, números, `.`, `_`, `-`; `action` sem `libera:` nem `; até `).
+2. No chat, mostre **DECISÃO NECESSÁRIA**: Ação, Motivo, Impacto, Recomendação e, só no portão da spec, Checklist (nota e itens que falharam).
+3. `AskUserQuestion` com `multiSelect: false`, opções `Aprovar`, `Rejeitar`, `Ajustar` (nessa ordem), sem `answers`; o texto da pergunta é só uma linha por aprovação e `Aprovar?` na última:
+```
+[a1] <action> (libera: <efeito>); até <until>
+Aprovar?
+```
+`; até` só com `until`. `(libera: ...)` só nestes ids: `paralelo` = `até 4 agentes rthk ao mesmo tempo`; `orcamento[-n]` = `mais 4 despachos`; `dispensa-qa` = `fechar sem o qa ou com testes INSUFICIENTES`; `dispensa-evidencia-CA<n>` = `fechar sem prova do CA<n>`; outro `dispensa-<x>` = `pular o portão <x>`; `critico` = `a ação de risco crítico descrita`.
 
-**DECISÃO NECESSÁRIA**
-- Ação: o que precisa ser feito.
-- Motivo: por que precisa de aprovação.
-- Impacto: consequência.
-- Recomendação: sua sugestão.
-- Checklist: a nota e os itens que falharam (só no portão da spec; nos demais, omita a linha).
-
-Registre a resposta em `decision`. Sem decisão pendente, não interrompa o usuário.
+Registre a resposta em `decision`. Texto livre no chat, silêncio e resposta por ociosidade não aprovam. Sem tela (`claude -p`), grave `status: "blocked"` com `pendencias`. Sem decisão pendente, não interrompa o usuário.
 
 ## Formato final
 **RETHINKING — Resultado**
