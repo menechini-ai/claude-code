@@ -1032,6 +1032,17 @@ test('CA2: sem missão no disco, a resposta não é registrada', async ($, on) =
   expect(w.disk.get(APPROVALS)).toBe(undefined)
 })
 
+test('resposta sem missão com goal no disco avisa o usuário que não foi registrada', async ($, on) => {
+  const toasts: string[] = []
+  const question = questionOf(LINE_A)
+  const w = world(on, {}, undefined, { toolResult: () => answered(question), onToast: e => toasts.push(JSON.stringify(e)) })
+  await $.tool.call(askInput(question) as never)
+  w.disk.set(M, '{"status":"running"}')
+  await $.tool.call(askInput(question) as never)
+  expect(toasts.filter(t => t.includes('não foi registrada')).length).toBe(2)
+  expect(w.disk.get(APPROVALS)).toBe(undefined)
+})
+
 test('CA4: AskUserQuestion com answers ou annotations na entrada é recusado antes de rodar', async ($, on) => {
   const { w } = askWorld(on)
   const question = questionOf(LINE_A)

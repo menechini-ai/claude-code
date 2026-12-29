@@ -114,5 +114,7 @@ export const approvalDenial = (content: unknown, before: unknown, records: reado
   if (lines.includes(undefined)) {
     return 'rthk: há aprovação approved que não cabe numa pergunta (id só com letras, números, ".", "_" e "-"; ação sem "libera:", "; até " nem caractere de controle ou invisível; until sem espaço, como 2026-12-30T00:00:00Z). Corrija o item.'
   }
-  return `rthk: approved sem a sua aprovação registrada. Pergunte com AskUserQuestion (header "${HEADER}", multiSelect false, sem preview, opções em label: description ${OPTIONS.map(o => `${o.label}: "${o.description}"`).join(', ')}), exatamente com este texto:\n${[...lines, LAST_LINE].join('\n')}\nSem tela para responder, grave status "blocked" com pendencias.`
+  // A resposta é gravada sob o goal do disco: sem esta missão lá, ela se perde.
+  const first = saved?.goal === undefined || saved.goal !== next.goal ? 'Antes de perguntar, grave o mission.json sem `decision` (com o goal desta missão). ' : ''
+  return `rthk: approved sem a sua aprovação registrada. ${first}Pergunte com AskUserQuestion (header "${HEADER}", multiSelect false, sem preview, opções em label: description ${OPTIONS.map(o => `${o.label}: "${o.description}"`).join(', ')}), exatamente com este texto:\n${[...lines, LAST_LINE].join('\n')}\nSem tela para responder, grave status "blocked" com pendencias.`
 }

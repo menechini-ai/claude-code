@@ -218,6 +218,12 @@ test('approvalDenial: sem registro recusa e mostra a pergunta exata', async () =
   for (const text of [...OPTIONS, 'blocked', 'pendencias']) expect(denied).toContain(text)
 })
 
+test('approvalDenial: sem a missão no disco manda gravar sem decision antes de perguntar', async () => {
+  const hint = 'Antes de perguntar, grave o mission.json sem `decision`'
+  for (const before of [null, '', 'não é json', '{"approvals":[]}', file([], 'outro')]) expect(approvalDenial(file([item()]), before, [])).toContain(hint)
+  expect(approvalDenial(file([item()]), file([]), [])).not.toContain(hint)
+})
+
 test('approvalDenial: com registro que cobre a linha, passa', async () => {
   expect(approvalDenial(file([item()]), null, [record()])).toBeUndefined()
 })

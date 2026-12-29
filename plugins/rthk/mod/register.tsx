@@ -502,26 +502,32 @@ const approvalCheck = async ($: EngineInterface, content: unknown): Promise<stri
  * saved approves nothing, so the user and the history are told, outside `inTurn` because `record` takes a turn.
  */
 const recordApprovals = async ($: EngineInterface, result: unknown) => {
-  let failed = false
+  let lost: string | undefined
   await inTurn(async () => {
     try {
       const items = approvedItems(result)
       if (!items.length || !(await $.session.surfaces()).length) return
-      const { goal } = JSON.parse(String(await $.fs.read(await inProject($, MISSION_PATH)))) as { goal?: string }
-      if (goal === undefined) return
+      // Sem arquivo ou com JSON quebrado, não há goal; o texto cru é o que approvalDenial compara.
+      const goal = await inProject($, MISSION_PATH)
+        .then(path => $.fs.read(path))
+        .then(text => (JSON.parse(String(text)) as { goal?: string } | null)?.goal)
+        .catch(() => undefined)
+      if (goal === undefined) {
+        lost = `rthk: a sua resposta não foi registrada: não há missão com goal em ${MISSION_PATH}; a aprovação não vale. Grave o mission.json sem \`decision\` e pergunte de novo.`
+        return
+      }
       const file = await inProject($, APPROVALS_FILE)
       const before = String(await $.fs.read(file).catch(() => ''))
       const at = await $.clock.now()
       const added = items.map(({ line, answer }) => `${JSON.stringify({ at, goal, line, answer } satisfies ApprovalRecord)}\n`)
       await $.fs.write(file, before + added.join(''))
     } catch {
-      failed = true
+      lost = `rthk: não foi possível gravar a sua resposta em ${APPROVALS_FILE}; a aprovação não vale. Pergunte de novo.`
     }
   })
-  if (!failed) return
-  const warning = `rthk: não foi possível gravar a sua resposta em ${APPROVALS_FILE}; a aprovação não vale. Pergunte de novo.`
-  $.ui.toast(warning)
-  await record($, { type: 'violation', agent: 'lead', tool: 'AskUserQuestion', reason: warning })
+  if (!lost) return
+  $.ui.toast(lost)
+  await record($, { type: 'violation', agent: 'lead', tool: 'AskUserQuestion', reason: lost })
 }
 
 /**
