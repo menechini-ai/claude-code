@@ -4,11 +4,25 @@ import { expect, test } from 'claude-code/testing'
 const NOW = Date.parse('2026-10-03T18:00:00Z')
 const HISTORY = '.rethinking/missions/20261003180000'
 
-type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string; cwd?: string }[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void; failClock: () => void; failAgentList: () => void; toolCalls: () => number }
+type Run = { argv: string[]; init?: { cwd?: string; stdin?: string } }
+type World = { disk: Map<string, string>; agents: { id: string; status: string; type: string; cwd?: string }[]; runs: Run[]; started: () => number; first: Promise<void>; hold: (path: string, calls: number[]) => () => void; finish: (id: string) => void; failClock: () => void; failAgentList: () => void; failRead: (path: string) => void; toolCalls: () => number }
 
-const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ value: NOW }), opts: { listSpawns?: boolean } = {}): World => {
+const world = (
+  on: any,
+  files: Record<string, unknown> = {},
+  clock = () => ({ value: NOW }),
+  opts: {
+    listSpawns?: boolean
+    exitCode?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => number
+    stdout?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => string
+    processThrows?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => boolean
+    toolResult?: (e: { tool?: string; command?: string }) => unknown
+  } = {},
+): World => {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
   const agents: World['agents'] = []
+  const runs: Run[] = []
+  const unreadable = new Set<string>()
   const held: { path: string; calls: number[]; seen: number; gate: Promise<void> }[] = []
   const key = (p: string) => p.slice(p.lastIndexOf('.rethinking'))
   let n = 0
@@ -26,9 +40,9 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
     if (broken) throw new Error('clock failed')
     return clock()
   })
-  on('tool.call', () => {
+  on('tool.call', (_$: unknown, e: { tool?: string; command?: string }) => {
     calls++
-    return { result: 'ok', text: 'ok' }
+    return (opts.toolResult?.(e) as Record<string, unknown> | undefined) ?? { result: 'ok', text: 'ok' }
   })
   on('session.root', () => ({ value: '/proj' }))
   on('agent.list', () => {
@@ -40,8 +54,17 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
     return { value: [...disk.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => ({ name: k.slice(dir.length), kind: 'file' })) }
   })
   on('fs.read', async (_$: unknown, e: { path: string }) => {
+    if (unreadable.has(key(e.path))) throw new Error('read failed')
     for (const h of held) if (key(e.path) === h.path && h.calls.includes(++h.seen)) await h.gate
     return { value: disk.get(key(e.path)) ?? '' }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  on('process.run', (_$: unknown, e: { argv: readonly string[]; init?: { cwd?: string; stdin?: string } }) => {
+    runs.push({ argv: [...e.argv], init: e.init })
+    if (opts.processThrows?.(e.argv, e.init)) throw new Error('process failed')
+    const exitCode = opts.exitCode?.(e.argv, e.init) ?? 0
+    const stdout = opts.stdout?.(e.argv, e.init) ?? ''
+    return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
     disk.set(key(e.path), e.text)
@@ -56,8 +79,12 @@ const world = (on: any, files: Record<string, unknown> = {}, clock = () => ({ va
   return {
     disk,
     agents,
+    runs,
     first,
     started: () => agents.length,
+    failRead: path => {
+      unreadable.add(key(path))
+    },
     hold: (path, calls) => {
       let open = () => {}
       held.push({ path, calls, seen: 0, gate: new Promise<void>(r => (open = r)) })
@@ -435,4 +462,458 @@ test('a subagent cannot write the worktree records or patches of a task, the lea
   const lead = await $.tool.call({ tool: 'Write', file_path: '/proj/.rethinking/plan/tarefa-1.wt.json', content: '{}' } as never)
   expect((lead as { deny?: string }).deny).toBeUndefined()
   expect(w.toolCalls()).toBe(1)
+})
+
+const CURRENT_MISSION = '.rethinking/missions/current.json'
+const EVENTS = `${HISTORY}/events.jsonl`
+const PROJETO = '.rethinking/projects/current.json'
+const PR_SHA = '0123456789abcdef0123456789abcdef01234567'
+const prAudit = (n: number, sha = PR_SHA) => ({
+  [`.rethinking/plan/pr-audit-${n}.json`]: { verdict: 'PASS', headSha: sha, findings: [] },
+})
+const mergeCmd = (n: number | '' = 7) => `node plugins/rthk/scripts/merge-develop.mjs ${n}`.trim()
+const eventsOf = (w: World) =>
+  (w.disk.get(EVENTS) ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => JSON.parse(l) as Record<string, unknown>)
+const activeMission = () => ({
+  [M]: mission(),
+  [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+  [EVENTS]: '',
+})
+
+test('CA7: o mod registra Bash visto fora de worktree e ignora worktree e background', async ($, on) => {
+  const w = world(on, activeMission())
+  const registrars = () => w.runs.filter(r => r.argv.includes('registrar'))
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(registrars().length).toBe(1)
+  const call = registrars()[0]!
+  expect(call.argv[0]).toBe('node')
+  expect(call.argv[1]).toMatch(/scripts\/proof\.mjs$/)
+  expect(call.argv[2]).toBe('registrar')
+  expect(call.init?.cwd).toBe('/proj')
+  expect(JSON.parse(call.init?.stdin ?? '{}')).toMatchObject({ kind: 'command', command: 'node --test', ok: true })
+  expect(w.runs.filter(r => r.argv.includes('snapshot')).length).toBe(1)
+
+  const tester = JSON.parse(await spawn($, 'testar', 'rthk:tester'))
+  await $.tool.call({ tool: 'Bash', agentId: tester.agentId, command: 'node --test' } as never)
+  expect(registrars().length).toBe(2)
+
+  w.agents.push({ id: 'w1', status: 'running', type: 'rthk:developer', cwd: '/proj/.rethinking/wt/1' })
+  await $.tool.call({ tool: 'Bash', agentId: 'w1', command: 'node --test' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'node --test', run_in_background: true } as never)
+  expect(registrars().length).toBe(2)
+})
+
+test('CA10: Write ou Edit com done é recusado quando proof.mjs conferir sai com 1', async ($, on) => {
+  let proofCode = 1
+  const w = world(
+    on,
+    {
+      [M]: mission(),
+      [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+      [PROJETO]: { id: 'p-20261003-ab12' },
+    },
+    undefined,
+    { exitCode: argv => (argv.includes('conferir') ? proofCode : 0) },
+  )
+  const done = mission({ status: 'done' })
+  const write = async () =>
+    ((await $.tool.call({ tool: 'Write', file_path: `/proj/${M}`, content: JSON.stringify(done) } as never)) as { deny?: string }).deny
+
+  expect(await write()).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+  const conferir = w.runs.filter(r => r.argv.includes('conferir'))
+  expect(conferir.length).toBe(1)
+  expect(conferir[0]!.init?.cwd).toBe('/proj')
+  expect(JSON.parse(conferir[0]!.init?.stdin ?? '{}').status).toBe('done')
+
+  const edited = await $.tool.call({ tool: 'Edit', file_path: `/proj/${M}`, old_string: '"status":"running"', new_string: '"status":"done"' } as never)
+  expect((edited as { deny?: string }).deny).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+
+  proofCode = 0
+  expect(await write()).toBe(undefined)
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA9: sem projects/current.json, Write com done passa e conferir não roda', async ($, on) => {
+  const w = world(
+    on,
+    {
+      [M]: mission(),
+      [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+      [EVENTS]: '',
+    },
+    undefined,
+    { exitCode: argv => (argv.includes('conferir') ? 1 : 0) },
+  )
+  const done = mission({ status: 'done' })
+  const result = await $.tool.call({ tool: 'Write', file_path: `/proj/${M}`, content: JSON.stringify(done) } as never)
+  expect((result as { deny?: string }).deny).toBeUndefined()
+  expect(w.runs.filter(r => r.argv.includes('conferir')).length).toBe(0)
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA10: erro de process.run ao conferir done em projeto recusa', async ($, on) => {
+  const w = world(
+    on,
+    {
+      [M]: mission(),
+      [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+      [PROJETO]: { id: 'p-20261003-ab12' },
+    },
+    undefined,
+    { processThrows: argv => argv.includes('conferir') },
+  )
+  const done = mission({ status: 'done' })
+  const result = await $.tool.call({ tool: 'Write', file_path: `/proj/${M}`, content: JSON.stringify(done) } as never)
+  expect((result as { deny?: string }).deny).toBeTruthy()
+  expect(w.runs.filter(r => r.argv.includes('conferir')).length).toBe(1)
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CRITICO: Bash com isError true envia ok false ao proof.mjs registrar', async ($, on) => {
+  const w = world(on, activeMission(), undefined, {
+    toolResult: () => ({ isError: true, result: 'error', text: 'comando falhou' }),
+  })
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  const registrars = w.runs.filter(r => r.argv.includes('registrar'))
+  expect(registrars.length).toBe(1)
+  expect(JSON.parse(registrars[0]!.init?.stdin ?? '{}')).toMatchObject({ kind: 'command', command: 'node --test', ok: false })
+})
+
+test('CA12: escrita em evidence.jsonl e proof.mjs registrar são recusadas para lead e subagente', async ($, on) => {
+  const w = world(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  const evidence = '/proj/.rethinking/missions/20261003180000/evidence.jsonl'
+  const call = async (tool: string, agentId: string | undefined, input: Record<string, unknown>) =>
+    ((await $.tool.call({ tool, ...(agentId ? { agentId } : {}), ...input } as never)) as { deny?: string }).deny || ''
+
+  for (const agentId of [undefined, developer.agentId]) {
+    expect(await call('Write', agentId, { file_path: evidence, content: '{}' })).toBeTruthy()
+    expect(await call('Edit', agentId, { file_path: evidence, old_string: 'a', new_string: 'b' })).toBeTruthy()
+    expect(await call('Bash', agentId, { command: `echo x >> ${evidence}` })).toBeTruthy()
+    expect(await call('Bash', agentId, { command: 'node plugins/rthk/scripts/proof.mjs registrar' })).toBeTruthy()
+  }
+  expect(w.toolCalls()).toBe(0)
+
+  expect(await call('Bash', undefined, { command: 'node plugins/rthk/scripts/proof.mjs status' })).toBe('')
+  expect(await call('Bash', developer.agentId, { command: `cat ${evidence}` })).toBe('')
+  expect(w.toolCalls()).toBe(2)
+})
+
+test('CA12: com o hook falhando, escrever evidence.jsonl é recusado para lead e subagente', async ($, on) => {
+  const w = world(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  w.failClock()
+  const evidence = '/proj/.rethinking/missions/20261003180000/evidence.jsonl'
+  const call = async (tool: string, agentId: string | undefined, input: Record<string, unknown>) =>
+    ((await $.tool.call({ tool, ...(agentId ? { agentId } : {}), ...input } as never)) as { deny?: string }).deny || ''
+
+  for (const agentId of [undefined, developer.agentId]) {
+    expect(await call('Write', agentId, { file_path: evidence, content: '{}' })).toBeTruthy()
+    expect(await call('Bash', agentId, { command: `echo x >> ${evidence}` })).toBeTruthy()
+  }
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA16: recusa de despacho e de ferramenta grava violation com agent, tool e reason', async ($, on) => {
+  const w = world(on, {
+    [M]: mission(),
+    [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+    [EVENTS]: '',
+  })
+  await spawn($, 'a')
+  await spawn($, 'b')
+  expect(await spawn($, 'c')).toContain('máximo 2')
+  w.finish('g1')
+  const tester = JSON.parse(await spawn($, 'testar', 'rthk:tester'))
+  const refused = await $.tool.call({ tool: 'Bash', agentId: tester.agentId, command: 'echo x > a.js' } as never)
+  expect((refused as { deny?: string }).deny).toBeTruthy()
+
+  const events = eventsOf(w)
+  const dispatch = events.find(e => e.type === 'violation' && String(e.reason).includes('máximo 2'))
+  expect(dispatch).toBeTruthy()
+  expect(dispatch!.agent).toBe('rthk:developer')
+  expect(typeof dispatch!.tool).toBe('string')
+  expect(String(dispatch!.tool).length).toBeGreaterThan(0)
+
+  const tool = events.find(e => e.type === 'violation' && e.tool === 'Bash')
+  expect(tool).toBeTruthy()
+  expect(String(tool!.reason)).toContain('só lê')
+  expect(typeof tool!.agent).toBe('string')
+})
+
+test('CA18: merge-develop é recusado sem PASS visto do pr-audit para o headSha', async ($, on) => {
+  const w = world(on, { ...prAudit(7), ...prAudit(8, 'ffffffffffffffffffffffffffffffffffffffff') })
+  const denied = async (n: number | '' = 7) =>
+    ((await $.tool.call({ tool: 'Bash', command: mergeCmd(n) } as never)) as { deny?: string }).deny
+
+  expect(await denied(7)).toBeTruthy()
+  expect(await denied(8)).toBeTruthy()
+  expect(await denied('')).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA18: PASS de rthk:developer não libera o merge', async ($, on) => {
+  const sha = '2222222222222222222222222222222222222222'
+  const w = world(on, { ...prAudit(11, sha) })
+  const dev = JSON.parse(await spawn($, 'implementar', 'rthk:developer'))
+  await $.turn.complete({ agentId: dev.agentId, answer: `PASS\nSHA: ${sha}\n` } as never)
+  const denied = ((await $.tool.call({ tool: 'Bash', command: mergeCmd(11) } as never)) as { deny?: string }).deny
+  expect(denied).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA18: PASS seguido de FAIL no mesmo SHA recusa o merge', async ($, on) => {
+  const sha = '3333333333333333333333333333333333333333'
+  const w = world(on, { ...prAudit(12, sha) })
+  const audit = JSON.parse(await spawn($, 'auditar', 'rthk:pr-audit'))
+  await $.turn.complete({ agentId: audit.agentId, answer: `PASS\nSHA: ${sha}\n` } as never)
+  await $.turn.complete({ agentId: audit.agentId, answer: `FAIL\nSHA: ${sha}\n` } as never)
+  const denied = ((await $.tool.call({ tool: 'Bash', command: mergeCmd(12) } as never)) as { deny?: string }).deny
+  expect(denied).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA19: PASS visto do pr-audit libera o merge; falha de conferência recusa inclusive do lead', async ($, on) => {
+  const w = world(on, { ...prAudit(7) })
+  const audit = JSON.parse(await spawn($, 'auditar', 'rthk:pr-audit'))
+  await $.turn.complete({ agentId: audit.agentId, answer: `PASS\nSHA: ${PR_SHA}\n` } as never)
+
+  const allowed = await $.tool.call({ tool: 'Bash', command: mergeCmd(7) } as never)
+  expect((allowed as { deny?: string }).deny).toBe(undefined)
+  expect(w.toolCalls()).toBe(1)
+
+  w.failRead('/proj/.rethinking/plan/pr-audit-7.json')
+  const refused = await $.tool.call({ tool: 'Bash', command: mergeCmd(7) } as never)
+  expect((refused as { deny?: string }).deny).toBeTruthy()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('D7: executar o merge fora da forma única é recusado e ler o arquivo passa', async ($, on) => {
+  const w = world(on, { ...prAudit(7) })
+  const audit = JSON.parse(await spawn($, 'auditar', 'rthk:pr-audit'))
+  await $.turn.complete({ agentId: audit.agentId, answer: `PASS\nSHA: ${PR_SHA}\n` } as never)
+  const denied = async (command: string) =>
+    ((await $.tool.call({ tool: 'Bash', command } as never)) as { deny?: string }).deny
+
+  expect(await denied('cd plugins/rthk/scripts && node merge-develop.mjs 7')).toBeTruthy()
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7 && echo ok')).toBeTruthy()
+  expect(await denied('node "${CLAUDE_PLUGIN_ROOT}"/scripts/merge-develop.mjs 7 && echo ok')).toBeTruthy()
+  expect(await denied('cat plugins/rthk/scripts/merge-develop.mjs')).toBe(undefined)
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('D7: quando o hook falha, o .catch recusa executar o merge e deixa ler o arquivo', async ($, on) => {
+  const w = world(on)
+  w.failClock()
+  const denied = await $.tool.call({ tool: 'Bash', command: 'bash -c \'node plugins/rthk/scripts/merge-develop.mjs 7\'' } as never)
+  expect((denied as { deny?: string }).deny).toBeTruthy()
+  const cat = await $.tool.call({ tool: 'Bash', command: 'cat plugins/rthk/scripts/merge-develop.mjs' } as never)
+  expect((cat as { deny?: string }).deny).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA14: aprovação paralelo vencida não libera quatro agentes', async ($, on) => {
+  const w = world(on, {
+    [M]: mission({ approvals: [{ id: 'paralelo', action: 'rodar em paralelo', decision: 'approved', until: '2000-01-01T00:00:00.000Z' }] }),
+  })
+  await spawn($, 'a')
+  await spawn($, 'b')
+  expect(await spawn($, 'c')).toContain('máximo 2')
+  expect(w.started()).toBe(2)
+})
+
+test('CA14: aprovação paralelo de outra missão não libera quatro agentes', async ($, on) => {
+  const w = world(on, {
+    [M]: mission({ approvals: [{ id: 'paralelo', action: 'rodar em paralelo', decision: 'approved', scope: 'outra-missão' }] }),
+  })
+  await spawn($, 'a')
+  await spawn($, 'b')
+  expect(await spawn($, 'c')).toContain('máximo 2')
+  expect(w.started()).toBe(2)
+})
+
+test('CA14: aprovação orcamento vencida não eleva o teto de despachos', async ($, on) => {
+  const w = world(on, {
+    [M]: mission({ approvals: [{ id: 'orcamento', action: 'mais despachos', decision: 'approved', until: '2000-01-01T00:00:00.000Z' }] }),
+    '.rethinking/budget.json': { goal: 'g', despachos: 1, teto: 1 },
+    [CURRENT_MISSION]: { id: '20261003180000', goal: 'g', status: 'running', tasks: {}, decided: [] },
+    [EVENTS]: '',
+  })
+  await spawn($, 'a')
+  w.finish('g1')
+  expect(await spawn($, 'b')).toContain('orçamento')
+  expect(w.started()).toBe(1)
+})
+
+test('CA14: aprovação paralelo válida ainda libera quatro agentes', async ($, on) => {
+  const w = world(on, {
+    [M]: mission({ approvals: [{ id: 'paralelo', action: 'rodar em paralelo', decision: 'approved', until: '2999-01-01T00:00:00.000Z' }] }),
+  })
+  for (const d of ['a', 'b', 'c', 'd']) await spawn($, d)
+  expect(w.started()).toBe(4)
+  expect(await spawn($, 'e')).toContain('máximo 4')
+})
+
+test('Bash do lead fora da raiz ou com cd não é registrado até voltar', async ($, on) => {
+  const w = world(on, activeMission(), undefined, { stdout: argv => (argv.includes('snapshot') ? 'hash123' : '') })
+  const registrars = () => w.runs.filter(r => r.argv.includes('registrar'))
+  await $.tool.call({ tool: 'Bash', command: 'cd sub' } as never)
+  expect(registrars().length).toBe(0)
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(registrars().length).toBe(0)
+  await $.tool.call({ tool: 'Bash', command: 'cd $ALVO' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(registrars().length).toBe(0)
+  await $.tool.call({ tool: 'Bash', command: 'cd /proj' } as never)
+  await $.tool.call({ tool: 'Bash', command: "eval 'cd sub'" } as never)
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(registrars().length).toBe(0)
+  await $.tool.call({ tool: 'Bash', command: 'cd /proj' } as never)
+  await $.tool.call({ tool: 'Bash', command: '$CD sub' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(registrars().length).toBe(0)
+  await $.tool.call({ tool: 'Bash', command: 'cd /proj' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(registrars().length).toBe(1)
+})
+
+test('Bash cujo resultado indica segundo plano não é registrado', async ($, on) => {
+  const w = world(on, activeMission(), undefined, {
+    stdout: argv => (argv.includes('snapshot') ? 'hash123' : ''),
+    toolResult: () => ({ result: { backgroundTaskId: 'bg1' }, text: 'ok' }),
+  })
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(w.runs.filter(r => r.argv.includes('registrar')).length).toBe(0)
+})
+
+test('Bash envia o snapshot tirado antes do comando como antes', async ($, on) => {
+  const order: string[] = []
+  const w = world(on, activeMission(), undefined, {
+    stdout: argv => {
+      const kind = argv.includes('snapshot') ? 'snapshot' : argv.includes('registrar') ? 'registrar' : 'other'
+      order.push(kind)
+      return argv.includes('snapshot') ? 'hash-abc\n' : ''
+    },
+    toolResult: () => {
+      order.push('tool')
+      return { result: 'ok', text: 'ok' }
+    },
+  })
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  expect(order).toEqual(['snapshot', 'tool', 'registrar'])
+  const registrar = w.runs.find(r => r.argv.includes('registrar'))!
+  expect(JSON.parse(registrar.init?.stdin ?? '{}').antes).toBe('hash-abc')
+})
+
+test('snapshot com falha ou vazio envia antes vazio', async ($, on) => {
+  const w = world(on, activeMission(), undefined, {
+    stdout: argv => (argv.includes('snapshot') ? 'hash-abc' : ''),
+    exitCode: argv => (argv.includes('snapshot') ? 1 : 0),
+  })
+  await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+  const registrar = w.runs.find(r => r.argv.includes('registrar'))!
+  expect(JSON.parse(registrar.init?.stdin ?? '{}').antes).toBe('')
+})
+
+test('revisor e security guardam o snapshot do despacho e o enviam ao registrar', async ($, on) => {
+  const w = world(on, activeMission(), undefined, { stdout: argv => (argv.includes('snapshot') ? 'snap-turn\n' : '') })
+  for (const [type, kind] of [['rthk:reviewer', 'review'], ['rthk:security', 'security']] as const) {
+    const agent = JSON.parse(await spawn($, `revisar ${kind}`, type))
+    await $.turn.complete({ agentId: agent.agentId, answer: 'CA1 | sim' } as never)
+    const registrar = w.runs.filter(r => r.argv.includes('registrar')).at(-1)!
+    expect(JSON.parse(registrar.init?.stdin ?? '{}')).toMatchObject({ kind, antes: 'snap-turn' })
+  }
+})
+
+test('veredito de revisor em worktree é ignorado', async ($, on) => {
+  const w = world(
+    on,
+    {
+      ...activeMission(),
+      [M]: mission({ tasks: [{ id: 'r', title: 'revisar', agent: 'reviewer', state: 'running' }] }),
+      [recordPath('r')]: worktree('r'),
+    },
+    undefined,
+    { stdout: argv => (argv.includes('snapshot') ? 'snap-wt' : '') },
+  )
+  const reviewer = JSON.parse(await spawn($, '#r revisar', 'rthk:reviewer'))
+  expect(w.runs.filter(r => r.argv.includes('snapshot')).length).toBe(0)
+  await $.turn.complete({ agentId: reviewer.agentId, answer: 'CA1 | sim' } as never)
+  expect(w.runs.filter(r => r.argv.includes('registrar')).length).toBe(0)
+})
+
+test('reason do violation passa por safeCommand', async ($, on) => {
+  const secret = ['ghp', 'a'.repeat(20)].join('_')
+  const w = world(on, activeMission(), undefined, {
+    toolResult: e => (String(e.command).includes('token=segredo123') ? { deny: 'negado token=segredo123' } : { result: 'ok', text: 'ok' }),
+  })
+  const tester = JSON.parse(await spawn($, 'testar', 'rthk:tester'))
+  await $.tool.call({ tool: 'Bash', agentId: tester.agentId, command: `git push https://${secret}@github.com/x/y.git` } as never)
+  await $.tool.call({ tool: 'Bash', command: 'echo token=segredo123' } as never)
+  const violations = eventsOf(w).filter(e => e.type === 'violation')
+  expect(violations.length).toBeGreaterThanOrEqual(2)
+  for (const v of violations) {
+    expect(String(v.reason)).not.toContain(secret)
+    expect(String(v.reason)).not.toContain('segredo123')
+  }
+  expect(violations.some(v => String(v.reason).includes('***'))).toBe(true)
+})
+
+test('merge é recusado se o cwd do lead não for a raiz ou for desconhecido', async ($, on) => {
+  const w = world(on, { ...prAudit(7) })
+  const audit = JSON.parse(await spawn($, 'auditar', 'rthk:pr-audit'))
+  await $.turn.complete({ agentId: audit.agentId, answer: `PASS\nSHA: ${PR_SHA}\n` } as never)
+  const denied = async (command: string) =>
+    ((await $.tool.call({ tool: 'Bash', command } as never)) as { deny?: string }).deny
+
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBe(undefined)
+  await denied('cd sub')
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBeTruthy()
+  await denied('cd /proj')
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBe(undefined)
+  await denied('{ cd sub; }')
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBeTruthy()
+})
+
+test('cd dentro de bloco ou condição torna o cwd do lead desconhecido', async ($, on) => {
+  const w = world(on, activeMission(), undefined, { stdout: argv => (argv.includes('snapshot') ? 'hash123' : '') })
+  const registrars = () => w.runs.filter(r => r.argv.includes('registrar'))
+  for (const command of ['{ cd sub; }', 'if x; then cd sub; fi']) {
+    await $.tool.call({ tool: 'Bash', command: 'cd /proj' } as never)
+    await $.tool.call({ tool: 'Bash', command } as never)
+    await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+    expect(registrars().length).toBe(0)
+  }
+})
+
+test('achado do security em worktree é registrado; só o veredito de revisão é ignorado', async ($, on) => {
+  const w = world(
+    on,
+    {
+      ...activeMission(),
+      [M]: mission({
+        tasks: [
+          { id: 'r', title: 'revisar', agent: 'reviewer', state: 'running' },
+          { id: 's', title: 'segurança', agent: 'security', state: 'running' },
+        ],
+      }),
+      [recordPath('r')]: worktree('r'),
+      [recordPath('s')]: worktree('s'),
+    },
+    undefined,
+    { stdout: argv => (argv.includes('snapshot') ? 'snap-wt' : '') },
+  )
+  const reviewer = JSON.parse(await spawn($, '#r revisar', 'rthk:reviewer'))
+  const security = JSON.parse(await spawn($, '#s segurança', 'rthk:security'))
+  await $.turn.complete({ agentId: reviewer.agentId, answer: 'CA1 | sim' } as never)
+  expect(w.runs.filter(r => r.argv.includes('registrar')).length).toBe(0)
+  await $.turn.complete({ agentId: security.agentId, answer: '[CRITICO|alta] src/a.ts — falha' } as never)
+  const registrars = w.runs.filter(r => r.argv.includes('registrar'))
+  expect(registrars.length).toBe(1)
+  expect(JSON.parse(registrars[0]!.init?.stdin ?? '{}')).toMatchObject({ kind: 'security' })
 })

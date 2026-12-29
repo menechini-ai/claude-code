@@ -179,13 +179,33 @@ function approvedSpec(dir) {
   return { name: spec, sha }
 }
 
+/** Chaves `id|at` das aprovações aprovadas que citam spec ou design (palavra inteira, ou id começando por `spec`). */
+const SPEC_APPROVAL = /\b(?:spec|design)\b/i
+const specApprovalKeys = (m) =>
+  (Array.isArray(m?.approvals) ? m.approvals : [])
+    .filter((a) => a?.decision === 'approved' && (SPEC_APPROVAL.test(String(a?.action ?? '')) || /^spec/i.test(String(a?.id ?? ''))))
+    .map((a) => `${a.id}|${a.at ?? ''}`)
+
 /** Avisos sobre o que passou a valer desde o último registro. Nunca despacha nada. */
 function warnings(dir, m, state) {
   const out = []
   const spec = approvedSpec(dir)
-  if (spec && state.spec?.name === spec.name && state.spec.sha !== spec.sha) out.push('A spec ou o design mudou depois da aprovação: peça a aprovação de novo.')
+  let saved = null
+  if (spec) {
+    const keys = specApprovalKeys(m)
+    const prev = state.spec
+    if (prev && prev.name === spec.name) {
+      // Estado antigo sem chaves só rebasa quando aparece uma aprovação nova.
+      const prevKeys = Array.isArray(prev.approvals) ? prev.approvals : keys
+      if (keys.some((k) => !prevKeys.includes(k))) saved = { name: spec.name, sha: spec.sha, approvals: keys }
+      else {
+        saved = { ...prev, approvals: prevKeys }
+        if (prev.sha !== spec.sha) out.push('A spec ou o design mudou depois da aprovação: peça a aprovação de novo.')
+      }
+    } else saved = { name: spec.name, sha: spec.sha, approvals: keys }
+  }
   if (m.status === 'running') for (const p of gateProblems(dir, m)) out.push(`Atenção: ${p}.`)
-  return { out, spec: spec && state.spec?.name === spec.name ? state.spec : spec }
+  return { out, spec: saved }
 }
 
 function onWrite(dir) {
@@ -259,7 +279,11 @@ export function handle(input) {
   if (event === 'SessionStart') {
     const start = (text) => context(`${withLessons(text)}${projectContext(dir)}`)
     if (!live) return start(NUDGE)
-    const crashed = loadState(dir).clean === false ? ' A sessão anterior terminou sem fechar o estado (queda?): confira o git status e as worktrees em .rethinking/wt antes de retomar.' : ''
+    const running = (Array.isArray(mission.tasks) ? mission.tasks : []).filter((t) => t?.state === 'running')
+    const retomada = running.length
+      ? `devolva a tarefa ${running.map((t) => t.id).join(', ')} a "pending" e mantenha a worktree`
+      : 'confira o git status e as worktrees em .rethinking/wt'
+    const crashed = loadState(dir).clean === false ? ` A sessão anterior terminou sem fechar o estado (queda?): ${retomada} antes de retomar.` : ''
     return start(`rthk: há missão em andamento.${crashed} ${summarize(mission)} Retome pelo skill rthk:run (passo 0b), sem despachar agente antes de o usuário decidir. ${REGRA}`)
   }
 

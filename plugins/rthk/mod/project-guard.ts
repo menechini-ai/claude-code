@@ -17,12 +17,12 @@ const NON_LITERAL = /[$`]/
 const WRAPPERS = new Set(['env', 'sudo', 'command', 'builtin', 'time', 'nohup', 'nice', 'exec'])
 
 /** `//` and `/./` name the same place as `/`. */
-const collapse = (text: string): string => text.replace(/\/(?:\.?\/)+/g, '/')
+export const collapse = (text: string): string => text.replace(/\/(?:\.?\/)+/g, '/')
 
-const baseOf = (token: string): string => token.replace(/\\/g, '/').split('/').pop() ?? ''
+export const baseOf = (token: string): string => token.replace(/\\/g, '/').split('/').pop() ?? ''
 
 /** Shell command split into segments of unquoted tokens, so quotes and `cd ... &&` do not hide the script. */
-const segments = (command: string): string[][] => {
+export const segments = (command: string): string[][] => {
   const out: string[][] = []
   let tokens: string[] = []
   let cur = ''
@@ -68,22 +68,27 @@ const segments = (command: string): string[][] => {
   return out
 }
 
-/** The `node [flags] <script> [args...]` call in one segment, if there is one. */
-const nodeCall = (tokens: readonly string[]): { script: string; flags: string[]; args: string[] } | undefined => {
+/** The command name after leading assignments and wrappers, with the tokens that follow it. */
+export const commandHead = (tokens: readonly string[]): { head: string; rest: string[] } => {
   let i = 0
   while (i < tokens.length && ASSIGN.test(tokens[i]!)) i++
   while (i < tokens.length && WRAPPERS.has(baseOf(tokens[i]!))) {
     i++
     while (i < tokens.length && (tokens[i]!.startsWith('-') || ASSIGN.test(tokens[i]!))) i++
   }
-  const head = i < tokens.length ? baseOf(tokens[i]!).toLowerCase() : ''
+  return { head: i < tokens.length ? baseOf(tokens[i]!).toLowerCase() : '', rest: tokens.slice(i + 1) }
+}
+
+/** The `node [flags] <script> [args...]` call in one segment, if there is one. */
+export const nodeCall = (tokens: readonly string[]): { script: string; flags: string[]; args: string[] } | undefined => {
+  const { head, rest } = commandHead(tokens)
   if (head !== 'node' && head !== 'node.exe') return undefined
-  i++
+  let i = 0
   const flags: string[] = []
-  while (i < tokens.length && tokens[i]!.startsWith('-')) flags.push(tokens[i++]!)
-  const script = tokens[i]
+  while (i < rest.length && rest[i]!.startsWith('-')) flags.push(rest[i++]!)
+  const script = rest[i]
   if (script === undefined) return undefined
-  return { script, flags, args: tokens.slice(i + 1) }
+  return { script, flags, args: rest.slice(i + 1) }
 }
 
 const isLeadOnly = (text: unknown): boolean => {

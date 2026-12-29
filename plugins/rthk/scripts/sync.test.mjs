@@ -289,6 +289,109 @@ describe('opencode: comando em várias linhas e heredoc', () => {
   })
 })
 
+describe('SessionStart após queda', () => {
+  test('T6: com clean: false e tarefa running, cita o id, "pending" e "worktree"', () => {
+    const cwd = project(mission({ tasks: [{ id: '7', title: 'a', agent: 'developer', state: 'running' }] }))
+    writeFileSync(join(cwd, '.rethinking', '.sync.json'), JSON.stringify({ pending: null, last: null, clean: false }))
+    const out = ctx(handle({ hook_event_name: 'SessionStart', cwd }))
+    assert.match(out, /\b7\b/)
+    assert.match(out, /(?<!\d )pending/)
+    assert.match(out, /worktree/i)
+  })
+})
+
+describe('aviso de spec ou design mudado', () => {
+  const SPEC = 'spec-202601010000.md'
+  const writeText = (cwd) => ctx(wrote(cwd))
+  const preparar = (cwd) => {
+    const m = mission({ status: 'running', approvals: [{ id: 'a1', action: 'Aprovar a spec', decision: 'approved' }] })
+    const dir = join(cwd, '.rethinking')
+    mkdirSync(join(dir, 'plan'), { recursive: true })
+    writeFileSync(join(dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n')
+    writeFileSync(join(dir, 'mission.json'), JSON.stringify(m))
+    writeText(cwd)
+    return { dir, m }
+  }
+
+  test('T7: nova aprovação "Aprovar a spec" faz o aviso sumir no Write seguinte', () => {
+    const cwd = project()
+    const { dir, m } = preparar(cwd)
+    writeFileSync(join(dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+    writeFileSync(
+      join(dir, 'mission.json'),
+      JSON.stringify({ ...m, approvals: [...m.approvals, { id: 'a2', action: 'Aprovar a spec', decision: 'approved' }] }),
+    )
+    assert.doesNotMatch(writeText(cwd), /mudou depois da aprovação/)
+  })
+
+  test('T7: sem nova aprovação, ou só com aprovação paralelo, o aviso continua', () => {
+    const cwd = project()
+    const { dir, m } = preparar(cwd)
+    writeFileSync(join(dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+    writeFileSync(
+      join(dir, 'mission.json'),
+      JSON.stringify({ ...m, approvals: [...m.approvals, { id: 'paralelo', action: 'rodar em paralelo', decision: 'approved' }] }),
+    )
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+  })
+
+  test('T7/CA20/CA21: .sync.json antigo sem approvals avisa com a spec editada e o aviso some após nova aprovação', () => {
+    const cwd = project()
+    const { dir, m } = preparar(cwd)
+    const stateFile = join(dir, '.sync.json')
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'))
+    writeFileSync(stateFile, JSON.stringify({ ...state, spec: { name: state.spec.name, sha: state.spec.sha } }))
+
+    writeFileSync(join(dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+
+    writeFileSync(
+      join(dir, 'mission.json'),
+      JSON.stringify({ ...m, approvals: [...m.approvals, { id: 'a2', action: 'Aprovar a spec', decision: 'approved' }] }),
+    )
+    assert.doesNotMatch(writeText(cwd), /mudou depois da aprovação/)
+  })
+
+  test('T7: aprovação que só contém "spec" dentro de outra palavra não limpa o aviso', () => {
+    const cwd = project()
+    const { dir, m } = preparar(cwd)
+    writeFileSync(join(dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+    for (const [id, action] of [['a2', 'Ajuste específico'], ['a3', 'Revisar o especial'], ['a4', 'inspecionar']]) {
+      writeFileSync(
+        join(dir, 'mission.json'),
+        JSON.stringify({ ...m, approvals: [...m.approvals, { id, action, decision: 'approved' }] }),
+      )
+      assert.match(writeText(cwd), /mudou depois da aprovação/, action)
+    }
+  })
+
+  test('T7: aprovação de spec/design como palavra inteira ou id começando por spec limpa o aviso', () => {
+    const cwd = project()
+    const { dir, m } = preparar(cwd)
+    writeFileSync(join(dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(writeText(cwd), /mudou depois da aprovação/)
+    writeFileSync(
+      join(dir, 'mission.json'),
+      JSON.stringify({ ...m, approvals: [...m.approvals, { id: 'a2', action: 'Aprovar o design', decision: 'approved' }] }),
+    )
+    assert.doesNotMatch(writeText(cwd), /mudou depois da aprovação/)
+
+    const cwd2 = project()
+    const outro = preparar(cwd2)
+    writeFileSync(join(outro.dir, 'plan', SPEC), '- Status: confirmada pelo usuário\n- R2: novo\n')
+    assert.match(writeText(cwd2), /mudou depois da aprovação/)
+    writeFileSync(
+      join(outro.dir, 'mission.json'),
+      JSON.stringify({ ...outro.m, approvals: [...outro.m.approvals, { id: 'spec-2', action: 'ok', decision: 'approved' }] }),
+    )
+    assert.doesNotMatch(writeText(cwd2), /mudou depois da aprovação/)
+  })
+})
+
 describe('opencode: --discard antes do fallback ao developer', () => {
   const run = (command, stdout) => ctx(handle({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout }, cwd: project(mission()) }))
   const antesDoDeveloper = (out) => {

@@ -41,7 +41,17 @@ export const advance = (prev: Current | null, m: Mission, nowMs: number): { curr
   if (!same) events.push({ type: 'mission', goal: m.goal, status: m.status })
   else if (same.status !== m.status) events.push({ type: 'status', from: same.status, to: m.status })
   for (const t of m.tasks) if (same?.tasks[t.id] !== t.state) events.push({ type: 'task', task: t.id, agent: t.agent, state: t.state })
-  for (const a of m.approvals) if (a.decision && !same?.decided.includes(a.id)) events.push({ type: 'approval', approval: a.id, decision: a.decision })
+  for (const a of m.approvals) {
+    if (!a.decision || same?.decided.includes(a.id)) continue
+    events.push({
+      type: 'approval',
+      approval: a.id,
+      action: a.action,
+      decision: a.decision,
+      ...(a.scope != null && { scope: a.scope }),
+      ...(a.until != null && { until: a.until }),
+    })
+  }
   return { current, events }
 }
 

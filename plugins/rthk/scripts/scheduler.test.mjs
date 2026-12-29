@@ -132,6 +132,38 @@ describe('scheduler.mjs CLI', () => {
     assert.match(m['8'], /2/)
   })
 
+  test('T-CLI3: aprovação paralelo vencida ou de outra missão não libera 4 vagas', () => {
+    for (const approval of [
+      { id: 'paralelo', action: 'rodar em paralelo', decision: 'approved', until: new Date(Date.now() - 60000).toISOString() },
+      { id: 'paralelo', action: 'rodar em paralelo', decision: 'approved', scope: 'outra missão' },
+    ]) {
+      const d = projeto()
+      const mission = JSON.parse(readFileSync(join(d, '.rethinking', 'mission.json'), 'utf8'))
+      mission.approvals = [approval]
+      writeFileSync(join(d, '.rethinking', 'mission.json'), JSON.stringify(mission))
+
+      const r = rodar(d)
+
+      assert.deepEqual(r.ready, ['2', '3'])
+      assert.match(motivos(r)['4'], /sem vaga/i)
+    }
+  })
+
+  test('T-CLI4: aprovação paralelo com until futuro e scope igual ao goal ou delegationId libera 4 vagas', () => {
+    for (const [scope, extra] of [['g', {}], ['d1', { delegationId: 'd1' }]]) {
+      const d = projeto()
+      const mission = JSON.parse(readFileSync(join(d, '.rethinking', 'mission.json'), 'utf8'))
+      mission.approvals = [{ id: 'paralelo', action: 'rodar em paralelo', decision: 'approved', until: '2999-01-01T00:00:00.000Z', scope }]
+      Object.assign(mission, extra)
+      writeFileSync(join(d, '.rethinking', 'mission.json'), JSON.stringify(mission))
+
+      const r = rodar(d)
+
+      assert.deepEqual(r.ready, ['2', '3', '4', '5'], scope)
+      assert.match(motivos(r)['6'], /sem vaga/i)
+    }
+  })
+
   test('T-CLI2: aprovação paralelo libera 4 vagas', () => {
     const d = projeto()
     const mission = JSON.parse(readFileSync(join(d, '.rethinking', 'mission.json'), 'utf8'))
