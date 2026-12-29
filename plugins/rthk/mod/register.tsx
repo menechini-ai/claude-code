@@ -27,7 +27,7 @@ import {
   worktreePath,
   writerDenial,
 } from './isolation'
-import { collapse, commandHead, projectDenial, segments } from './project-guard'
+import { baseOf, collapse, commandHead, projectDenial, segments } from './project-guard'
 import { readOnlyDenial } from './readonly'
 import { REPORTING, resultBlock, safeCommand } from './result'
 import { doneDenial, qaVerdict } from './verdict'
@@ -241,7 +241,7 @@ const pushStatus = async ($: EngineInterface) => {
 }
 
 const MISSION_PATH = '.rethinking/mission.json'
-const CWD_BUILTINS = new Set(['cd', 'pushd', 'popd', 'chdir'])
+const CWD_TOKENS = new Set(['cd', 'pushd', 'popd', 'chdir'])
 
 const normalizeCwd = (from: string | undefined, path: string): string | undefined => {
   if (!path || path.startsWith('-') || path.startsWith('~') || /[$`*?[\]{}]/.test(path)) return undefined
@@ -291,21 +291,23 @@ const cwdEffect = (command: string, from: string | undefined): { changed: boolea
   let changed = false
   let unknown = false
   for (const tokens of segments(collapse(command))) {
-    const { head, rest } = commandHead(tokens)
-    if (!CWD_BUILTINS.has(head)) {
-      if (head === 'eval' || head === 'source' || head === '.' || /[$`]/.test(head)) {
-        changed = true
-        unknown = true
-        cwd = undefined
-      }
-      continue
-    }
-    changed = true
-    if (head !== 'cd' || rest.length !== 1) {
+    const { head } = commandHead(tokens)
+    if (head === 'eval' || head === 'source' || head === '.' || /[$`]/.test(head)) {
+      changed = true
       unknown = true
+      cwd = undefined
       continue
     }
-    const arg = rest[0]!
+    const at = tokens.findIndex(t => CWD_TOKENS.has(baseOf(t).toLowerCase()))
+    if (at === -1) continue
+    changed = true
+    const simple = tokens.length === 2 && at === 0 && baseOf(tokens[0]!).toLowerCase() === 'cd'
+    if (!simple) {
+      unknown = true
+      cwd = undefined
+      continue
+    }
+    const arg = tokens[1]!
     const absolute = arg.startsWith('/') || arg.startsWith('\\')
     const next = normalizeCwd(absolute ? undefined : cwd, arg)
     if (next === undefined) {
@@ -388,7 +390,15 @@ const mergeCheck = async ($: EngineInterface, command: string): Promise<string |
   const number = mergeNumber(command)
   const file = number ? `.rethinking/plan/pr-audit-${number}.json` : ''
   const text = file ? await $.fs.read(await inProject($, file)).catch(() => null) : null
-  return mergeDenial(command, typeof text === 'string' ? text : null, await read($, auditsAtom))
+  const denied = mergeDenial(command, typeof text === 'string' ? text : null, await read($, auditsAtom))
+  if (denied) return denied
+  if (number === undefined) return undefined
+  const state = await cwdState($)
+  await syncLeadRoot($, state)
+  if (state.root === undefined || state.cwd !== state.root) {
+    return 'rthk: o merge só roda com o lead na raiz do projeto; o diretório atual é outro ou desconhecido. Volte para a raiz e rode de novo.'
+  }
+  return undefined
 }
 
 /** Content a Write or Edit would leave in a file, so the mission rules can be checked before it runs. */
@@ -804,7 +814,7 @@ export const register: Register = on => {
       const listed = (await $.agent.list().catch(() => undefined)) as { id: string; cwd?: string }[] | undefined
       const listedCwd = listed?.find(a => a.id === id)?.cwd
       const worktree = snap ? snap.worktree || isWorktreeCwd(listedCwd) : listed === undefined ? true : isWorktreeCwd(listedCwd)
-      if (!worktree) await registerTurnProof($, type === 'rthk:reviewer' ? 'review' : 'security', answer, snap?.antes ?? '')
+      if (type === 'rthk:security' || !worktree) await registerTurnProof($, type === 'rthk:reviewer' ? 'review' : 'security', answer, snap?.antes ?? '')
     }
     const u = e.usage
     if (u) await update($, tokensAtom, t => ({ input: t.input + u.input_tokens, output: t.output + u.output_tokens, cacheRead: t.cacheRead + u.cache_read_input_tokens, cacheWrite: t.cacheWrite + u.cache_creation_input_tokens }))

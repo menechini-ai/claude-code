@@ -1,8 +1,8 @@
 import { baseOf, collapse, commandHead, nodeCall, segments } from './project-guard'
 
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
 const CHECK_FLAGS = new Set(['-c', '--check'])
 const MERGE_BASE = 'merge-develop.mjs'
+const READ_HEADS = new Set(['cat', 'grep', 'rg', 'ls', 'head', 'tail', 'wc', 'git', 'echo'])
 
 const hasUnquotedControl = (command: string): boolean => {
   let quote: string | null = null
@@ -19,43 +19,42 @@ const hasUnquotedControl = (command: string): boolean => {
   return false
 }
 
-function executesTokens(tokens: readonly string[]): boolean {
-  const call = nodeCall(tokens)
-  if (call && baseOf(call.script).toLowerCase() === MERGE_BASE && !call.flags.some(f => CHECK_FLAGS.has(f))) return true
-  const { head, rest } = commandHead(tokens)
-  if (SHELLS.has(head)) {
-    const at = rest.findIndex(t => t === '--command' || /^-[a-z]*c[a-z]*$/.test(t))
-    const inner = at === -1 ? undefined : rest[at + 1]
-    if (inner && executes(inner)) return true
-  }
-  if (head === 'eval') {
-    const inner = rest.join(' ')
-    if (inner && executes(inner)) return true
-  }
-  return false
+const mentionsMerge = (text: string): boolean =>
+  text.replace(/\\/g, '').replace(/['"`]/g, '').toLowerCase().includes(MERGE_BASE)
+
+const exactNumber = (tokens: readonly string[]): string | undefined => {
+  if (tokens.length !== 3) return undefined
+  const [head, script = '', number = ''] = tokens
+  if (head !== 'node' || baseOf(script).toLowerCase() !== MERGE_BASE) return undefined
+  if (!/^\d+$/.test(number) || tokens.some(t => t.includes('`') || t.includes('$('))) return undefined
+  return number
 }
 
-function executes(command: string): boolean {
-  if (typeof command !== 'string' || !command.includes(MERGE_BASE)) return false
-  return segments(collapse(command)).some(tokens => executesTokens(tokens))
+const isReadSegment = (tokens: readonly string[]): boolean => {
+  if (tokens.some(t => t.includes('`') || t.includes('$('))) return false
+  const { head } = commandHead(tokens)
+  if (READ_HEADS.has(head)) return true
+  const call = nodeCall(tokens)
+  return Boolean(call && call.flags.length > 0 && call.flags.every(f => CHECK_FLAGS.has(f)))
 }
 
 type MergeInspect = { state: 'none' } | { state: 'bad' } | { state: 'ok'; number: string }
 
 const inspect = (command: string): MergeInspect => {
-  if (!executes(command)) return { state: 'none' }
-  const parts = segments(collapse(command.trim()))
-  if (parts.length !== 1 || hasUnquotedControl(command.trim())) return { state: 'bad' }
-  const tokens = parts[0]!
-  if (tokens.length !== 3) return { state: 'bad' }
-  const [head, script, number] = tokens
-  if (head !== 'node' || baseOf(script!).toLowerCase() !== MERGE_BASE) return { state: 'bad' }
-  if (!/^\d+$/.test(number!) || tokens.some(t => t.includes('`') || t.includes('$('))) return { state: 'bad' }
-  return { state: 'ok', number: number! }
+  if (typeof command !== 'string' || !mentionsMerge(command)) return { state: 'none' }
+  const trimmed = command.trim()
+  const parts = segments(collapse(trimmed))
+  if (!hasUnquotedControl(trimmed) && parts.length === 1) {
+    const number = exactNumber(parts[0]!)
+    if (number !== undefined) return { state: 'ok', number }
+  }
+  const citing = parts.filter(tokens => mentionsMerge(tokens.join(' ')))
+  if (citing.length > 0 && !trimmed.includes('`') && citing.every(isReadSegment)) return { state: 'none' }
+  return { state: 'bad' }
 }
 
 /** Whether the Bash command runs merge-develop.mjs in any form (reading the file does not count). */
-export const mergeExecution = (command: string): boolean => executes(command)
+export const mergeExecution = (command: string): boolean => inspect(command).state !== 'none'
 
 /** The PR number when the command is exactly the allowed single form; undefined otherwise. */
 export const mergeNumber = (command: string): string | undefined => {

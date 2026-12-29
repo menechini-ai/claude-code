@@ -92,3 +92,38 @@ test('ler o arquivo do merge não é executar e nunca é recusado', async () => 
     expect([command, mergeDenial(command, null, {})]).toEqual([command, undefined])
   }
 })
+
+test('D7 falha fechado para formas indiretas de citar o merge', async () => {
+  const commands = [
+    'timeout 600 node s/merge-develop.mjs 5',
+    'if true; then node s/merge-develop.mjs 5; fi',
+    '{ node s/merge-develop.mjs 5; }',
+    '! node s/merge-develop.mjs 5',
+    'echo 5 | xargs node s/merge-develop.mjs',
+    'node --import tsx s/merge-develop.mjs 5',
+    'node -r ./x s/merge-develop.mjs 5',
+    's/merge-develop.mjs 5',
+    'merge-"develop".mjs',
+    'F=merge-develop.mjs; node s/$F 5',
+  ]
+  for (const command of commands) {
+    expect([command, typeof mergeDenial(command, FILE, PASS)]).toEqual([command, 'string'])
+  }
+})
+
+test('leituras conhecidas do merge continuam passando', async () => {
+  const commands = [
+    'cat plugins/rthk/scripts/merge-develop.mjs',
+    'grep x plugins/rthk/scripts/merge-develop.mjs',
+    'rg merge-develop.mjs',
+    'ls -l plugins/rthk/scripts/merge-develop.mjs',
+    'head -n 5 plugins/rthk/scripts/merge-develop.mjs',
+    'tail -n 5 plugins/rthk/scripts/merge-develop.mjs',
+    'wc -l plugins/rthk/scripts/merge-develop.mjs',
+    'git diff -- plugins/rthk/scripts/merge-develop.mjs',
+    'node --check plugins/rthk/scripts/merge-develop.mjs',
+  ]
+  for (const command of commands) {
+    expect([command, mergeDenial(command, null, {})]).toEqual([command, undefined])
+  }
+})

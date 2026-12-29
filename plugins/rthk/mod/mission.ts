@@ -34,7 +34,7 @@ export const parseMission = (text: string): Mission | null => {
     const r = (a ?? {}) as Record<string, unknown>
     const action = str(r.action)
     if (!action) return []
-    const scope = str(r.scope)
+    const scope = typeof r.scope === 'string' ? str(r.scope) : r.scope
     return [
       {
         id: str(r.id) || `a${i + 1}`,
@@ -43,7 +43,7 @@ export const parseMission = (text: string): Mission | null => {
         impact: str(r.impact),
         recommendation: str(r.recommendation),
         ...(DECISIONS.includes(r.decision as string) ? { decision: r.decision as Approval['decision'] } : {}),
-        ...(scope ? { scope } : {}),
+        ...(scope != null && scope !== '' ? { scope } : {}),
         ...(r.until != null ? { until: r.until } : {}),
       },
     ]

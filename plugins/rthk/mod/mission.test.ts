@@ -25,3 +25,19 @@ test('parseMission preserva id e scope longos e until de qualquer tipo', async (
   expect(validApprovals(m, now).map(a => a.id)).not.toContain('dispensa-evidencia-CA2')
   expect(validApprovals(m, now).map(a => a.id)).not.toContain('outra')
 })
+
+test('parseMission preserva scope não textual para a validação recusar', async () => {
+  const raw = {
+    goal: 'g',
+    approvals: [
+      { id: 'numero', action: 'x', decision: 'approved', scope: 123 },
+      { id: 'objeto', action: 'x', decision: 'approved', scope: { missao: 'g' } },
+      { id: 'booleano', action: 'x', decision: 'approved', scope: false },
+    ],
+  }
+  const m = parseMission(JSON.stringify(raw))!
+  expect(m.approvals[0]!.scope).toBe(123)
+  expect(m.approvals[1]!.scope).toEqual({ missao: 'g' })
+  expect(m.approvals[2]!.scope).toBe(false)
+  expect(validApprovals(m, Date.parse('2026-12-28T12:00:00Z'))).toEqual([])
+})

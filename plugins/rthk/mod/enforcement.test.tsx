@@ -779,3 +779,57 @@ test('reason do violation passa por safeCommand', async ($, on) => {
   }
   expect(violations.some(v => String(v.reason).includes('***'))).toBe(true)
 })
+
+test('merge é recusado se o cwd do lead não for a raiz ou for desconhecido', async ($, on) => {
+  const w = world(on, { ...prAudit(7) })
+  const audit = JSON.parse(await spawn($, 'auditar', 'rthk:pr-audit'))
+  await $.turn.complete({ agentId: audit.agentId, answer: `PASS\nSHA: ${PR_SHA}\n` } as never)
+  const denied = async (command: string) =>
+    ((await $.tool.call({ tool: 'Bash', command } as never)) as { deny?: string }).deny
+
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBe(undefined)
+  await denied('cd sub')
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBeTruthy()
+  await denied('cd /proj')
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBe(undefined)
+  await denied('{ cd sub; }')
+  expect(await denied('node plugins/rthk/scripts/merge-develop.mjs 7')).toBeTruthy()
+})
+
+test('cd dentro de bloco ou condição torna o cwd do lead desconhecido', async ($, on) => {
+  const w = world(on, activeMission(), undefined, { stdout: argv => (argv.includes('snapshot') ? 'hash123' : '') })
+  const registrars = () => w.runs.filter(r => r.argv.includes('registrar'))
+  for (const command of ['{ cd sub; }', 'if x; then cd sub; fi']) {
+    await $.tool.call({ tool: 'Bash', command: 'cd /proj' } as never)
+    await $.tool.call({ tool: 'Bash', command } as never)
+    await $.tool.call({ tool: 'Bash', command: 'node --test' } as never)
+    expect(registrars().length).toBe(0)
+  }
+})
+
+test('achado do security em worktree é registrado; só o veredito de revisão é ignorado', async ($, on) => {
+  const w = world(
+    on,
+    {
+      ...activeMission(),
+      [M]: mission({
+        tasks: [
+          { id: 'r', title: 'revisar', agent: 'reviewer', state: 'running' },
+          { id: 's', title: 'segurança', agent: 'security', state: 'running' },
+        ],
+      }),
+      [recordPath('r')]: worktree('r'),
+      [recordPath('s')]: worktree('s'),
+    },
+    undefined,
+    { stdout: argv => (argv.includes('snapshot') ? 'snap-wt' : '') },
+  )
+  const reviewer = JSON.parse(await spawn($, '#r revisar', 'rthk:reviewer'))
+  const security = JSON.parse(await spawn($, '#s segurança', 'rthk:security'))
+  await $.turn.complete({ agentId: reviewer.agentId, answer: 'CA1 | sim' } as never)
+  expect(w.runs.filter(r => r.argv.includes('registrar')).length).toBe(0)
+  await $.turn.complete({ agentId: security.agentId, answer: '[CRITICO|alta] src/a.ts — falha' } as never)
+  const registrars = w.runs.filter(r => r.argv.includes('registrar'))
+  expect(registrars.length).toBe(1)
+  expect(JSON.parse(registrars[0]!.init?.stdin ?? '{}')).toMatchObject({ kind: 'security' })
+})
