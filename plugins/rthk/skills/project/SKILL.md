@@ -25,7 +25,7 @@ Se o script escrever no stderr um aviso sobre a política (`.claude/rthk.json` i
 
 ## Relatório de entrega
 
-Pedido de relatório de entrega: rode `relatorio` (com `--missao <id>` só se o usuário indicar a missão). Ele grava o Markdown em `missions/<id>/relatorio.md` e, com projeto, em `projects/<id>/relatorio.md`, e imprime os caminhos. Mostre os caminhos e o resumo; publicar como página só se o usuário pedir.
+Pedido de relatório de entrega: rode `relatorio` (com `--missao <id>` só se o usuário indicar a missão). Ele grava o Markdown em `missions/<id>/relatorio.md` e, com projeto, em `projects/<id>/relatorio.md`, e imprime os caminhos. Com `--missao` de uma missão antiga, grava só o relatório da missão. Mostre os caminhos e o resumo; publicar como página só se o usuário pedir.
 
 ## Delegar um objetivo
 

@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { relatorios } from './delivery.mjs'
 import { collect, health } from './panel.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./panel.mjs', import.meta.url))
@@ -740,5 +741,221 @@ describe('panel.mjs: correções da revisão', () => {
     assert.ok(um?.patch?.endsWith('tarefa-1.patch'))
     assert.equal(worktrees.find((w) => w.id === '2')?.patch, null)
     assert.equal(worktrees.some((w) => w.id === 'velha'), false)
+  })
+})
+
+describe('panel.mjs: rodada do QA e do reviewer', () => {
+  const commitEm = (root, quando, mensagem) => {
+    writeFileSync(join(root, 'app.js'), `${mensagem}\n`)
+    git(root, 'add', 'app.js')
+    const r = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', mensagem], {
+      encoding: 'utf8',
+      env: { ...process.env, GIT_AUTHOR_DATE: quando, GIT_COMMITTER_DATE: quando },
+    })
+    assert.equal(r.status, 0, r.stderr)
+  }
+
+  test('commits: só o commit dentro do intervalo dos eventos aparece em collect e no relatório', () => {
+    const ctx = repo()
+    eventos(ctx, STAMP, [
+      { at: '2026-01-01T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' },
+      { at: '2026-01-01T09:10:00.000Z', type: 'status', from: 'running', to: 'done' },
+    ])
+    commitEm(ctx.root, '2026-01-01T08:00:00Z', 'commit fora antes')
+    commitEm(ctx.root, '2026-01-01T09:05:00Z', 'commit dentro do intervalo')
+    commitEm(ctx.root, '2026-01-01T10:00:00Z', 'commit fora depois')
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+    assert.ok(dados.entrega.commits.some((c) => c.includes('commit dentro do intervalo')), dados.entrega.commits.join('\n'))
+    assert.ok(!dados.entrega.commits.some((c) => c.includes('commit fora')), dados.entrega.commits.join('\n'))
+
+    relatorios(ctx.dir, { missao: STAMP })
+    const relatorio = readFileSync(join(ctx.dir, 'missions', STAMP, 'relatorio.md'), 'utf8')
+    assert.match(relatorio, /commit dentro do intervalo/)
+    assert.ok(!relatorio.includes('commit fora'))
+  })
+
+  test('saúde verde com risco crítico já fechado e aprovação já decidida', () => {
+    const ctx = repo({
+      comProjeto: true,
+      mission: {
+        goal: GOAL,
+        status: 'running',
+        tasks: [],
+        approvals: [{ id: 'a1', action: 'publicar', decision: 'approved' }],
+      },
+    })
+    projeto(ctx, 'risco', 'grave', '--nivel', 'critico')
+    projeto(ctx, 'risco-estado', 'r1', 'closed')
+
+    const dados = elemento(collect(ctx.dir, { missao: STAMP }))
+
+    assert.deepEqual(dados.projetos.riscos, [])
+    assert.deepEqual(dados.governanca.pendentes, [])
+    assert.equal(dados.saude.nivel, 'verde', JSON.stringify(dados.saude))
+    assert.deepEqual(dados.saude.motivos, [])
+  })
+
+  test('delegação blocked aparece em governanca.bloqueios', () => {
+    const ctx = repo({ comProjeto: true })
+    projeto(ctx, 'objetivo', 'entregar', '--pronto', 'testes verdes')
+    projeto(ctx, 'delegar', 'o1', '--owner', 'backend', '--resultado', 'rota', '--criterio', 'responde', '--prova', 'teste')
+    writeJson(join(ctx.dir, 'mission.json'), {
+      goal: GOAL,
+      status: 'running',
+      tasks: [],
+      delegationId: 'd1',
+    })
+    writeFileSync(
+      join(ctx.dir, 'plan', 'spec-202601010900.md'),
+      [
+        '# Spec',
+        '',
+        '- Status: confirmada pelo usuário',
+        '- Delegação: d1',
+        '',
+        '## Tarefas',
+        '- [ ] 1. Passo 1. — arquivos: src/api/pedidos.js — depende de: nada — entrega: passo',
+        '',
+      ].join('\n'),
+    )
+    projeto(ctx, 'delegacao-missao', 'd1', '--spec', '.rethinking/plan/spec-202601010900.md')
+    projeto(ctx, 'delegacao-estado', 'd1', 'blocked')
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+
+    const bloqueio = dados.governanca.bloqueios.find((b) => b.id === 'd1')
+    assert.ok(bloqueio, JSON.stringify(dados.governanca.bloqueios))
+    assert.equal(bloqueio.estado, 'blocked')
+    assert.equal(bloqueio.owner, 'backend')
+  })
+
+  test('entrega.evidencias só tem linhas com criterio', () => {
+    const ctx = repo()
+    writeFileSync(join(ctx.dir, 'plan', `spec-${STAMP}.md`), SPEC_PROVA)
+    writeFileSync(
+      join(ctx.dir, 'missions', STAMP, 'evidence.jsonl'),
+      [
+        { criterio: 'CA1', tipo: 'unidade', comando: 'node --test a.test.mjs', resultado: 'ok', quando: '2026-01-01T09:00:00.000Z' },
+        { tipo: 'spec-fechada', nome: `spec-${STAMP}.md`, hash: 'abc', quando: '2026-01-01T09:01:00.000Z' },
+      ]
+        .map((l) => `${JSON.stringify(l)}\n`)
+        .join(''),
+    )
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+
+    assert.ok(dados.entrega.evidencias.length > 0)
+    assert.ok(dados.entrega.evidencias.every((e) => typeof e.criterio === 'string'), JSON.stringify(dados.entrega.evidencias))
+    assert.equal(dados.entrega.evidencias.some((e) => e.tipo === 'spec-fechada'), false)
+  })
+
+  test('linha cortada em events.jsonl e evidence.jsonl: saída 0, resto presente, aviso com o arquivo e relatório mostra', () => {
+    const ctx = repo()
+    writeFileSync(join(ctx.dir, 'plan', `spec-${STAMP}.md`), SPEC_PROVA)
+    writeFileSync(
+      join(ctx.dir, 'missions', STAMP, 'events.jsonl'),
+      [
+        JSON.stringify({ at: '2026-01-01T09:00:00.000Z', type: 'spawn', id: 'a1', agent: 'rthk:developer', task: 'tarefa 1' }),
+        '{"at":"2026-01-01T09:00:01.000Z","type":"do',
+      ].join('\n'),
+    )
+    writeFileSync(
+      join(ctx.dir, 'missions', STAMP, 'evidence.jsonl'),
+      [
+        JSON.stringify({
+          criterio: 'CA1',
+          tipo: 'unidade',
+          comando: 'node --test a.test.mjs',
+          resultado: 'ok',
+          quando: '2026-01-01T09:00:00.000Z',
+        }),
+        '{"criterio":"CA1","resultado":"o',
+      ].join('\n'),
+    )
+
+    const r = rodar(ctx)
+    const dados = JSON.parse(r.stdout.trim())
+
+    assert.equal(r.status, 0, r.stderr)
+    const avisos = String(dados.avisos.join('\n'))
+    assert.match(avisos, /events\.jsonl/)
+    assert.match(avisos, /evidence\.jsonl/)
+    assert.ok(dados.agentes.historico.some((h) => h.id === 'a1'))
+    assert.ok(dados.entrega.evidencias.some((e) => e.criterio === 'CA1'))
+
+    relatorios(ctx.dir, { missao: STAMP })
+    const relatorio = readFileSync(join(ctx.dir, 'missions', STAMP, 'relatorio.md'), 'utf8')
+    assert.match(relatorio, /events\.jsonl/)
+    assert.match(relatorio, /evidence\.jsonl/)
+  })
+
+  test('estado grande: CLI limita histórico, evidências e missões mantendo os mais novos, com aviso; collect continua completo', () => {
+    const ctx = repo()
+    const N_EVENTOS = 150
+    const N_EVIDENCIAS = 150
+    const N_MISSOES = 40
+    const linhasEventos = []
+    for (let i = 0; i < N_EVENTOS; i++) {
+      linhasEventos.push(
+        JSON.stringify({
+          at: new Date(Date.UTC(2026, 0, 1, 9, 0, i)).toISOString(),
+          type: 'spawn',
+          id: `ag-${i}`,
+          agent: 'rthk:developer',
+          task: `tarefa ${i}`,
+        }),
+      )
+    }
+    writeFileSync(join(ctx.dir, 'missions', STAMP, 'events.jsonl'), `${linhasEventos.join('\n')}\n`)
+    const linhasEvidencia = []
+    for (let i = 0; i < N_EVIDENCIAS; i++) {
+      linhasEvidencia.push(
+        JSON.stringify({
+          criterio: 'CA1',
+          tipo: 'unidade',
+          comando: `cmd-${i}`,
+          resultado: 'ok',
+          quando: new Date(Date.UTC(2026, 0, 1, 9, 0, i)).toISOString(),
+        }),
+      )
+    }
+    writeFileSync(join(ctx.dir, 'missions', STAMP, 'evidence.jsonl'), `${linhasEvidencia.join('\n')}\n`)
+    const idsMissoes = []
+    for (let i = 1; i <= N_MISSOES; i++) {
+      const id = `202601${String(i).padStart(2, '0')}090000`
+      idsMissoes.push(id)
+      if (id === STAMP) continue
+      writeJson(join(ctx.dir, 'missions', id, 'mission.json'), { goal: `missão ${i}`, status: 'done', tasks: [] })
+    }
+    const ordenadas = [...idsMissoes].sort()
+
+    const completo = collect(ctx.dir, { missao: STAMP })
+    assert.equal(completo.agentes.historico.length, N_EVENTOS)
+    assert.equal(completo.entrega.evidencias.length, N_EVIDENCIAS)
+    assert.equal(completo.missoes.lista.length, N_MISSOES)
+
+    const r = rodar(ctx, '--missao', STAMP)
+    assert.equal(r.status, 0, r.stderr)
+    const dados = JSON.parse(r.stdout.trim())
+
+    assert.equal(dados.agentes.historico.length, 100)
+    assert.ok(dados.agentes.historico.some((h) => h.id === `ag-${N_EVENTOS - 1}`))
+    assert.ok(!dados.agentes.historico.some((h) => h.id === 'ag-0'))
+
+    assert.equal(dados.entrega.evidencias.length, 100)
+    assert.ok(dados.entrega.evidencias.some((e) => e.comando === `cmd-${N_EVIDENCIAS - 1}`))
+    assert.ok(!dados.entrega.evidencias.some((e) => e.comando === 'cmd-0'))
+
+    assert.equal(dados.missoes.lista.length, 30)
+    assert.deepEqual(
+      dados.missoes.lista.map((m) => m.id),
+      ordenadas.slice(-30),
+    )
+
+    const avisos = String(dados.avisos.join('\n'))
+    assert.match(avisos, /histórico.*50/)
+    assert.match(avisos, /evidências.*50/)
+    assert.match(avisos, /missões.*10/)
   })
 })

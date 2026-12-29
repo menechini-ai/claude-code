@@ -179,7 +179,7 @@ export function collect(dir, { missao } = {}) {
   const missaoId = missaoValida ?? idAtual
   const ehAntiga = Boolean(missaoValida) && missaoValida !== idAtual
   const eventos = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'events.jsonl'), avisos) : []
-  const evidencias = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'evidence.jsonl'), avisos) : []
+  const evidenciasLidas = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'evidence.jsonl'), avisos) : []
 
   const candidatos = []
   const arquivoMissaoDir = missaoId ? join(dir, 'missions', missaoId, 'mission.json') : null
@@ -245,7 +245,7 @@ export function collect(dir, { missao } = {}) {
 
   let criterios = []
   if (ehAntiga) {
-    criterios = criteriosDaMissaoAntiga(dir, missaoId, evidencias, avisos)
+    criterios = criteriosDaMissaoAntiga(dir, missaoId, evidenciasLidas, avisos)
   } else {
     try {
       criterios = proofRows(dir, mission)
@@ -505,7 +505,13 @@ export function collect(dir, { missao } = {}) {
     },
     execucao: { branch, worktrees, pico, ms, tokens },
     governanca: { pendentes, aprovacoes, decisoes, achados, violacoes, bloqueios },
-    entrega: { evidencias, artefatos, relatorios, commits, naoVerificado },
+    entrega: {
+      evidencias: evidenciasLidas.filter((e) => typeof e.criterio === 'string'),
+      artefatos,
+      relatorios,
+      commits,
+      naoVerificado,
+    },
   }
   dados.saude = health(dados)
   return dados
@@ -544,6 +550,35 @@ export function health(dados) {
   return { nivel: 'verde', motivos: [] }
 }
 
+const LIMITE_CLI = { historico: 100, evidencias: 100, missoes: 30 }
+
+const limitarLista = (lista, limite, nome, avisos) => {
+  if (!Array.isArray(lista) || lista.length <= limite) return lista
+  const omitidos = lista.length - limite
+  avisos.push(`${nome}: ${omitidos} itens antigos omitidos (mostrando os ${limite} mais novos)`)
+  return lista.slice(-limite)
+}
+
+const limitarSaida = (dados) => {
+  const avisos = [...dados.avisos]
+  return {
+    ...dados,
+    avisos,
+    agentes: {
+      ...dados.agentes,
+      historico: limitarLista(dados.agentes?.historico, LIMITE_CLI.historico, 'histórico', avisos),
+    },
+    missoes: {
+      ...dados.missoes,
+      lista: limitarLista(dados.missoes?.lista, LIMITE_CLI.missoes, 'missões', avisos),
+    },
+    entrega: {
+      ...dados.entrega,
+      evidencias: limitarLista(dados.entrega?.evidencias, LIMITE_CLI.evidencias, 'evidências', avisos),
+    },
+  }
+}
+
 const USO = 'uso: node panel.mjs [--missao <id>]\n'
 
 const main = (argv) => {
@@ -560,7 +595,7 @@ const main = (argv) => {
     }
   }
   try {
-    const dados = collect(rethinkingDir(), { missao })
+    const dados = limitarSaida(collect(rethinkingDir(), { missao }))
     process.stdout.write(`${JSON.stringify(dados, null, 2)}\n`)
     return 0
   } catch (err) {

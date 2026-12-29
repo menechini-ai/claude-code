@@ -58,6 +58,7 @@ function markdown(dados, linhasObjetivo) {
   )
   const riscos = dados.governanca.achados.map((r) => `- ${texto(r.id)} [${texto(r.nivel)}] ${texto(r.texto)}`)
   const naoVerificado = [...naoProvados, ...dados.entrega.naoVerificado.map((u) => `- ${texto(u)}`)]
+  const avisos = Array.isArray(dados.avisos) ? dados.avisos : []
   return [
     ...cabecalho(dados, linhasObjetivo),
     ...secao('Objetivo', [
@@ -69,6 +70,7 @@ function markdown(dados, linhasObjetivo) {
     ...secao('Decisões', decisoes),
     ...secao('Riscos', riscos),
     ...secao('Não verificado', naoVerificado),
+    ...(avisos.length ? secao('Avisos', avisos.map((a) => `- ${texto(a)}`)) : []),
   ].join('\n')
 }
 

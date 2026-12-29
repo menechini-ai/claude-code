@@ -98,7 +98,7 @@ node plugins/rthk/scripts/project.mjs relatorio         # relatório Markdown da
 
 Os outros subcomandos são `objetivo`, `objetivo-estado`, `foco`, `risco`, `risco-estado`, `decisao`, `entrega`, `politica`, `delegar`, `delegacao-missao` e `delegacao-estado`. A evidência de objetivo fechado ou de entrega é registrada, não verificada. Há um projeto por repositório.
 
-- **Relatório:** `relatorio [--missao <id>]` grava `.rethinking/missions/<id>/relatorio.md` e, com projeto, `.rethinking/projects/<id>/relatorio.md` (seções Objetivo, Critérios e evidências, Arquivos e commits, Decisões, Riscos, Não verificado), sem chamar modelo, e imprime os caminhos; regerar sobrescreve. Publicar como página só se você pedir.
+- **Relatório:** `relatorio [--missao <id>]` grava `.rethinking/missions/<id>/relatorio.md` e, com projeto, `.rethinking/projects/<id>/relatorio.md` (seções Objetivo, Critérios e evidências, Arquivos e commits, Decisões, Riscos, Não verificado), sem chamar modelo, e imprime os caminhos; regerar sobrescreve. Com `--missao` de uma missão antiga, grava só o relatório da missão. Publicar como página só se você pedir.
 
 - **Dados:** ficam em `.rethinking/projects/`, local e fora do Git. O plugin só acrescenta aos registros e não altera `missions/`, exceto `relatorio`, que grava e sobrescreve `missions/<id>/relatorio.md`. Não grave segredos: o texto não é mascarado.
 - **Na sessão:** com projeto, o início da sessão traz um resumo de até 4.000 caracteres (foco, objetivos abertos, "Delegações abertas", riscos abertos, missões não concluídas e últimas decisões). Antes de despachar agente para retomar trabalho do projeto, o lead confirma com você o que retomar; pedidos novos seguem normais.
