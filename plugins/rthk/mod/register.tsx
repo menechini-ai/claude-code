@@ -362,6 +362,8 @@ const loadPanel = async ($: EngineInterface): Promise<void> => {
       if (!ran || ran.exitCode !== 0) {
         const detail = typeof ran?.stderr === 'string' && ran.stderr.trim() ? ran.stderr.trim() : `saída ${ran?.exitCode ?? '?'}`
         next = { carregando: false, erro: detail, dados: null }
+      } else if (ran.isStdoutTruncated) {
+        next = { carregando: false, erro: 'saída truncada', dados: null }
       } else {
         const text = typeof ran.stdout === 'string' ? ran.stdout : ''
         next = { carregando: false, erro: null, dados: JSON.parse(text) as Panel }
@@ -564,6 +566,7 @@ const loadDemo = async ($: EngineInterface) => {
   const { agents, mission } = demoData(await $.clock.now())
   await update($, agentsAtom, () => agents)
   await update($, missionAtom, () => mission)
+  await update($, viewAtom, () => 'live')
   await update($, tickAtom, n => n + 1)
 }
 
