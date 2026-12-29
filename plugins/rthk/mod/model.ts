@@ -124,7 +124,8 @@ export const opencodeAgent = (r: OpencodeRun, now: number, title?: string): { id
       status,
       startedAt: r.at,
       ...(r.model ? { model: r.model } : {}),
-      ...(status !== 'running' ? { endedAt: r.endedAt ?? now, busy: false } : { busy: true }),
+      // A script that died wrote no end: it ended when its time ran out, not at each new read.
+      ...(status !== 'running' ? { endedAt: r.endedAt ?? (stale ? r.at + ((r.timeoutS ?? 600) + 60) * 1000 : now), busy: false } : { busy: true }),
       ...(files.length ? { files } : {}),
       ...(log.length ? { log } : {}),
       ...(result ? { result: result.replace(/\s+/g, ' ').trim().slice(0, 300) } : {}),

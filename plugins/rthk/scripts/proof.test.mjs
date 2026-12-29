@@ -363,6 +363,28 @@ describe('proof.mjs: revisão, dispensa e segurança', () => {
     assert.match(vencida.stdout, /\bCA1\b/)
   })
 
+  test('CA6: com CA dispensado, conferir passa mas não marca a spec como fechada', () => {
+    const ctx = repo({
+      cas: ['CA1', 'CA2'],
+      provas: ['- CA1 [unidade]: `node --test a.test.mjs`', '- CA2 [unidade]: `node --test b.test.mjs`'],
+    })
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test b.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    const dispensa = {
+      id: 'dispensa-evidencia-CA1',
+      action: 'Dispensar a evidência do CA1',
+      decision: 'approved',
+    }
+
+    const r = conferir(ctx, mission([dispensa]))
+
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(
+      evidencia(ctx).some((l) => l.tipo === 'spec-fechada'),
+      false,
+      'CA dispensado não prova a spec inteira',
+    )
+  })
+
   test('CA17: achado grave do security cria risco open no projeto e repetir o mesmo texto não duplica', () => {
     const ctx = repo()
     const answer = [

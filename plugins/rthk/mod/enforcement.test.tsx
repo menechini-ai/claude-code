@@ -404,6 +404,48 @@ test('the panel shows a failed opencode task in another state and drops the row 
   await ui.unmount()
 })
 
+const orphanFiles = (endedAt: number) => ({
+  ...panelFiles('running'),
+  '.rethinking/missions/current.json': { id: stampOf(NOW - 3_600_000), goal: 'Pesquisa', status: 'running', tasks: { '7': 'running' }, decided: [] },
+  '.rethinking/plan/tarefa-7.resultado.json': { id: 'q1', agent: 'developer', tools: 27, at: endedAt - 4000, endedAt, status: 'done', ok: false, fallback: true },
+})
+
+test('the panel drops an old opencode failure that no mission task carries', async ($, on) => {
+  world(on, orphanFiles(NOW - 6 * 60_000))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).not.toContain('[opencode]')
+  await ui.unmount()
+})
+
+test('the panel still shows a fresh opencode failure that no mission task carries', async ($, on) => {
+  world(on, orphanFiles(NOW - 60_000))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).toContain('[opencode]')
+  await ui.unmount()
+})
+
+test('a drawn opencode failure with no task of its id leaves the panel once it is old', async ($, on) => {
+  let now = NOW
+  world(on, orphanFiles(NOW - 60_000), () => ({ value: now }))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).toContain('[opencode]')
+  now = NOW + 5 * 60_000
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).not.toContain('[opencode]')
+  await ui.unmount()
+})
+
+test('an old opencode failure stays while the task of its id is not done', async ($, on) => {
+  world(on, panelFiles('running'), () => ({ value: NOW + 6 * 60_000 }))
+  const ui = await mountPanel($)
+  await ui.press({ key: 'refresh' })
+  expect(JSON.stringify(await ui.drawn())).toContain('[opencode]')
+  await ui.unmount()
+})
+
 test('a reserved writer with a worktree refuses a second writer before the first appears in the list', async ($, on) => {
   const w = world(on, { [M]: mission({ tasks: writers }), [recordPath('1')]: worktree('1') }, undefined, { listSpawns: false })
   expect(await spawn($, '#1 a')).toContain('agentId')

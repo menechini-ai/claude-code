@@ -369,7 +369,12 @@ const conferir = (dir, mission) => {
     return 1
   }
   const spec = latestSpec(dir)
-  if (spec) registrarSpecFechada(dir, contexto(dir, mission?.goal), spec)
+  if (spec) {
+    const ctx = contexto(dir, mission?.goal)
+    const fechadaPorOutra = Boolean(ctx?.active && specFechadaPorOutra(dir, ctx.id, spec.text))
+    const todosProvados = Boolean(ctx?.active && estados(dir, ctx, spec.text).every(({ estado }) => estado === 'provado'))
+    if (fechadaPorOutra || todosProvados) registrarSpecFechada(dir, ctx, spec)
+  }
   return 0
 }
 

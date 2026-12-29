@@ -108,6 +108,15 @@ describe('T2: política (CA3, CA4)', () => {
     assert.deepEqual(p.avisos, [])
   })
 
+  test('dispatchesDeclarado é true só quando o teto declarado vale', async () => {
+    assert.equal((await politica()).dispatchesDeclarado, false)
+    assert.equal((await politica({ budget: { dispatchesPerDelegation: 5 } })).dispatchesDeclarado, true)
+    assert.equal((await politica({ budget: { dispatchesPerDelegation: '5' } })).dispatchesDeclarado, false)
+    assert.equal((await politica({ budget: { dispatchesPerDelegation: 20 } })).dispatchesDeclarado, false)
+    const aprovado20 = await politica({ budget: { dispatchesPerDelegation: 20 }, approvals: [aprovado('dispatchesPerDelegation', 20)] })
+    assert.equal(aprovado20.dispatchesDeclarado, true)
+  })
+
   const afrouxamentos = [
     {
       nome: 'autonomy 2',

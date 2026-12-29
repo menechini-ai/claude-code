@@ -410,6 +410,24 @@ describe('arquivos permitidos', () => {
   })
 })
 
+describe('T6: Agent not found pede id novo', () => {
+  test('CA9: falha com Agent not found mantém fallback e ganha a dica', () => {
+    const casos = [
+      classify({ code: 0, stdout: ev({ type: 'error', error: { message: 'Agent not found: "rthk-developer"' } }), stderr: '' }),
+      classify({ code: 1, stdout: '', stderr: 'Error: Agent not found: "rthk-developer"' }),
+    ]
+    for (const r of casos) {
+      assert.equal(r.fallback, true)
+      assert.match(r.reason, /Agent not found/)
+      assert.match(r.reason, /use um id novo/)
+    }
+    const porTexto = classify({ code: 0, stdout: textEv('Agent not found: "rthk-developer"'), stderr: '' })
+    assert.equal(porTexto.fallback, true)
+    assert.match(porTexto.reason, /use um id novo/)
+    assert.doesNotMatch(classify({ code: 7, stdout: '', stderr: 'boom' }).reason, /use um id novo/)
+  })
+})
+
 describe('T18: log do que o opencode fez', () => {
   const toolEv = (tool, input) => ev({ type: 'tool_use', part: { tool, state: { input } } })
   test('registra ferramenta e arquivo ou comando, mascara segredo e aceita campo ausente', () => {

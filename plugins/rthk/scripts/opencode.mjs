@@ -37,6 +37,8 @@ export const PREAMBLE = [
 ].join('\n')
 
 const RATE = /\b429\b|rate.?limit|too many requests|quota|overloaded|usage limit|insufficient_quota|capacity/i
+const AGENT_NOT_FOUND = /Agent not found/i
+const DICA_AGENTE = 'use um id novo'
 
 const safeLine = (line) =>
   String(line)
@@ -88,19 +90,21 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
     if (ev?.type === 'error') eventError = JSON.stringify(ev.error ?? ev).slice(0, 300)
   }
   const log = logs.slice(-30)
-  if (spawnError) return { ok: false, fallback: true, reason: spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`, text: '', log }
-  if (timedOut) return { ok: false, fallback: true, reason: 'timeout', text: '', log }
   const text = texts.join('\n').trim()
   const noise = `${eventError}\n${stderr}`
-  if (eventError) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`, text, log }
+  const dica = (reason) =>
+    AGENT_NOT_FOUND.test([reason, eventError, stderr, text].join('\n')) && !reason.includes(DICA_AGENTE) ? `${reason} (${DICA_AGENTE})` : reason
+  if (spawnError) return { ok: false, fallback: true, reason: dica(spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`), text: '', log }
+  if (timedOut) return { ok: false, fallback: true, reason: dica('timeout'), text: '', log }
+  if (eventError) return { ok: false, fallback: true, reason: dica(RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`), text, log }
   if (code !== 0) {
     const tail = stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)
-    return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${tail}` : `saiu com código ${code}: ${tail}`, text, log }
+    return { ok: false, fallback: true, reason: dica(RATE.test(noise) ? `429/limite: ${tail}` : `saiu com código ${code}: ${tail}`), text, log }
   }
-  if (!text) return { ok: false, fallback: true, reason: RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia', text, log }
+  if (!text) return { ok: false, fallback: true, reason: dica(RATE.test(noise) ? `429/limite: ${stderr.slice(0, 200)}` : 'resposta vazia'), text, log }
   // Um 429 que o opencode relata como texto normal de resposta.
-  if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: `429/limite: ${text}`, text, log }
-  if (tools === 0) return { ok: false, fallback: true, reason: 'resposta sem uso de ferramenta', text, log }
+  if (text.length < 400 && RATE.test(text)) return { ok: false, fallback: true, reason: dica(`429/limite: ${text}`), text, log }
+  if (tools === 0) return { ok: false, fallback: true, reason: dica('resposta sem uso de ferramenta'), text, log }
   return { ok: true, fallback: false, reason: '', text, tools, ...(log.length ? { log } : {}) }
 }
 
