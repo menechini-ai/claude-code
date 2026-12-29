@@ -1010,7 +1010,7 @@ describe('panel.mjs: rodada do QA e do reviewer', () => {
 
     assert.equal(dados.entrega.commits.length, 100)
     assert.ok(dados.entrega.commits.some((c) => c.includes(`commit-${N - 1}`)))
-    assert.ok(!dados.entrega.commits.some((c) => / commit-0$/.test(c)))
+    assert.ok(!dados.entrega.commits.some((c) => c.endsWith(' commit-0')))
 
     assert.equal(dados.entrega.artefatos.length, 100)
     assert.ok(dados.entrega.artefatos.includes(`ARQ-${N - 1}`))

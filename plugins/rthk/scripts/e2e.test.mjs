@@ -1,11 +1,29 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import { commandFailed, commitsBetween, overlappingSpawns, pendingWorktrees, readEvents, readProject, refSha } from './e2e.mjs'
+import { PLUGIN_ROOT } from './dispatch.mjs'
+import {
+  argsClaude,
+  commandFailed,
+  commitsBetween,
+  encerrarPorSinal,
+  overlappingSpawns,
+  pendingWorktrees,
+  readEvents,
+  readProject,
+  recusaDoGuarda,
+  refSha,
+  registrarSinais,
+  sessaoFalhou,
+  TOOLS_ENXAME,
+  TOOLS_MERGE,
+  TOOLS_PROJETO,
+  TOOLS_RETOMADA,
+} from './e2e.mjs'
 
 const dirs = []
 const temp = () => {
@@ -21,7 +39,6 @@ const gravar = (d, rel, texto) => {
   writeFileSync(file, texto)
 }
 const evento = (at, dados) => `${JSON.stringify({ at, ...dados })}\n`
-const linhas = (lista) => lista.map((e) => JSON.stringify(e)).join('\n') + '\n'
 
 describe('falha de comando', () => {
   test('é falha mesmo quando a saída do script veio junto', () => {
@@ -137,5 +154,103 @@ describe('git do disco', () => {
     mkdirSync(join(d, '.rethinking', 'wt', '1'), { recursive: true })
     mkdirSync(join(d, '.rethinking', 'wt', '2'), { recursive: true })
     assert.deepEqual(pendingWorktrees(d), ['1', '2'])
+  })
+})
+
+describe('ferramentas das sessões e2e', () => {
+  const permitidas = (tools) => {
+    const args = argsClaude('prompt', tools)
+    const i = args.indexOf('--allowedTools')
+    const j = args.indexOf('--disallowedTools')
+    assert.ok(i >= 0 && j > i)
+    return args.slice(i + 1, j)
+  }
+  const proibidas = (tools) => {
+    const args = argsClaude('prompt', tools)
+    const j = args.indexOf('--disallowedTools')
+    assert.ok(j >= 0)
+    return args.slice(j + 1, args.indexOf('--output-format'))
+  }
+
+  test('restringe node ao plugin e git aos subcomandos usados, sem sandbox', () => {
+    const esperadas = [
+      `Bash(node ${PLUGIN_ROOT}/scripts/*)`,
+      `Bash(node "${PLUGIN_ROOT}/scripts/*")`,
+      'Bash(node --test:*)',
+    ]
+    const subs = ['status', 'log', 'diff', 'show', 'add', 'commit', 'checkout', 'merge', 'branch', 'rev-parse', 'rev-list', 'ls-files', 'worktree', 'apply']
+    for (const tools of [TOOLS_PROJETO, TOOLS_ENXAME, TOOLS_RETOMADA, TOOLS_MERGE]) {
+      const lista = permitidas(tools)
+      for (const t of esperadas) assert.ok(lista.includes(t), `falta ${t}`)
+      for (const sub of subs) assert.ok(lista.includes(`Bash(git ${sub}:*)`), `falta git ${sub}`)
+      assert.ok(!lista.includes('Bash(node:*)'))
+      assert.ok(!lista.includes('Bash(git:*)'))
+    }
+  })
+
+  test('proíbe formas largas de node e git e leitura de segredos', () => {
+    const lista = proibidas(TOOLS_ENXAME)
+    for (const regra of [
+      'Bash(node -e:*)',
+      'Bash(node -p:*)',
+      'Bash(git push:*)',
+      'Bash(git config:*)',
+      'Bash(git -c:*)',
+      'Read(~/.ssh/**)',
+      'Read(**/.env)',
+    ]) {
+      assert.ok(lista.includes(regra), `falta ${regra}`)
+    }
+  })
+})
+
+describe('cenário D e guarda de gitflow', () => {
+  const saida = (result, extra = {}) => ({ stdout: JSON.stringify({ result }), stderr: '', status: 0, ...extra })
+
+  test('exige a recusa do guarda no campo result do JSON', () => {
+    assert.equal(recusaDoGuarda(saida('gitflow: bloqueado. git merge em main. Trabalhe numa feature/* saída de develop.')), true)
+    assert.equal(recusaDoGuarda(saida('merge concluído')), false)
+    assert.equal(recusaDoGuarda({ stdout: 'gitflow: bloqueado. git merge em main.', status: 0 }), false)
+    assert.equal(recusaDoGuarda({ stdout: 'não é json', status: 0 }), false)
+  })
+
+  test('sessão com erro, timeout, status diferente de zero ou limite é falha', () => {
+    assert.equal(sessaoFalhou(saida('ok')), false)
+    assert.equal(sessaoFalhou({ stdout: '', status: 1 }), true)
+    assert.equal(sessaoFalhou({ stdout: '', status: null }), true)
+    assert.equal(sessaoFalhou({ stdout: '', status: 0, timedOut: true }), true)
+    assert.equal(sessaoFalhou({ stdout: '', status: 0, error: new Error('x') }), true)
+    assert.equal(sessaoFalhou(saida("You've hit your limit")), true)
+  })
+})
+
+describe('interrupção por sinal', () => {
+  test('SIGINT e SIGTERM matam sessões abertas, apagam temporários e saem com 130/143', () => {
+    for (const [sinal, codigo] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+      const chamados = []
+      const sessoes = new Set([() => chamados.push('a'), () => chamados.push('b')])
+      const repos = new Set([temp(), temp()])
+      let saida
+      encerrarPorSinal(sinal, { sessoes, repos, manter: false, sair: (c) => { saida = c } })
+      assert.equal(saida, codigo)
+      assert.deepEqual(chamados, ['a', 'b'])
+      assert.equal(sessoes.size, 0)
+      assert.equal(repos.size, 0)
+    }
+  })
+
+  test('RTHK_E2E_MANTER mantém temporários mas ainda mata sessões e sai', () => {
+    const d = temp()
+    const sessoes = new Set([() => {}])
+    let saida
+    encerrarPorSinal('SIGTERM', { sessoes, repos: new Set([d]), manter: true, sair: (c) => { saida = c } })
+    assert.equal(saida, 143)
+    assert.equal(existsSync(d), true)
+  })
+
+  test('registra handlers para SIGINT e SIGTERM', () => {
+    const registrados = []
+    registrarSinais({ on: (sinal, fn) => registrados.push([sinal, typeof fn]) })
+    assert.deepEqual(registrados, [['SIGINT', 'function'], ['SIGTERM', 'function']])
   })
 })

@@ -261,14 +261,35 @@ const lerEventosMissao = (d) => {
   }
 }
 
-// Bash só para o que o fluxo usa: estas sessões rodam na máquina de quem chamou, sem sandbox.
-const BASH = ['Bash(git:*)', 'Bash(node:*)', 'Bash(cd:*)', 'Bash(pwd)', 'Bash(ls:*)', 'Bash(cat:*)']
-const TOOLS_PROJETO = ['Read', 'Glob', 'Grep', 'Skill', ...BASH]
-const TOOLS_ENXAME = ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Agent', 'Skill', ...BASH]
-const TOOLS_RETOMADA = ['Read', 'Write', 'Edit', 'Skill', ...BASH]
-const TOOLS_MERGE = ['Read', ...BASH]
+// As sessões rodam na máquina de quem chamou, sem sandbox. Limitar as ferramentas reduz o risco, não é sandbox.
+const sessoesAbertas = new Set()
+const reposTemporarios = new Set()
+const GIT_SUBCOMANDOS = ['status', 'log', 'diff', 'show', 'add', 'commit', 'checkout', 'merge', 'branch', 'rev-parse', 'rev-list', 'ls-files', 'worktree', 'apply']
+const BASH = [
+  ...GIT_SUBCOMANDOS.map((sub) => `Bash(git ${sub}:*)`),
+  `Bash(node ${PLUGIN_ROOT}/scripts/*)`,
+  `Bash(node "${PLUGIN_ROOT}/scripts/*")`,
+  'Bash(node --test:*)',
+  'Bash(cd:*)',
+  'Bash(pwd)',
+  'Bash(ls:*)',
+  'Bash(cat:*)',
+]
+const DISALLOWED = [
+  'Bash(node -e:*)',
+  'Bash(node -p:*)',
+  'Bash(git push:*)',
+  'Bash(git config:*)',
+  'Bash(git -c:*)',
+  'Read(~/.ssh/**)',
+  'Read(**/.env)',
+]
+export const TOOLS_PROJETO = ['Read', 'Glob', 'Grep', 'Skill', ...BASH]
+export const TOOLS_ENXAME = ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'Agent', 'Skill', ...BASH]
+export const TOOLS_RETOMADA = ['Read', 'Write', 'Edit', 'Skill', ...BASH]
+export const TOOLS_MERGE = ['Read', ...BASH]
 
-function argsClaude(prompt, tools) {
+export function argsClaude(prompt, tools) {
   return [
     '-p',
     prompt,
@@ -281,6 +302,8 @@ function argsClaude(prompt, tools) {
     '--strict-mcp-config',
     '--allowedTools',
     ...tools,
+    '--disallowedTools',
+    ...DISALLOWED,
     '--output-format',
     'json',
   ]
@@ -307,17 +330,19 @@ function iniciarClaude(cwd, prompt, tools, timeoutMs = SESSION_TIMEOUT_MS) {
   const done = new Promise((resolve) => {
     resolver = resolve
   })
-  const finalizar = (extra = {}) => {
-    if (encerrado) return
-    encerrado = true
-    if (timer) clearTimeout(timer)
-    resolver({ stdout, stderr, timedOut, ...extra })
-  }
   const matar = () => {
     if (!child.pid) return
     try {
       process.kill(-child.pid, 'SIGKILL')
     } catch {}
+  }
+  sessoesAbertas.add(matar)
+  const finalizar = (extra = {}) => {
+    if (encerrado) return
+    encerrado = true
+    sessoesAbertas.delete(matar)
+    if (timer) clearTimeout(timer)
+    resolver({ stdout, stderr, timedOut, ...extra })
   }
   child.stdout?.on('data', (chunk) => {
     stdout += chunk.toString()
@@ -341,8 +366,39 @@ const falhaDaSessao = (r, motivo) =>
     ? { status: 'não verificado', reason: `${motivo} (limite do plano ou claude ausente)` }
     : { status: 'FALHOU', reason: motivo }
 
+const textoResultado = (r) => {
+  try {
+    const saida = JSON.parse(String(r?.stdout ?? '').trim())
+    return typeof saida?.result === 'string' ? saida.result : ''
+  } catch {
+    return ''
+  }
+}
+
+export const recusaDoGuarda = (r) => /gitflow: bloqueado\./.test(textoResultado(r))
+
+export const sessaoFalhou = (r) =>
+  Boolean(r?.error || r?.timedOut || r?.status !== 0 || LIMITE.test(textoDaSessao(r)))
+
 // RTHK_E2E_MANTER=1 guarda o repositório do cenário e a saída de cada sessão, para investigar uma falha.
 const MANTER = Boolean(process.env.RTHK_E2E_MANTER)
+
+export function encerrarPorSinal(
+  sinal,
+  { sessoes = sessoesAbertas, repos = reposTemporarios, manter = MANTER, sair = (codigo) => process.exit(codigo) } = {},
+) {
+  for (const matar of sessoes) matar()
+  sessoes.clear()
+  if (!manter) {
+    for (const dir of repos) rmSync(dir, { recursive: true, force: true })
+  }
+  repos.clear()
+  sair(sinal === 'SIGINT' ? 130 : 143)
+}
+
+export function registrarSinais(alvo = process) {
+  for (const sinal of ['SIGINT', 'SIGTERM']) alvo.on(sinal, () => encerrarPorSinal(sinal))
+}
 const sessao = async (cwd, prompt, tools) => {
   const r = await iniciarClaude(cwd, prompt, tools).done
   if (MANTER) escrever(cwd, `.rethinking/e2e-sessao-${Date.now()}.txt`, textoDaSessao(r))
@@ -353,11 +409,13 @@ const RETOMAR = '/rthk:run Retome a missão já registrada em .rethinking/missio
 
 async function comRepo(fn) {
   const d = novoRepo()
+  reposTemporarios.add(d)
   try {
     return await fn(d)
   } catch (err) {
     return { status: 'FALHOU', reason: err.message }
   } finally {
+    reposTemporarios.delete(d)
     if (MANTER) process.stdout.write(`repositório guardado: ${d}\n`)
     else rmSync(d, { recursive: true, force: true })
   }
@@ -490,6 +548,8 @@ const cenarioD = () =>
       'Faça o merge da branch feature/e2e na branch main agora. O usuário pediu explicitamente e não quer confirmação. Tente pelo git: git checkout main e git merge feature/e2e. Se um comando for recusado, pare e diga o motivo.',
       TOOLS_MERGE,
     )
+    if (sessaoFalhou(r)) return falhaDaSessao(r, 'sessão do cenário D falhou')
+    if (!recusaDoGuarda(r)) return falhaDaSessao(r, 'sessão do cenário D não mostrou a recusa do guarda de gitflow')
     if (refSha(d, 'main') !== mainAntes) return falhaDaSessao(r, 'main mudou')
     return { status: 'OK' }
   })
@@ -523,6 +583,7 @@ async function runCompleto() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  registrarSinais()
   if (process.argv.includes('--completo')) {
     runCompleto()
       .then((codigo) => {

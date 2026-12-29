@@ -311,7 +311,7 @@ Cada missão ganha uma pasta `.rethinking/missions/<carimbo>/` com a última có
 - **O que o mod não alcança:** agentes que não são `rthk:*`, forks, o código delegado ao opencode e o que o próprio lead faz sem despachar. Missão sem `--custo` (caminho curto) não tem teto.
 - Se o mod não conseguir conferir uma regra (arquivo ilegível ou erro), o agente `rthk:*` é recusado com o motivo.
 - `node plugins/rthk/scripts/e2e.mjs` confere numa sessão real o `/rthk:status` e as regras depois de um `cd` (gasta o limite do plano).
-- `node plugins/rthk/scripts/e2e.mjs --completo` roda os quatro cenários (A a D) em repositórios temporários com o modelo Sonnet: retomada, paralelo com worktrees, queda de sessão e merge em `main`. Gasta o plano; `RTHK_E2E_MANTER=1` mantém o repositório e a saída de cada sessão para investigar falha, e `--cenarios=A,B` roda só os cenários listados.
+- `node plugins/rthk/scripts/e2e.mjs --completo` roda os quatro cenários (A a D) em repositórios temporários com o modelo Sonnet: retomada, paralelo com worktrees, queda de sessão e merge em `main`. As sessões rodam na máquina de quem chamou, sem sandbox. Gasta o plano; `RTHK_E2E_MANTER=1` mantém o repositório e a saída de cada sessão para investigar falha, e `--cenarios=A,B` roda só os cenários listados.
 
 ## Permissões
 
