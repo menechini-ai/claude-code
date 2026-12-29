@@ -278,10 +278,7 @@ export function run(dir, { evidence = true } = {}) {
   const fichaStamp = stamps(plan, 'ficha')[0]
   const fichaText = fichaStamp && readFileSync(join(plan, `ficha-${fichaStamp}.md`), 'utf8')
   const perfil = fichaText ? parsePerfil(fichaText) : null
-  const hasProject =
-    isProjectMissionDir(dir) &&
-    existsSync(join(dir, 'projects', 'current.json')) &&
-    existsSync(join(dir, 'missions', 'current.json'))
+  const hasProject = isProjectMissionDir(dir) && existsSync(join(dir, 'projects', 'current.json'))
   let specResult = spec ? checkSpec(spec, perfil) : null
   if (spec && hasProject) {
     const provados = new Set(parseProofs(specText).map((p) => p.id))

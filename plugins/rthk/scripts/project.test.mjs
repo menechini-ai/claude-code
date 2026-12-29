@@ -201,7 +201,10 @@ describe('project.mjs', () => {
 
     const depois = hashes(d)
     for (const [file, sha] of antes) assert.equal(depois.get(file), sha, file)
-    assert.deepEqual(notas(d), notaAntes)
+    // Os arquivos não mudam; a nota da raiz cai porque, com projeto, a spec antiga
+    // sem `## Provas` é cobrada mesmo sem missions/current.json (CA8, CA24).
+    assert.deepEqual(notaAntes, [99, 24])
+    assert.deepEqual(notas(d), [93, 24])
   })
 
   test('T8: init --importar --dry-run lista as missões e não cria projects/', () => {

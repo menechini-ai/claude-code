@@ -82,6 +82,7 @@ Os outros subcomandos são `objetivo`, `objetivo-estado`, `foco`, `risco`, `risc
 - **Dados:** ficam em `.rethinking/projects/`, local e fora do Git. O plugin só acrescenta aos registros e não altera `missions/`. Não grave segredos: o texto não é mascarado.
 - **Na sessão:** com projeto, o início da sessão traz um resumo de até 4.000 caracteres (foco, objetivos abertos, "Delegações abertas", riscos abertos, missões não concluídas e últimas decisões). Antes de despachar agente para retomar trabalho do projeto, o lead confirma com você o que retomar; pedidos novos seguem normais.
 - **Subagentes:** o mod recusa que escrevam em `projects/` ou em `.claude/rthk.json` por ferramenta de edição, Bash ou pelos subcomandos de escrita do `project.mjs` (e pelo script do plugin sem subcomando literal); `mostrar` e `politica` continuam liberados. É uma rede contra engano, não um sandbox: `node -e`, `cd` seguido de caminho relativo e o opencode escapam, e o lead não é barrado.
+- **Prova por critério:** com projeto, missão sem evidência não fecha, mesmo sem o mod carregado. Depois do `init --importar`, specs antigas sem `## Provas` perdem nota no checklist; os arquivos delas não mudam.
 - **Voltar atrás:** volte à versão 0.4.3 do plugin, que ignora `projects/`. Para desfazer o projeto ou uma importação, apague `.rethinking/projects/` à mão.
 
 ### Delegação

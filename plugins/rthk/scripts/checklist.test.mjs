@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -535,6 +535,21 @@ describe('prova da entrega presa ao projeto', () => {
     const a = attest(dir)
     assert.equal(a.ok, false)
     assert.match(a.reason, /missao-valida/)
+  })
+
+  test('T4/CA8: projeto sem missions/current.json não passa sem prova', () => {
+    const { dir } = projectTmp()
+    const m = mission({ status: 'done', result: 'ok', requests: [{ pedido: 'p', onde: 'a:1' }] })
+    writeFileSync(join(dir, 'mission.json'), JSON.stringify(m))
+    writeFileSync(join(dir, 'plan', 'spec-202612170900.md'), PROVA_SPEC)
+    writeFileSync(join(dir, 'plan', 'review-202612170900.md'), review('PASS', ['| CA1 | sim | a.test.mjs:3 |']))
+    assert.ok(existsSync(join(dir, 'projects', 'current.json')))
+    assert.ok(!existsSync(join(dir, 'missions', 'current.json')))
+
+    const r = run(dir, { evidence: false })
+    assert.ok(r.items.find((i) => i.id === 'missao-valida').problems.length > 0, 'sem missions/current.json, CA sem prova reprova')
+    const a = attest(dir)
+    assert.equal(a.ok, false)
   })
 
   test('T4/CA24: com projeto, CA sem linha em ## Provas reprova spec-ligacoes', () => {
