@@ -1,0 +1,434 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { validApprovals } from './approval.mjs'
+import { proofRows } from './proof.mjs'
+import { loadProject } from './project.mjs'
+import { load } from './report.mjs'
+import { rethinkingDir } from './root.mjs'
+
+const lerJson = (file, avisos, { opcional = false } = {}) => {
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    if (err.code === 'ENOENT' && opcional) return null
+    avisos.push(`${file}: ${err.message}`)
+    return null
+  }
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    avisos.push(`${file}: ${err.message}`)
+    return null
+  }
+}
+
+const lerJsonl = (file, avisos) => {
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    if (err.code !== 'ENOENT') avisos.push(`${file}: ${err.message}`)
+    return []
+  }
+  const out = []
+  for (const [i, linha] of text.split('\n').entries()) {
+    if (!linha.trim()) continue
+    try {
+      const valor = JSON.parse(linha)
+      if (valor && typeof valor === 'object') out.push(valor)
+    } catch {
+      avisos.push(`${file}: linha ${i + 1} ilegível`)
+    }
+  }
+  return out
+}
+
+const lerListaMissoes = (dir, idAtual, current, avisos) => {
+  let nomes
+  try {
+    nomes = readdirSync(join(dir, 'missions'), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^\d{14}$/.test(e.name))
+      .map((e) => e.name)
+      .sort()
+  } catch (err) {
+    if (err.code !== 'ENOENT') avisos.push(`${join(dir, 'missions')}: ${err.message}`)
+    return []
+  }
+  return nomes.map((id) => {
+    let m = null
+    const file = join(dir, 'missions', id, 'mission.json')
+    if (existsSync(file)) m = lerJson(file, avisos)
+    if (!m && id === idAtual) m = current
+    return {
+      id,
+      goal: typeof m?.goal === 'string' ? m.goal : '',
+      state: typeof m?.status === 'string' ? m.status : 'desconhecido',
+    }
+  })
+}
+
+const ondasDe = (tarefas) => {
+  const ids = new Set(tarefas.map((t) => t.id))
+  const deps = new Map(tarefas.map((t) => [t.id, new Set(t.depends.filter((d) => ids.has(d)))]))
+  const concluidas = new Set()
+  const ondas = []
+  for (;;) {
+    const onda = tarefas.filter((t) => !concluidas.has(t.id) && [...deps.get(t.id)].every((d) => concluidas.has(d)))
+    if (!onda.length) break
+    for (const t of onda) concluidas.add(t.id)
+    ondas.push(onda.map(({ id, title, state, agent }) => ({ id, title, state, agent })))
+  }
+  const ciclo = tarefas.filter((t) => !concluidas.has(t.id)).map((t) => t.id)
+  return { ondas, ciclo }
+}
+
+/** Lê o estado gravado de `.rethinking/` sem alterar arquivo, devolvendo os dados das seis visões. */
+export function collect(dir, { missao } = {}) {
+  const avisos = []
+  const current = lerJson(join(dir, 'missions', 'current.json'), avisos, { opcional: true })
+  const idAtual = typeof current?.id === 'string' ? current.id : null
+  const missaoId = missao ?? idAtual
+
+  const candidatos = []
+  const arquivoMissaoDir = missaoId ? join(dir, 'missions', missaoId, 'mission.json') : null
+  if (missao && missao !== idAtual) {
+    if (arquivoMissaoDir) candidatos.push(arquivoMissaoDir)
+  } else {
+    candidatos.push(join(dir, 'mission.json'))
+    if (arquivoMissaoDir) candidatos.push(arquivoMissaoDir)
+  }
+  let mission = null
+  for (const file of candidatos) {
+    if (!existsSync(file)) continue
+    const lido = lerJson(file, avisos)
+    if (lido) {
+      mission = lido
+      break
+    }
+  }
+  if (!mission && current && typeof current.goal === 'string') {
+    mission = { goal: current.goal, status: current.status, tasks: [] }
+  }
+  const goal = typeof mission?.goal === 'string' ? mission.goal : typeof current?.goal === 'string' ? current.goal : ''
+
+  const estadosAtuais =
+    current && idAtual === missaoId && current.tasks && typeof current.tasks === 'object' ? current.tasks : {}
+  const tarefas = (Array.isArray(mission?.tasks) ? mission.tasks : []).map((t) => ({
+    id: String(t.id),
+    title: typeof t.title === 'string' ? t.title : '',
+    agent: typeof t.agent === 'string' ? t.agent : '',
+    state: typeof t.state === 'string' ? t.state : String(estadosAtuais[t.id] ?? 'desconhecido'),
+    depends: Array.isArray(t.depends) ? t.depends.map(String) : [],
+  }))
+  const { ondas, ciclo } = ondasDe(tarefas)
+  const lista = lerListaMissoes(dir, idAtual, current, avisos)
+
+  let criterios = []
+  try {
+    criterios = proofRows(dir, mission)
+  } catch (err) {
+    avisos.push(`critérios: ${err.message}`)
+  }
+
+  let projetos = null
+  let projeto = null
+  let decisoes = []
+  try {
+    const p = loadProject(dir)
+    if (p) {
+      projeto = p
+      const snapshotFile = join(dir, 'projects', p.id, 'project.json')
+      if (existsSync(snapshotFile)) {
+        try {
+          JSON.parse(readFileSync(snapshotFile, 'utf8'))
+        } catch (err) {
+          avisos.push(`${snapshotFile}: ${err.message}`)
+        }
+      }
+      const contar = (o) => (Array.isArray(o.done_when) ? o.done_when.length : 0)
+      const objetivosBrutos = Array.isArray(p.objectives) ? p.objectives : []
+      const provados = objetivosBrutos.filter((o) => o.state === 'done').reduce((n, o) => n + contar(o), 0)
+      const total = objetivosBrutos.filter((o) => o.state !== 'dropped').reduce((n, o) => n + contar(o), 0)
+      const objetivos = objetivosBrutos.map((o) => ({
+        id: o.id,
+        texto: o.text,
+        estado: o.state,
+        total: contar(o),
+      }))
+      const riscos = (Array.isArray(p.risks) ? p.risks : [])
+        .filter((r) => r.state === 'open')
+        .map((r) => ({ id: r.id, nivel: r.level, texto: r.text }))
+      projetos = { id: p.id, nome: p.name, provados, total, objetivos, riscos }
+      decisoes = lerJsonl(join(dir, 'projects', p.id, 'decisions.jsonl'), avisos)
+    }
+  } catch (err) {
+    avisos.push(err.message)
+  }
+
+  const eventos = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'events.jsonl'), avisos) : []
+  const historico = []
+  const porId = new Map()
+  const violacoes = []
+  const ativos = new Set()
+  let pico = 0
+  let seq = 0
+  for (const e of eventos) {
+    if (e.type === 'spawn') {
+      const row = {
+        id: String(e.id ?? `spawn-${++seq}`),
+        agente: typeof e.agent === 'string' ? e.agent : '',
+        status: 'running',
+        ms: 0,
+        tarefa: typeof e.task === 'string' ? e.task : '',
+        bloqueios: [],
+      }
+      if (e.id !== undefined) porId.set(String(e.id), row)
+      historico.push(row)
+      ativos.add(row.id)
+      if (ativos.size > pico) pico = ativos.size
+    } else if (e.type === 'done') {
+      const chave = e.id !== undefined ? String(e.id) : null
+      let row = chave ? porId.get(chave) : null
+      if (!row) {
+        row = {
+          id: chave ?? `done-${++seq}`,
+          agente: typeof e.agent === 'string' ? e.agent : '',
+          status: 'done',
+          ms: 0,
+          tarefa: '',
+          bloqueios: [],
+        }
+        if (chave) porId.set(chave, row)
+        historico.push(row)
+      }
+      if (typeof e.status === 'string') row.status = e.status
+      if (Number.isFinite(e.ms)) row.ms = e.ms
+      if (typeof e.agent === 'string' && e.agent) row.agente = e.agent
+      if (chave) ativos.delete(chave)
+    } else if (e.type === 'violation') {
+      const motivo = typeof e.reason === 'string' ? e.reason : ''
+      violacoes.push({
+        agente: typeof e.agent === 'string' ? e.agent : '',
+        ferramenta: typeof e.tool === 'string' ? e.tool : '',
+        motivo,
+      })
+      const chave = e.id !== undefined ? String(e.id) : null
+      const row = chave ? porId.get(chave) : null
+      if (row) {
+        row.bloqueios.push(motivo)
+      } else {
+        const nova = {
+          id: chave ?? `violacao-${violacoes.length}`,
+          agente: typeof e.agent === 'string' ? e.agent : '',
+          status: 'bloqueado',
+          ms: 0,
+          tarefa: motivo,
+          bloqueios: [motivo],
+        }
+        if (chave) porId.set(chave, nova)
+        historico.push(nova)
+      }
+    }
+  }
+
+  const tempos = eventos.map((e) => Date.parse(e.at)).filter(Number.isFinite)
+  const inicioMs = tempos.length ? Math.min(...tempos) : null
+
+  let nomesPlan = []
+  try {
+    nomesPlan = readdirSync(join(dir, 'plan'))
+  } catch (err) {
+    if (err.code !== 'ENOENT') avisos.push(`${join(dir, 'plan')}: ${err.message}`)
+  }
+  for (const nome of nomesPlan.filter((n) => /^tarefa-.+\.resultado\.json$/.test(n)).sort()) {
+    const r = lerJson(join(dir, 'plan', nome), avisos)
+    if (!r || typeof r !== 'object') continue
+    if (inicioMs === null || !Number.isFinite(r.at) || r.at < inicioMs) continue
+    const idResultado = r.id ?? /^tarefa-(.+?)\.resultado\.json$/.exec(nome)?.[1]
+    const falhou = r.ok === false || r.fallback === true
+    const tituloTarefa = tarefas.find((t) => t.id === String(idResultado))?.title
+    historico.push({
+      id: idResultado,
+      agente: typeof r.agent === 'string' ? r.agent : '',
+      status: falhou ? 'failed' : typeof r.status === 'string' ? r.status : 'desconhecido',
+      ms: Number.isFinite(r.endedAt) && Number.isFinite(r.at) ? Math.max(0, r.endedAt - r.at) : 0,
+      tarefa: tituloTarefa ?? `tarefa ${idResultado ?? ''}`.trim(),
+      bloqueios: falhou ? [String(r.reason ?? 'falhou')] : [],
+    })
+  }
+
+  const root = dirname(resolve(dir))
+  const git = (args) => {
+    try {
+      return execFileSync('git', ['-C', root, ...args], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 5000,
+      }).trim()
+    } catch {
+      return ''
+    }
+  }
+  const branch = git(['branch', '--show-current'])
+
+  const worktrees = []
+  for (const nome of nomesPlan.filter((n) => /^tarefa-.+\.wt\.json$/.test(n)).sort()) {
+    const rec = lerJson(join(dir, 'plan', nome), avisos)
+    if (!rec || typeof rec !== 'object') continue
+    if ((rec.goal ?? '') !== goal) continue
+    const id = rec.id ?? /^tarefa-(.+?)\.wt\.json$/.exec(nome)?.[1]
+    const patch = join(dir, 'plan', `tarefa-${id}.patch`)
+    worktrees.push({
+      id,
+      branch: typeof rec.branch === 'string' ? rec.branch : '',
+      base: typeof rec.base === 'string' ? rec.base : '',
+      arquivos: Array.isArray(rec.files) ? rec.files : [],
+      patch: existsSync(patch) ? patch : null,
+    })
+  }
+
+  let resumo = null
+  try {
+    resumo = load(dir, missaoId)[0] ?? null
+  } catch (err) {
+    avisos.push(`histórico: ${err.message}`)
+  }
+  const ms = resumo?.ms ?? (tempos.length ? Math.max(...tempos) - Math.min(...tempos) : 0)
+  const tokens = resumo?.models ?? {}
+
+  const validas = validApprovals(mission, Date.now())
+  const pendentes = validas.filter((a) => !a.decision)
+  const aprovacoes = validas.filter((a) => Boolean(a.decision))
+  const achados = (Array.isArray(projeto?.risks) ? projeto.risks : [])
+    .filter((r) => r.state === 'open')
+    .map((r) => ({ id: r.id, nivel: r.level, texto: r.text }))
+  const bloqueios = (Array.isArray(projeto?.delegations) ? projeto.delegations : []).map((d) => ({
+    id: d.id,
+    estado: d.state,
+    owner: d.owner,
+  }))
+
+  const evidencias = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'evidence.jsonl'), avisos) : []
+
+  const artefatos = []
+  const naoVerificado = []
+  const resultadosDir = missaoId ? join(dir, 'missions', missaoId, 'resultados') : null
+  let nomesResultados = []
+  if (resultadosDir) {
+    try {
+      nomesResultados = readdirSync(resultadosDir).filter((n) => n.endsWith('.json')).sort()
+    } catch (err) {
+      if (err.code !== 'ENOENT') avisos.push(`${resultadosDir}: ${err.message}`)
+    }
+  }
+  for (const nome of nomesResultados) {
+    const bruto = lerJson(join(resultadosDir, nome), avisos)
+    if (!bruto || typeof bruto !== 'object') continue
+    const r = bruto.result && typeof bruto.result === 'object' ? bruto.result : bruto
+    for (const f of Array.isArray(r.files) ? r.files : []) {
+      if (typeof f === 'string' && !artefatos.includes(f)) artefatos.push(f)
+    }
+    for (const u of Array.isArray(r.unverified) ? r.unverified : []) {
+      if (typeof u === 'string' && !naoVerificado.includes(u)) naoVerificado.push(u)
+    }
+  }
+
+  const relatorios = []
+  if (missaoId) {
+    const caminho = join(dir, 'missions', missaoId, 'relatorio.md')
+    if (existsSync(caminho)) relatorios.push(caminho)
+  }
+  if (projeto) {
+    const caminho = join(dir, 'projects', projeto.id, 'relatorio.md')
+    if (existsSync(caminho)) relatorios.push(caminho)
+  }
+
+  let commits = []
+  if (tempos.length) {
+    const saida = git([
+      'log',
+      `--since=${new Date(Math.min(...tempos)).toISOString()}`,
+      `--until=${new Date(Math.max(...tempos)).toISOString()}`,
+      '--format=%h %s',
+    ])
+    commits = saida ? saida.split('\n').filter(Boolean) : []
+  }
+
+  const delegacao =
+    mission?.delegationId && Array.isArray(projeto?.delegations)
+      ? projeto.delegations.find((d) => d.id === mission.delegationId)
+      : null
+
+  const dados = {
+    schema: 1,
+    lidoEm: new Date().toISOString(),
+    missaoId: missaoId ?? null,
+    goal,
+    avisos,
+    saude: { nivel: 'verde', motivos: [] },
+    projetos,
+    agentes: { owner: delegacao?.owner ?? 'lead', objetivo: goal, historico },
+    missoes: {
+      lista,
+      status: typeof mission?.status === 'string' ? mission.status : typeof current?.status === 'string' ? current.status : '',
+      ondas,
+      ciclo,
+      criterios,
+    },
+    execucao: { branch, worktrees, pico, ms, tokens },
+    governanca: { pendentes, aprovacoes, decisoes, achados, violacoes, bloqueios },
+    entrega: { evidencias, artefatos, relatorios, commits, naoVerificado },
+  }
+  dados.saude = health(dados)
+  return dados
+}
+
+/** Saúde calculada só dos dados coletados: vermelha, amarela ou verde, com os motivos. */
+export function health(dados) {
+  const vermelhos = []
+  const amarelos = []
+  const missoes = dados?.missoes ?? {}
+  if (missoes.status === 'blocked') vermelhos.push('missão bloqueada')
+  for (const t of (missoes.ondas ?? []).flat()) {
+    if (t?.state === 'blocked') vermelhos.push(`tarefa ${t.id} bloqueada`)
+  }
+  const governanca = dados?.governanca ?? {}
+  for (const b of governanca.bloqueios ?? []) {
+    if (b?.estado === 'blocked') vermelhos.push(`delegação ${b.id} bloqueada`)
+  }
+  const violacoes = governanca.violacoes ?? []
+  if (violacoes.length) vermelhos.push(`${violacoes.length} violação(ões)`)
+  const achados = governanca.achados ?? []
+  for (const a of achados) {
+    if (a?.nivel === 'critico') vermelhos.push(`risco crítico: ${a.texto ?? a.id ?? ''}`.trim())
+  }
+  for (const p of governanca.pendentes ?? []) {
+    if (!p?.decision) amarelos.push(`aprovação pendente: ${p?.id ?? p?.action ?? ''}`.trim())
+  }
+  for (const a of achados) {
+    if (a?.nivel === 'alto') amarelos.push(`risco alto: ${a?.texto ?? a?.id ?? ''}`.trim())
+  }
+  for (const c of missoes.criterios ?? []) {
+    if (c?.estado === 'vencida') amarelos.push(`critério vencido: ${c.id}`)
+  }
+  if (vermelhos.length) return { nivel: 'vermelha', motivos: vermelhos }
+  if (amarelos.length) return { nivel: 'amarela', motivos: amarelos }
+  return { nivel: 'verde', motivos: [] }
+}
+
+const main = (argv) => {
+  let missao
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--missao' && argv[i + 1]) missao = argv[++i]
+  }
+  const dados = collect(rethinkingDir(), { missao })
+  process.stdout.write(`${JSON.stringify(dados, null, 2)}\n`)
+  return 0
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main(process.argv.slice(2))
