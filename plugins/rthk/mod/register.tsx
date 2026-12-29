@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Agent, Beat, Lead, Limit, Mission, Msg, Tokens } from '../types'
+import type { Agent, Beat, Lead, Limit, Mission, Msg, Panel, Tokens, View } from '../types'
 import { validApprovals } from './approval'
 import { auditVerdict, mergeDenial, mergeExecution, mergeNumber } from './audit'
 import { evaluate, limitLine } from './limits'
@@ -32,6 +32,7 @@ import { readOnlyDenial } from './readonly'
 import { REPORTING, resultBlock, safeCommand } from './result'
 import { doneDenial, qaVerdict } from './verdict'
 import { BLUE, GOLD, GOLD_HI, GREEN, RED } from './theme'
+import { renderView } from './views'
 import {
   addBeat,
   addMsg,
@@ -79,6 +80,9 @@ const limitsAtom = atom({ plugin: 'rthk', key: 'limits' } as const, [] as Limit[
 const tokensAtom = atom({ plugin: 'rthk', key: 'tokens' } as const, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as Tokens)
 const announcedAtom = atom({ plugin: 'rthk', key: 'announced' } as const, {} as Record<string, { band: number; resetsAt: string }>)
 const auditsAtom = atom({ plugin: 'rthk', key: 'audits' } as const, {} as Record<string, string>)
+const viewAtom = atom({ plugin: 'rthk', key: 'view' } as const, 'live' as View)
+type PanelState = { carregando: boolean; erro: string | null; dados: Panel | null }
+const panelAtom = atom({ plugin: 'rthk', key: 'panel' } as const, { carregando: false, erro: null, dados: null } as PanelState)
 
 let lastStatus: string | undefined
 let wasLive = 0
@@ -342,6 +346,49 @@ const runProof = async ($: EngineInterface, args: string[], stdin: string): Prom
   } catch {
     return undefined
   }
+}
+
+/** Runs `panel.mjs` for the Mission Control views; one read at a time, shared by concurrent presses. */
+let panelReading: Promise<void> | null = null
+const loadPanel = async ($: EngineInterface): Promise<void> => {
+  if (panelReading) return panelReading
+  const run = (async () => {
+    await update($, panelAtom, p => ({ ...p, carregando: true, erro: null }))
+    let next: PanelState
+    try {
+      const root = await $.session.root().catch(() => '')
+      if (!root) throw new Error('sem raiz de sessão')
+      const ran = await $.process.run(['node', `${$.plugin.root}/scripts/panel.mjs`], { cwd: root })
+      if (!ran || ran.exitCode !== 0) {
+        const detail = typeof ran?.stderr === 'string' && ran.stderr.trim() ? ran.stderr.trim() : `saída ${ran?.exitCode ?? '?'}`
+        next = { carregando: false, erro: detail, dados: null }
+      } else {
+        const text = typeof ran.stdout === 'string' ? ran.stdout : ''
+        next = { carregando: false, erro: null, dados: JSON.parse(text) as Panel }
+      }
+    } catch (err) {
+      next = { carregando: false, erro: err instanceof Error ? err.message : String(err), dados: null }
+    }
+    await update($, panelAtom, () => next)
+    await update($, tickAtom, n => n + 1)
+  })()
+  panelReading = run
+  try {
+    await run
+  } finally {
+    if (panelReading === run) panelReading = null
+  }
+}
+
+const openView = async ($: EngineInterface, view: View): Promise<void> => {
+  const prev = await read($, viewAtom)
+  await update($, viewAtom, () => view)
+  if (view === 'live') return
+  if (prev !== 'live' && prev !== view) {
+    const panel = await read($, panelAtom)
+    if (panel.dados && !panel.erro) return
+  }
+  await loadPanel($)
 }
 
 const snapshotHash = async ($: EngineInterface): Promise<string> => {
@@ -841,6 +888,8 @@ export const register: Register = on => {
     const mission = await read($, missionAtom)
     const selected = await read($, selectedAtom)
     const limits = await read($, limitsAtom)
+    const view = await read($, viewAtom)
+    const panel = await read($, panelAtom)
     const clear = () => {
       void (async () => {
         const live = (await read($, agentsAtom)).filter(a => isLive(a.status))
@@ -857,7 +906,43 @@ export const register: Register = on => {
         <Button key="clear" label="clear finished" hotkey="c" onPress={clear} />
       </Box>
     )
+    const nav = (
+      <Box key="views" gap={1} flexWrap="wrap">
+        {([
+          ['projetos', 'p'],
+          ['agentes', 'a'],
+          ['missoes', 'm'],
+          ['execucao', 'e'],
+          ['governanca', 'g'],
+          ['entrega', 't'],
+        ] as const).map(([name, key]) => (
+          <Button key={`view-${name}`} label={name} hotkey={key} onPress={() => void openView($, name)} />
+        ))}
+      </Box>
+    )
     const s = summary(agents, now)
+    const width = Math.max(36, (e.props.bodyColumns || 60) - 2)
+
+    if (view !== 'live') {
+      const back = () => void update($, viewAtom, () => 'live')
+      return (
+        <Box flexDirection="column" gap={1}>
+          {renderView({ Box, Text, Button, voltar: back }, view, {
+            carregando: panel.carregando,
+            erro: panel.erro,
+            dados: panel.dados,
+            goal: mission?.goal,
+            now,
+            agentesAtivos: agents,
+            voltar: back,
+          }, width)}
+          {nav}
+          <Box key="view-controls" paddingX={1}>
+            <Button key="refresh" label="refresh" hotkey="r" onPress={() => void loadPanel($)} />
+          </Box>
+        </Box>
+      )
+    }
 
     if (e.surface !== 'terminal') {
       const { Svg } = $.ui.resolve(e)
@@ -869,13 +954,13 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap={1}>
           <Svg key="rethinking" source={card.source} alt={alt} width={card.width} height={card.height} />
+          {nav}
           {controls}
         </Box>
       )
     }
 
     // Terminal: one rounded card per agent, fanned out from the lead (mission-control look).
-    const width = Math.max(36, (e.props.bodyColumns || 60) - 2)
     const rows = tree(agents)
     const tone = (a: Agent) => (isLive(a.status) ? BLUE : isFailed(a.status) ? RED : GREEN)
     const wall = s.first !== undefined ? elapsed((s.live ? now : (s.last ?? now)) - s.first) : '0s'
@@ -1076,6 +1161,7 @@ export const register: Register = on => {
             ))}
           </Box>
         )}
+        {nav}
         {controls}
       </Box>
     )
