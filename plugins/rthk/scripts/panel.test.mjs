@@ -958,4 +958,68 @@ describe('panel.mjs: rodada do QA e do reviewer', () => {
     assert.match(avisos, /evidências.*50/)
     assert.match(avisos, /missões.*10/)
   })
+
+  test('CA7: CLI limita decisões, violações, commits e artefatos mantendo os mais novos, com aviso; collect continua completo', () => {
+    const ctx = repo({ comProjeto: true })
+    const N = 150
+    const decisoes = Array.from({ length: N }, (_, i) => ({ id: `d-${i}`, texto: `DEC-${i}` }))
+    writeFileSync(
+      join(projetoDir(ctx), 'decisions.jsonl'),
+      `${decisoes.map((d) => JSON.stringify(d)).join('\n')}\n`,
+    )
+    const linhasEventos = [
+      JSON.stringify({ at: '2026-01-01T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' }),
+      ...Array.from({ length: N }, (_, i) =>
+        JSON.stringify({
+          at: new Date(Date.UTC(2026, 0, 1, 9, 0, 1) + i * 1000).toISOString(),
+          type: 'violation',
+          agent: 'rthk:developer',
+          tool: 'Bash',
+          reason: `VIO-${i}`,
+        }),
+      ),
+      JSON.stringify({ at: '2026-01-01T10:00:00.000Z', type: 'status', from: 'running', to: 'done' }),
+    ]
+    writeFileSync(join(ctx.dir, 'missions', STAMP, 'events.jsonl'), `${linhasEventos.join('\n')}\n`)
+    for (let i = 0; i < N; i++) {
+      const quando = new Date(Date.UTC(2026, 0, 1, 9, 0, 1) + i * 1000).toISOString()
+      commitEm(ctx.root, quando, `commit-${i}`)
+    }
+    writeJson(join(ctx.dir, 'missions', STAMP, 'resultados', 'r.json'), {
+      files: Array.from({ length: N }, (_, i) => `ARQ-${i}`),
+      unverified: [],
+    })
+
+    const completo = collect(ctx.dir, { missao: STAMP })
+    assert.equal(completo.governanca.decisoes.length, N)
+    assert.equal(completo.governanca.violacoes.length, N)
+    assert.equal(completo.entrega.commits.length, N)
+    assert.equal(completo.entrega.artefatos.length, N)
+
+    const r = rodar(ctx, '--missao', STAMP)
+    assert.equal(r.status, 0, r.stderr)
+    const dados = JSON.parse(r.stdout.trim())
+
+    assert.equal(dados.governanca.decisoes.length, 100)
+    assert.ok(dados.governanca.decisoes.some((d) => d.id === `d-${N - 1}`))
+    assert.ok(!dados.governanca.decisoes.some((d) => d.id === 'd-0'))
+
+    assert.equal(dados.governanca.violacoes.length, 100)
+    assert.ok(dados.governanca.violacoes.some((v) => v.motivo === `VIO-${N - 1}`))
+    assert.ok(!dados.governanca.violacoes.some((v) => v.motivo === 'VIO-0'))
+
+    assert.equal(dados.entrega.commits.length, 100)
+    assert.ok(dados.entrega.commits.some((c) => c.includes(`commit-${N - 1}`)))
+    assert.ok(!dados.entrega.commits.some((c) => / commit-0$/.test(c)))
+
+    assert.equal(dados.entrega.artefatos.length, 100)
+    assert.ok(dados.entrega.artefatos.includes(`ARQ-${N - 1}`))
+    assert.ok(!dados.entrega.artefatos.includes('ARQ-0'))
+
+    const avisos = String(dados.avisos.join('\n'))
+    assert.match(avisos, /decisões.*50 itens antigos omitidos/)
+    assert.match(avisos, /violações.*50 itens antigos omitidos/)
+    assert.match(avisos, /commits.*50 itens antigos omitidos/)
+    assert.match(avisos, /artefatos.*50 itens antigos omitidos/)
+  })
 })

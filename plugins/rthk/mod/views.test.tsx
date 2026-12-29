@@ -212,6 +212,20 @@ test('CA14: dois pedidos durante uma leitura em curso geram um só process.run',
   await ui.unmount()
 })
 
+test('CA8: abrir Projetos e depois Agentes reusa a leitura e faz um único process.run', async ($, on) => {
+  const w = world(on, { [MISSION]: missionOf('Missão atual') })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  expect(await drawn()).toContain('PROJETOS')
+  expect(w.runs.length).toBe(1)
+  await ui.press({ key: 'view-agentes' })
+  await flush()
+  expect(await drawn()).toContain('AGENTES')
+  expect(w.runs.length).toBe(1)
+  await ui.unmount()
+})
+
 test('CA15: com a missão diferente da lida, esconde os dados e pede r', async ($, on) => {
   const stale = dados({
     goal: 'Missão antiga',

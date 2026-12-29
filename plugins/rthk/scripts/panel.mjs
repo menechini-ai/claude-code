@@ -550,13 +550,21 @@ export function health(dados) {
   return { nivel: 'verde', motivos: [] }
 }
 
-const LIMITE_CLI = { historico: 100, evidencias: 100, missoes: 30 }
+const LIMITE_CLI = {
+  historico: 100,
+  evidencias: 100,
+  missoes: 30,
+  decisoes: 100,
+  violacoes: 100,
+  commits: 100,
+  artefatos: 100,
+}
 
-const limitarLista = (lista, limite, nome, avisos) => {
+const limitarLista = (lista, limite, nome, avisos, manterInicio = false) => {
   if (!Array.isArray(lista) || lista.length <= limite) return lista
   const omitidos = lista.length - limite
   avisos.push(`${nome}: ${omitidos} itens antigos omitidos (mostrando os ${limite} mais novos)`)
-  return lista.slice(-limite)
+  return manterInicio ? lista.slice(0, limite) : lista.slice(-limite)
 }
 
 const limitarSaida = (dados) => {
@@ -572,9 +580,16 @@ const limitarSaida = (dados) => {
       ...dados.missoes,
       lista: limitarLista(dados.missoes?.lista, LIMITE_CLI.missoes, 'missões', avisos),
     },
+    governanca: {
+      ...dados.governanca,
+      decisoes: limitarLista(dados.governanca?.decisoes, LIMITE_CLI.decisoes, 'decisões', avisos),
+      violacoes: limitarLista(dados.governanca?.violacoes, LIMITE_CLI.violacoes, 'violações', avisos),
+    },
     entrega: {
       ...dados.entrega,
       evidencias: limitarLista(dados.entrega?.evidencias, LIMITE_CLI.evidencias, 'evidências', avisos),
+      artefatos: limitarLista(dados.entrega?.artefatos, LIMITE_CLI.artefatos, 'artefatos', avisos),
+      commits: limitarLista(dados.entrega?.commits, LIMITE_CLI.commits, 'commits', avisos, true),
     },
   }
 }
