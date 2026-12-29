@@ -49,7 +49,7 @@ const scalar = (v: unknown): string => {
   }
 }
 
-const flat = (v: unknown): string => scalar(v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+const flat = (v: unknown): string => scalar(v).replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim()
 const fit = (v: unknown, n: number): string => clip(flat(v), Math.max(4, n))
 
 const toneOf = (s: string): string | undefined => {

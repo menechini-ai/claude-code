@@ -242,3 +242,24 @@ test('CA16: no desktop a visão aparece em texto e b devolve o cartão SVG', asy
   expect(await drawn()).toContain('<svg')
   await ui.unmount()
 })
+
+test('CA17: textos removem controles C1 e marcas bidi', async ($, on) => {
+  const data = dados({
+    projetos: {
+      id: 'p1',
+      nome: 'Projeto\u0085teste\u202Efim',
+      provados: 0,
+      total: 0,
+      objetivos: [],
+      riscos: [],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('Projeto teste fim')
+  expect(text).not.toMatch(/\\u(0085|202e)/i)
+  await ui.unmount()
+})
