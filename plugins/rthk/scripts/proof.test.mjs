@@ -7,7 +7,7 @@ import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { sha256Text, snapshot } from './evidence.mjs'
-import { parseProofs, proofProblems } from './proof.mjs'
+import { parseProofs, proofProblems, proofRows } from './proof.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./proof.mjs', import.meta.url))
 const PROJECT = fileURLToPath(new URL('./project.mjs', import.meta.url))
@@ -593,5 +593,51 @@ describe('proof.mjs: spec fechada por outra missão', () => {
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /fechada por outra missão/)
     assert.doesNotMatch(r.stdout, /\bCA1\b/)
+  })
+})
+
+describe('proof.mjs: proofRows', () => {
+  test('CA1: proofRows devolve id, texto e o mesmo estado que status sem alterar arquivo', () => {
+    const ctx = repo({
+      cas: ['CA1', 'CA2', 'CA3', 'CA4', 'CA5', 'CA6'],
+      provas: [
+        '- CA1 [unidade]: `node --test a.test.mjs`',
+        '- CA2 [unidade]: `node --test b.test.mjs`',
+        '- CA3 [unidade]: `node --test c.test.mjs`',
+        '- CA4 [unidade]: `node --test d.test.mjs`',
+        '- CA5 [navegador]: não verificado: sem navegador',
+      ],
+    })
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test c.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    writeFileSync(join(ctx.root, 'app.js'), 'dois\n')
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test a.test.mjs', ok: true, origin: 'lead' }).status, 0)
+    assert.equal(registrar(ctx, { kind: 'command', command: 'node --test b.test.mjs', ok: false, origin: 'lead' }).status, 0)
+    const specFile = join(ctx.dir, 'plan', `spec-${STAMP}.md`)
+    const antes = { evidencia: readFileSync(evidenceFile(ctx), 'utf8'), spec: readFileSync(specFile, 'utf8') }
+
+    const rows = proofRows(ctx.dir, mission())
+    const r = status(ctx)
+
+    assert.equal(r.status, 1)
+    assert.equal(readFileSync(evidenceFile(ctx), 'utf8'), antes.evidencia, 'não altera a evidência')
+    assert.equal(readFileSync(specFile, 'utf8'), antes.spec, 'não altera a spec')
+    assert.equal(rows.length, 6, 'uma linha por CA')
+    const linhasStatus = r.stdout.split('\n')
+    const corte = linhasStatus.findIndex((l) => l.trim() === 'Comandos pendentes:')
+    const estadoNoStatus = Object.fromEntries(
+      linhasStatus
+        .slice(0, corte === -1 ? linhasStatus.length : corte)
+        .map((l) => /^(CA\d+):\s*(.+)$/.exec(l.trim()))
+        .filter(Boolean)
+        .map((m) => [m[1], m[2].trim()]),
+    )
+    for (const row of rows) {
+      assert.match(row.id, /^CA\d+$/)
+      assert.equal(typeof row.texto, 'string')
+      assert.ok(row.texto.includes('algo'), `texto do ${row.id} traz o critério`)
+      assert.equal(row.estado, estadoNoStatus[row.id], `estado de ${row.id} igual ao status`)
+    }
+    assert.deepEqual(rows.map((row) => row.id), Object.keys(estadoNoStatus))
+    assert.equal(rows.find((row) => row.id === 'CA5')?.estado, 'não verificado')
   })
 })

@@ -23,6 +23,10 @@ Pedido para criar ou registrar:
 Se o script disser `projeto ilegível`, mostre a mensagem e pare: não conserte o arquivo.
 Se o script escrever no stderr um aviso sobre a política (`.claude/rthk.json` inválido ou ignorado), mostre o aviso ao usuário.
 
+## Relatório de entrega
+
+Pedido de relatório de entrega: rode `relatorio` (com `--missao <id>` só se o usuário indicar a missão). Ele grava o Markdown em `missions/<id>/relatorio.md` e, com projeto, em `projects/<id>/relatorio.md`, e imprime os caminhos. Com `--missao` de uma missão antiga, grava só o relatório da missão. Mostre os caminhos e o resumo; publicar como página só se o usuário pedir.
+
 ## Delegar um objetivo
 
 Owners: `backend`, `frontend`, `quality`, `security`, `research`, `infrastructure`.
@@ -52,6 +56,7 @@ delegar <o1> --owner <nome> --resultado '<r>' --criterio '<c>' --prova '<p>' [--
         [--escopo '<glob>'] [--restricao '<t>'] [--depende <d1>] [--entrega '<t>']
 delegacao-missao <d1> --spec <arquivo>      imprime o mission.json
 delegacao-estado <d1> verifying|blocked|done|dropped [--evidencia '<e>']
+relatorio [--missao <id>]         grava o Markdown da missão e do projeto
 ```
 
 `done` e `entrega` exigem evidência, que é registrada, não verificada.

@@ -94,6 +94,13 @@ test('a subagent cannot run the delegation subcommands of project.mjs', async ()
   }
 })
 
+test('a subagent cannot run relatorio of project.mjs, which writes missions/ and projects/', async () => {
+  for (const name of ['relatorio', 'relatorio --missao m1']) {
+    const command = `${SCRIPT} ${name}`
+    expect([command, typeof projectDenial('a1', 'Bash', { command })]).toEqual([command, 'string'])
+  }
+})
+
 test('a subagent may read the policy and write other .claude files, and the lead writes the policy', async () => {
   const free: [string, Record<string, unknown>][] = [
     ['Bash', { command: `${SCRIPT} politica` }],

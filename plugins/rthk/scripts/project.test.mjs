@@ -985,3 +985,79 @@ describe('project.mjs: delegação', () => {
     }
   })
 })
+
+describe('project.mjs: relatorio', () => {
+  const STAMP = '20260101090000'
+  const OUTRA = '20260102090000'
+  const raiz = (d) => join(d, '.rethinking')
+
+  const spec = (d, id, goal) => {
+    writeFileSync(join(raiz(d), 'plan', `spec-${id}.md`), [
+      `# Spec: ${goal}`,
+      '',
+      '- Status: confirmada pelo usuário',
+      '',
+      '## Critérios de aceitação',
+      '- CA1 (C1): entrega pronta',
+      '',
+      '## Provas',
+      '- CA1 [unidade]: `node --test`',
+      '',
+    ].join('\n'))
+  }
+  const missao = (d, id, goal) => {
+    const m = { goal, status: 'running', tasks: [] }
+    mkdirSync(join(raiz(d), 'missions', id), { recursive: true })
+    mkdirSync(join(raiz(d), 'plan'), { recursive: true })
+    writeFileSync(join(raiz(d), 'missions', id, 'mission.json'), JSON.stringify(m))
+    spec(d, id, goal)
+    return m
+  }
+  const atual = (d, id, m) => {
+    writeFileSync(join(raiz(d), 'mission.json'), JSON.stringify(m))
+    writeFileSync(join(raiz(d), 'missions', 'current.json'), JSON.stringify({ id, ...m }))
+  }
+
+  test('T8 (CA18): com projeto, relatorio grava e imprime os caminhos da missão e do projeto', () => {
+    const d = novoProjeto()
+    atual(d, STAMP, missao(d, STAMP, 'entregar relatório'))
+    const pid = projectId(d)
+
+    const saida = ok(d, 'relatorio')
+
+    const daMissao = `missions/${STAMP}/relatorio.md`
+    const doProjeto = `projects/${pid}/relatorio.md`
+    assert.ok(saida.includes(daMissao), saida)
+    assert.ok(saida.includes(doProjeto), saida)
+    assert.equal(existsSync(join(raiz(d), daMissao)), true)
+    assert.equal(existsSync(join(raiz(d), doProjeto)), true)
+  })
+
+  test('T8 (CA18): --missao gera o relatório da missão pedida, não a atual', () => {
+    const d = novoProjeto()
+    const atualM = missao(d, STAMP, 'entregar relatório')
+    atual(d, STAMP, atualM)
+    missao(d, OUTRA, 'outra entrega')
+
+    const saida = ok(d, 'relatorio', '--missao', OUTRA)
+
+    const alvo = `missions/${OUTRA}/relatorio.md`
+    assert.ok(saida.includes(alvo), saida)
+    assert.equal(existsSync(join(raiz(d), alvo)), true)
+    assert.equal(existsSync(join(raiz(d), `missions/${STAMP}/relatorio.md`)), false)
+  })
+
+  test('T8 (CA18): sem projeto, relatorio grava só o da missão e sai com 0', () => {
+    const d = repo()
+    atual(d, STAMP, missao(d, STAMP, 'só missão'))
+
+    const r = run(d, 'relatorio')
+
+    assert.equal(r.status, 0, r.stderr)
+    const alvo = `missions/${STAMP}/relatorio.md`
+    assert.ok(r.stdout.includes(alvo), r.stdout)
+    assert.equal(existsSync(join(raiz(d), alvo)), true)
+    assert.doesNotMatch(r.stdout, /projects\//)
+    assert.equal(existsSync(join(raiz(d), 'projects')), false)
+  })
+})

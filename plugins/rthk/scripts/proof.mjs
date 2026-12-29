@@ -194,6 +194,18 @@ const estados = (dir, ctx, specText) => {
   })
 }
 
+/** Critérios da spec mais nova com o mesmo estado que `status`. */
+export function proofRows(dir, mission) {
+  const spec = latestSpec(dir)
+  if (!spec) return []
+  const ctx = contexto(dir, mission?.goal)
+  const cas = parseSpec(spec.text).cas
+  if (ctx?.active && specFechadaPorOutra(dir, ctx.id, spec.text)) {
+    return cas.map((ca) => ({ id: ca.id, texto: ca.text.trim(), estado: 'fechada por outra missão' }))
+  }
+  return estados(dir, ctx, spec.text).map(({ ca, estado }) => ({ id: ca.id, texto: ca.text.trim(), estado }))
+}
+
 /** Os `CA` ainda não provados e não dispensados por aprovação válida. */
 export function proofProblems(dir, mission) {
   const spec = latestSpec(dir)
