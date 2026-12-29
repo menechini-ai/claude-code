@@ -661,6 +661,37 @@ test('PR 6: EVIDÊNCIAS só desenha itens com criterio e a linha spec-fechada n�
   await ui.unmount()
 })
 
+test('PR 6: ATIVOS mostra agente running da lista e esconde completed', async ($, on) => {
+  const data = dados({
+    agentes: {
+      owner: 'lead',
+      objetivo: 'Missão atual',
+      historico: [],
+    },
+  })
+  world(
+    on,
+    { [MISSION]: missionOf('Missão atual') },
+    {
+      result: () => okResult(data),
+      agents: [
+        { id: 'v1', description: 'Trabalho vivo', type: 'Explore', status: 'running', name: 'worker-vivo' },
+        { id: 'f1', description: 'Trabalho fim', type: 'Explore', status: 'completed', name: 'worker-fim' },
+      ],
+    },
+  )
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'refresh' })
+  await flush()
+  await ui.press({ key: 'view-agentes' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('worker-vivo')
+  expect(text).not.toContain('worker-fim')
+  expect(text).not.toContain('nenhum agente ativo agora')
+  await ui.unmount()
+})
+
 test('PR 6: EVIDÊNCIAS com só a linha spec-fechada ficam vazias com a mensagem', async ($, on) => {
   const data = dados({
     entrega: {
