@@ -17,6 +17,7 @@ const world = (
     stdout?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => string
     processThrows?: (argv: readonly string[], init?: { cwd?: string; stdin?: string }) => boolean
     toolResult?: (e: { tool?: string; command?: string }) => unknown
+    surfaces?: () => string[]
   } = {},
 ): World => {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
@@ -45,6 +46,7 @@ const world = (
     return (opts.toolResult?.(e) as Record<string, unknown> | undefined) ?? { result: 'ok', text: 'ok' }
   })
   on('session.root', () => ({ value: '/proj' }))
+  on('session.surfaces', () => ({ value: opts.surfaces?.() ?? ['terminal'] }))
   on('agent.list', () => {
     if (listFails) throw new Error('agent list failed')
     return { value: (listSpawns ? agents : []).map(a => ({ ...a, cwd: a.cwd ?? '/proj', description: a.id, name: a.id })) }
@@ -958,4 +960,124 @@ test('achado do security em worktree é registrado; só o veredito de revisão �
   const registrars = w.runs.filter(r => r.argv.includes('registrar'))
   expect(registrars.length).toBe(1)
   expect(JSON.parse(registrars[0]!.init?.stdin ?? '{}')).toMatchObject({ kind: 'security' })
+})
+
+const APPROVALS = '.rethinking/approvals.jsonl'
+const LINE_A = '[a1] Aprovar a spec'
+const LINE_P = '[paralelo] rodar 3 tarefas juntas (libera: até 4 agentes rthk ao mesmo tempo)'
+const questionOf = (...lines: string[]) => [...lines, 'Aprovar?'].join('\n')
+const OPTIONS = [{ label: 'Aprovar' }, { label: 'Rejeitar' }, { label: 'Ajustar' }]
+const askInput = (question: string, options = OPTIONS) => ({ tool: 'AskUserQuestion', questions: [{ question, header: 'Aprovação', multiSelect: false, options }] })
+const answered = (question: string, answer = 'Aprovar', over: Record<string, unknown> = {}, options = OPTIONS) => ({
+  result: { questions: askInput(question, options).questions, answers: { [question]: answer }, ...over },
+  text: 'ok',
+})
+const a1 = { id: 'a1', action: 'Aprovar a spec' }
+const par = { id: 'paralelo', action: 'rodar 3 tarefas juntas' }
+const approving = (decision: string, ...items: Record<string, unknown>[]) => JSON.stringify(mission({ approvals: items.map(a => ({ ...a, decision })) }))
+const denyOf = async ($: any, call: Record<string, unknown>) => ((await $.tool.call(call as never)) as { deny?: string }).deny
+const writeApproved = ($: any, items: Record<string, unknown>[] = [a1], over: Record<string, unknown> = {}) =>
+  denyOf($, { tool: 'Write', file_path: `/proj/${M}`, content: approving('approved', ...items), ...over })
+
+const askWorld = (on: any, surfaces?: () => string[]) => {
+  const reply: { next?: Record<string, unknown> } = {}
+  const w = world(on, { [M]: approving('pending', a1, par) }, undefined, {
+    toolResult: e => (e.tool === 'AskUserQuestion' ? reply.next : undefined),
+    surfaces,
+  })
+  return { w, reply }
+}
+
+test('CA1: sem resposta registrada, Write, Edit e MultiEdit com approved são recusados, com a pergunta exata', async ($, on) => {
+  const { w } = askWorld(on)
+  const developer = JSON.parse(await spawn($, 'a'))
+  const edit = { old_string: '"decision":"pending"', new_string: '"decision":"approved"' }
+  expect(await writeApproved($)).toContain(questionOf(LINE_A))
+  expect(await writeApproved($, [a1], { agentId: developer.agentId })).toContain(questionOf(LINE_A))
+  expect(await writeApproved($, [a1], { file_path: '/proj/.rethinking/./mission.json' })).toContain(questionOf(LINE_A))
+  expect(await writeApproved($, [a1], { file_path: '/proj/.rethinking/plan/../mission.json' })).toContain(questionOf(LINE_A))
+  expect(await denyOf($, { tool: 'Edit', file_path: `/proj/${M}`, ...edit })).toContain(questionOf(LINE_A))
+  expect(await denyOf($, { tool: 'MultiEdit', file_path: `/proj/${M}`, edits: [edit] })).toContain(questionOf(LINE_A))
+  expect(w.toolCalls()).toBe(0)
+})
+
+test('CA2: Aprovar na pergunta canônica libera exatamente os ids listados', async ($, on) => {
+  const { w, reply } = askWorld(on)
+  const question = questionOf(LINE_A, LINE_P)
+  reply.next = answered(question)
+  expect(await denyOf($, askInput(question))).toBeUndefined()
+  const records = (w.disk.get(APPROVALS) ?? '').trim().split('\n').map(l => JSON.parse(l))
+  expect(records).toEqual([
+    { at: NOW, goal: 'g', line: LINE_A, answer: 'Aprovar' },
+    { at: NOW, goal: 'g', line: LINE_P, answer: 'Aprovar' },
+  ])
+  expect(await writeApproved($, [a1, par])).toBeUndefined()
+  expect(await writeApproved($, [a1, par, { id: 'critico', action: 'apagar tudo' }])).toContain('[critico]')
+})
+
+test('CA2: sem missão no disco, a resposta não é registrada', async ($, on) => {
+  const question = questionOf(LINE_A)
+  const w = world(on, {}, undefined, { toolResult: () => answered(question) })
+  await $.tool.call(askInput(question) as never)
+  expect(w.disk.get(APPROVALS)).toBe(undefined)
+})
+
+test('CA4: AskUserQuestion com answers ou annotations na entrada é recusado antes de rodar', async ($, on) => {
+  const { w } = askWorld(on)
+  const question = questionOf(LINE_A)
+  expect(await denyOf($, { ...askInput(question), answers: { [question]: 'Aprovar' } })).toContain('answers')
+  expect(await denyOf($, { ...askInput(question), annotations: { [question]: { notes: 'x' } } })).toContain('answers')
+  expect(w.toolCalls()).toBe(0)
+  expect(await denyOf($, { ...askInput(question), answers: {}, annotations: {} })).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA4: com o hook falhando, pergunta pré-preenchida e escrita em mission.json são recusadas', async ($, on) => {
+  const { w } = askWorld(on)
+  w.failClock()
+  const question = questionOf(LINE_A)
+  expect(await denyOf($, { ...askInput(question), answers: { [question]: 'Aprovar' } })).toBeTruthy()
+  expect(await writeApproved($)).toBeTruthy()
+  expect(await denyOf($, { tool: 'Edit', file_path: `/proj/${M}`, old_string: 'pending', new_string: 'approved' })).toBeTruthy()
+  expect(w.toolCalls()).toBe(0)
+  expect(await denyOf($, askInput(question))).toBeUndefined()
+  expect(w.toolCalls()).toBe(1)
+})
+
+test('CA5: resposta que não conta não libera a aprovação', async ($, on) => {
+  let surfaces = ['terminal']
+  const { reply } = askWorld(on, () => surfaces)
+  const question = questionOf(LINE_A)
+  const other = [{ label: 'Aprovar' }, { label: 'Rejeitar' }]
+  const cases: [string, Record<string, unknown>, Record<string, unknown>?][] = [
+    ['afkTimeoutMs', answered(question, 'Aprovar', { afkTimeoutMs: 60_000 })],
+    ['followUp', answered(question, 'Aprovar', { followUp: 'x' })],
+    ['response', answered(question, 'Aprovar', { response: 'x' })],
+    ['Rejeitar', answered(question, 'Rejeitar')],
+    ['Ajustar', answered(question, 'Ajustar')],
+    ['outras opções', answered(question, 'Aprovar', {}, other)],
+    ['isError', { ...answered(question), isError: true }],
+    ['deny', { deny: 'não' }],
+    ['subagente', answered(question), { agentId: 'x1' }],
+  ]
+  for (const [name, result, over] of cases) {
+    reply.next = result
+    await $.tool.call({ ...askInput(question), ...over } as never)
+    expect({ name, refused: Boolean(await writeApproved($)) }).toEqual({ name, refused: true })
+  }
+  surfaces = []
+  reply.next = answered(question)
+  await $.tool.call(askInput(question) as never)
+  expect(await writeApproved($)).toContain('Sem tela')
+})
+
+test('CA5: a última resposta vale: Rejeitar depois de Aprovar volta a recusar', async ($, on) => {
+  const { reply } = askWorld(on)
+  const question = questionOf(LINE_A)
+  reply.next = answered(question)
+  await $.tool.call(askInput(question) as never)
+  expect(await writeApproved($)).toBeUndefined()
+  reply.next = answered(question, 'Rejeitar')
+  await $.tool.call(askInput(question) as never)
+  expect(await writeApproved($)).toBeTruthy()
 })
