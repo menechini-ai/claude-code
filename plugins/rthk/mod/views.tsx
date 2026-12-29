@@ -462,24 +462,24 @@ const renderGovernance = (ui: ViewUi, g: Panel['governanca'], w: number): Render
 
 const renderEvidences = (ui: ViewUi, evidencias: Panel['entrega']['evidencias'], w: number): RenderElement[] => {
   const { Text } = ui
-  if (!evidencias.length) {
+  const validas = evidencias.filter((item): item is PanelItem => {
+    if (!item || typeof item !== 'object') return false
+    const criterio = (item as Record<string, unknown>).criterio
+    return typeof criterio === 'string' && criterio.trim() !== ''
+  })
+  if (!validas.length) {
     return [<Text key="del-ev-empty" dimColor>{fit('sem dados: sem evidências registradas', w)}</Text>]
   }
   const out: RenderElement[] = []
-  const mostrar = recent(evidencias)
-  mostrar.forEach((item, i) => {
-    if (typeof item === 'string') {
-      out.push(<Text key={`del-ev-${i}`}>{fit(`• ${item}`, w)}</Text>)
-      return
-    }
-    const e = (item ?? {}) as Record<string, unknown>
-    const ca = fit(e.criterio || '—', 12)
+  const mostrar = recent(validas)
+  mostrar.forEach((e, i) => {
+    const ca = fit(e.criterio, 12)
     const resultado = fit(e.resultado || '—', 10)
     const data = fit(e.quando || '—', 24)
     const comando = fit(e.comando || '—', Math.max(8, w - ca.length - resultado.length - data.length - 12))
     out.push(<Text key={`del-ev-${i}`}>{fit(`• ${ca} · ${resultado} · ${comando} · ${data}`, w)}</Text>)
   })
-  const more = moreLine(ui, evidencias.length - mostrar.length, 'del-ev-more')
+  const more = moreLine(ui, validas.length - mostrar.length, 'del-ev-more')
   if (more) out.push(more)
   return out
 }

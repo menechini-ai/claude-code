@@ -470,3 +470,213 @@ test('achado 8: sem missão, as visões mostram o texto EMPTY com o que fazer', 
   }
   await ui.unmount()
 })
+
+const buttonHotkeys = (node: unknown, out: Record<string, string> = {}): Record<string, string> => {
+  if (Array.isArray(node)) {
+    for (const item of node) buttonHotkeys(item, out)
+    return out
+  }
+  if (!node || typeof node !== 'object') return out
+  const el = node as { type?: unknown; props?: Record<string, unknown>; children?: unknown }
+  if (el.type === 'Button' && el.props) {
+    const key = el.props.key
+    const hotkey = el.props.hotkey
+    if (typeof key === 'string' && typeof hotkey === 'string') out[key] = hotkey
+  }
+  if (el.children !== undefined) buttonHotkeys(el.children, out)
+  return out
+}
+
+test('PR 6: as teclas das visões são p, a, m, e, g, t e a de voltar ao vivo é b', async ($, on) => {
+  world(on, { [MISSION]: missionOf('Missão atual') })
+  const { ui, drawn } = await open($)
+  const live = buttonHotkeys(await ui.drawn())
+  expect(live['view-projetos']).toBe('p')
+  expect(live['view-agentes']).toBe('a')
+  expect(live['view-missoes']).toBe('m')
+  expect(live['view-execucao']).toBe('e')
+  expect(live['view-governanca']).toBe('g')
+  expect(live['view-entrega']).toBe('t')
+  expect(live['refresh']).toBe('r')
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const inside = buttonHotkeys(await ui.drawn())
+  expect(inside['back-live']).toBe('b')
+  expect(inside['refresh']).toBe('r')
+  expect(await drawn()).toContain('PROJETOS')
+  await ui.unmount()
+})
+
+test('PR 6: refresh na visão relê o estado e mostra os dados na segunda leitura', async ($, on) => {
+  let calls = 0
+  const falha: RunResult = {
+    exitCode: 1,
+    stdout: '',
+    stderr: 'falha ao ler o estado',
+    isStdoutTruncated: false,
+    isStderrTruncated: false,
+  }
+  const w = world(on, { [MISSION]: missionOf('Missão atual') }, {
+    result: () => {
+      calls++
+      return calls === 1 ? falha : okResult(dados())
+    },
+  })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const first = await drawn()
+  expect(first).toContain('não consegui ler o estado')
+  expect(w.runs.length).toBe(1)
+  await ui.press({ key: 'refresh' })
+  await flush()
+  const second = await drawn()
+  expect(second).toContain('Projeto de teste')
+  expect(second).not.toContain('não consegui ler o estado')
+  expect(w.runs.length).toBe(2)
+  await ui.unmount()
+})
+
+test('PR 6: saúde vermelha com motivo mostra "saúde vermelha" e o motivo', async ($, on) => {
+  const data = dados({ saude: { nivel: 'vermelha', motivos: ['missão bloqueada'] } })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('saúde vermelha')
+  expect(text).toContain('missão bloqueada')
+  await ui.unmount()
+})
+
+test('PR 6: Projetos mostra objetivos provados 1 de 2 como 1/2', async ($, on) => {
+  const data = dados({
+    projetos: {
+      id: 'projeto-1',
+      nome: 'Projeto de teste',
+      provados: 1,
+      total: 2,
+      objetivos: [{ id: 'o1', texto: 'Objetivo de teste', estado: 'done', total: 1 }],
+      riscos: [],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('1/2')
+  await ui.unmount()
+})
+
+test('PR 6: Execução, Projetos e Agentes desenham itens no formato real do coletor', async ($, on) => {
+  const data = dados({
+    projetos: {
+      id: 'projeto-1',
+      nome: 'Projeto de teste',
+      provados: 1,
+      total: 2,
+      objetivos: [{ id: 'o1', texto: 'Entregar login', estado: 'done', total: 1 }],
+      riscos: [{ id: 'r1', nivel: 'alto', texto: 'Risco de sessão' }],
+    },
+    agentes: {
+      owner: 'backend',
+      objetivo: 'Missão atual',
+      historico: [
+        { id: 'a1', agente: 'developer', status: 'running', ms: 0, tarefa: 'Ajustar login', bloqueios: [] },
+      ],
+    },
+    execucao: {
+      branch: 'feature/login',
+      worktrees: [
+        {
+          id: '1',
+          branch: 'rthk/tarefa-1',
+          base: 'main',
+          arquivos: ['src/login.ts'],
+          patch: '.rethinking/plan/tarefa-1.patch',
+        },
+      ],
+      pico: 1,
+      ms: 5000,
+      tokens: {},
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+
+  await ui.press({ key: 'view-execucao' })
+  await flush()
+  const execucao = await drawn()
+  expect(execucao).toContain('rthk/tarefa-1')
+  expect(execucao).toContain('src/login.ts')
+  expect(execucao).toContain('na fila')
+  expect(execucao).toContain('1 rthk/tarefa-1 1 arquivo(s)')
+
+  await ui.press({ key: 'view-projetos' })
+  await flush()
+  const projetos = await drawn()
+  expect(projetos).toContain('alto')
+  expect(projetos).toContain('r1')
+  expect(projetos).toContain('Risco de sessão')
+
+  await ui.press({ key: 'view-agentes' })
+  await flush()
+  const agentes = await drawn()
+  expect(agentes).toContain('backend')
+  expect(agentes).toContain('Ajustar login')
+  expect(agentes).toContain('developer')
+  expect(agentes).toContain('running')
+  await ui.unmount()
+})
+
+test('PR 6: EVIDÊNCIAS só desenha itens com criterio e a linha spec-fechada não ocupa vaga', async ($, on) => {
+  const n = (prefix: string, i: number) => `${prefix}${String(i).padStart(2, '0')}`
+  const data = dados({
+    entrega: {
+      evidencias: [
+        ...Array.from({ length: 12 }, (_, i) => ({
+          criterio: n('CA', i + 1),
+          resultado: 'ok',
+          comando: n('cmd', i + 1),
+          quando: `2026-10-03T18:00:${String(i + 1).padStart(2, '0')}.000Z`,
+        })),
+        { tipo: 'spec-fechada', nome: 'spec-202612282200.md', hash: 'abc', quando: '2026-10-03T18:00:13.000Z' },
+      ],
+      artefatos: [],
+      relatorios: [],
+      commits: [],
+      naoVerificado: [],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-entrega' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('CA01')
+  expect(text).toContain('CA12')
+  expect(text).not.toContain('— · —')
+  expect(text).not.toContain('spec-202612282200.md')
+  await ui.unmount()
+})
+
+test('PR 6: EVIDÊNCIAS com só a linha spec-fechada ficam vazias com a mensagem', async ($, on) => {
+  const data = dados({
+    entrega: {
+      evidencias: [{ tipo: 'spec-fechada', nome: 'spec-202612282200.md', hash: 'abc', quando: '2026-10-03T18:00:13.000Z' }],
+      artefatos: [],
+      relatorios: [],
+      commits: [],
+      naoVerificado: [],
+    },
+  })
+  world(on, { [MISSION]: missionOf('Missão atual') }, { result: () => okResult(data) })
+  const { ui, drawn } = await open($)
+  await ui.press({ key: 'view-entrega' })
+  await flush()
+  const text = await drawn()
+  expect(text).toContain('sem dados: sem evidências registradas')
+  expect(text).not.toContain('— · —')
+  await ui.unmount()
+})
