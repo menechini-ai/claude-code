@@ -179,10 +179,11 @@ function approvedSpec(dir) {
   return { name: spec, sha }
 }
 
-/** Chaves `id|at` das aprovações aprovadas que citam spec ou design. */
+/** Chaves `id|at` das aprovações aprovadas que citam spec ou design (palavra inteira, ou id começando por `spec`). */
+const SPEC_APPROVAL = /\b(?:spec|design)\b/i
 const specApprovalKeys = (m) =>
   (Array.isArray(m?.approvals) ? m.approvals : [])
-    .filter((a) => a?.decision === 'approved' && /spec|design/i.test(String(a?.action ?? '')))
+    .filter((a) => a?.decision === 'approved' && (SPEC_APPROVAL.test(String(a?.action ?? '')) || /^spec/i.test(String(a?.id ?? ''))))
     .map((a) => `${a.id}|${a.at ?? ''}`)
 
 /** Avisos sobre o que passou a valer desde o último registro. Nunca despacha nada. */
