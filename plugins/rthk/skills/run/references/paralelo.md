@@ -59,7 +59,7 @@ Nunca faz push, nunca integra em `main`, `develop` ou `master`. O commit de inte
 
 ## 6. Marcar `done`
 
-Só depois de `integrar` com `ok: true`. O mod recusa `mission.json` com tarefa `done` que ainda tem registro de worktree. Rode `result-check.mjs` depois da integração: o diff na árvore principal só tem os arquivos então.
+Só depois de `integrar` com `ok: true`. O mod recusa `mission.json` com tarefa `done` que ainda tem registro de worktree. Rode `result-check.mjs` depois da integração: o diff na árvore principal só tem os arquivos então. Depois de cada `integrar` e antes de marcar `done`, rode `/rthk:verify` (ou `proof.mjs status` e cada comando pendente, um Bash por vez, exatamente como está na spec) até os `CA` da spec ficarem provados: o mod não registra comando de agente em worktree, então a prova só nasce na árvore principal.
 
 ## Fila e recusas
 

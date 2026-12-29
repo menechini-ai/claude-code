@@ -10,7 +10,7 @@ Quando: o passo 0 achou `.rethinking/mission.json` com `status` `running` ou `bl
 2. Confira o estado real: `git status --short --branch` e `git log --oneline -5`. Se a branch for outra, ou o diff não bate com as tarefas `done`, diga isso.
 3. Mostre ao usuário, em até 6 linhas: objetivo, tarefas `done`, a próxima `pending`, decisão pendente (se houver) e o que mudou desde a última escrita.
 4. Pergunte se retoma, recomeça ou descarta (AskUserQuestion, com recomendação). Silêncio não é resposta: sem decisão, não despache agente.
-5. Retomando, não refaça tarefa `done`; ponha em `pending` só a que estava `running` (ela ficou incompleta). A retomada preserva `done`: `project.mjs delegacao-missao` mantém `done` de mesmo id e título, `rulings` e, se nenhuma tarefa mudou, `approvals`; título diferente volta a `pending` com aviso no stderr. Tarefa `done` com registro de worktree pendente é recusada pelo mod: integre antes (`references/paralelo.md`). A spec aprovada continua valendo; mudar a spec exige nova aprovação.
+5. Retomando, não refaça tarefa `done`; ponha em `pending` só a que estava `running` (ela ficou incompleta). A retomada preserva `done`: `project.mjs delegacao-missao` mantém `done` de mesmo id e título, `rulings` e, se nenhuma tarefa mudou, `approvals`; título diferente volta a `pending` com aviso no stderr. Tarefa `done` com registro de worktree pendente é recusada pelo mod: integre antes (`references/paralelo.md`). A spec aprovada continua valendo; mudar a spec exige nova aprovação, sempre com id novo (`a1`, `a2`, ...).
 6. Se o limite do plano ainda estiver acima de 90%, siga as regras de custo do `SKILL.md` antes de despachar.
 
 Missão `done` ou `partial` não se retoma: começa uma nova, citando a anterior em uma frase.
@@ -56,6 +56,16 @@ O ledger é local, sem rede e sem modelo, e deduplica por tipo e texto. Lição 
 ## Verificações (`verificacoes`)
 
 Campo opcional do `mission.json`: lista de `{ "comando", "resultado" }`, um item por comando da seção "Verificação" do projeto que cobre os arquivos tocados (`checklist.mjs --verificacoes` lista os comandos). `resultado` é `ok` ou `falhou`, com o que o comando de fato devolveu, nunca "deve passar". Missão `done` de tipo diferente de `docs` e `prompt` exige a lista, toda em `ok`. É o equivalente de medir no pior caso: o mesmo que o CI vai rodar, antes de entregar.
+
+## Provas (`evidence.jsonl`)
+
+Cada `CA` da spec tem uma linha em `## Provas` (`references/spec.md`). A evidência nasce do comando que o mod vê rodar ou da tabela do `reviewer` e fica amarrada ao snapshot do diff: mudar qualquer arquivo (ou a linha do `CA`) deixa a prova vencida. Ao retomar, veja o estado por critério e rode o que falta:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/proof.mjs"
+```
+
+Use `/rthk:verify` (ou rode cada comando pendente, um Bash por vez, exatamente como está na spec); `revisão` pendente pede despachar o `reviewer`. Ninguém escreve `evidence.jsonl` à mão nem roda `proof.mjs registrar`. Com projeto, `CA` não provado e sem aprovação `dispensa-evidencia-CA<n>` válida impede `done` e atestado.
 
 ## Atestado da entrega (`attest.jsonl`)
 
