@@ -69,6 +69,84 @@ export type Tokens = { input: number; output: number; cacheRead: number; cacheWr
 /** One rate-limit window of the plan, as the engine reports it. */
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 
+/** View shown by `/rthk`: the live pane or one of the six Mission Control views. */
+export type View = 'live' | 'projetos' | 'agentes' | 'missoes' | 'execucao' | 'governanca' | 'entrega'
+
+/** One item whose fields are not fixed by the panel JSON. */
+export type PanelItem = Record<string, unknown>
+
+/** Health of the current mission, with the reasons behind the colour. */
+export type PanelHealth = { nivel: 'verde' | 'amarela' | 'vermelha'; motivos: string[] }
+
+/** Project view data: objectives, progress and open risks. */
+export type PanelProject = {
+  id: string
+  nome: string
+  provados: number
+  total: number
+  objetivos: { id: string; texto: string; estado: string; total: number }[]
+  riscos: { id: string; nivel: string; texto: string }[]
+}
+
+/** Agents view data: owner, goal and mission history. */
+export type PanelAgents = {
+  owner: string | null
+  objetivo: string | null
+  historico: { id: string; agente: string; status: string; ms: number; tarefa: string; bloqueios: string[] }[]
+}
+
+/** Missions view data: life cycle, dependency waves, cycles and criteria. */
+export type PanelMissions = {
+  lista: { id: string; goal: string; state: string }[]
+  status: string | null
+  ondas: { id: string; title: string; state: string; agent?: string }[][]
+  ciclo: string[]
+  criterios: { id: string; texto: string; estado: string }[]
+}
+
+/** Execution view data: branch, worktrees and usage figures. */
+export type PanelExecution = {
+  branch: string | null
+  worktrees: { id: string; branch: string; base: string; arquivos: string[]; patch: boolean }[]
+  pico: number
+  ms: number
+  tokens: Record<string, number>
+}
+
+/** Governance view data: approvals, decisions, findings and violations. */
+export type PanelGovernance = {
+  pendentes: Approval[]
+  aprovacoes: Approval[]
+  decisoes: PanelItem[]
+  achados: PanelItem[]
+  violacoes: PanelItem[]
+}
+
+/** Delivery view data: evidence, artefacts, reports, commits and unverified items. */
+export type PanelDelivery = {
+  evidencias: PanelItem[]
+  artefatos: PanelItem[]
+  relatorios: PanelItem[]
+  commits: PanelItem[]
+  naoVerificado: PanelItem[]
+}
+
+/** Snapshot read from the recorded state by `scripts/panel.mjs`, drawn by the Mission Control views. */
+export type Panel = {
+  schema: 1
+  lidoEm: string | number
+  missaoId: string | null
+  goal: string | null
+  avisos: string[]
+  saude: PanelHealth
+  projetos: PanelProject | null
+  agentes: PanelAgents
+  missoes: PanelMissions
+  execucao: PanelExecution
+  governanca: PanelGovernance
+  entrega: PanelDelivery
+}
+
 declare module 'claude-code' {
   interface PluginState {
     rthk: {
@@ -83,6 +161,8 @@ declare module 'claude-code' {
       tokens: Tokens
       announced: Record<string, { band: number; resetsAt: string }>
       audits: Record<string, string>
+      view: View
+      panel: { carregando: boolean; erro: string | null; dados: Panel | null }
     }
   }
 }
