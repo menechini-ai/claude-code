@@ -636,13 +636,14 @@ async function runCompleto(ids) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  registrarSinais()
   const { ids, erro } = lerCenarios(process.argv)
   if (erro) {
     console.error(erro)
     process.exit(1)
   }
   if (process.argv.includes('--completo')) {
+    // Só aqui: no modo curto tudo é spawnSync e o handler adiaria o Ctrl+C.
+    registrarSinais()
     runCompleto(ids)
       .then((codigo) => {
         process.exitCode = codigo
