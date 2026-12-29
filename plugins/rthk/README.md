@@ -377,7 +377,7 @@ claude plugin eval plugins/rthk --ablation none --no-publish
 - **Cerca de worktree não cobre `Bash`.** O mod recusa `Edit`/`Write` fora da worktree, mas `Bash` escapa; é rede contra engano, não sandbox.
 - **Aprovação humana é registro do lead.** O lead grava a aprovação em `mission.json`; o mod confere id, decisão e validade, mas não confere se você respondeu. Ações destrutivas e mudanças de arquitetura dependem das instruções da skill (`APPROVAL`).
 - **Sem teto de tokens nem `maxConcurrent`.** `maxConcurrent` é chave desconhecida, ignorada com aviso; o limite é 2 agentes `rthk:*` ao mesmo tempo, ou 4 com a aprovação `paralelo`.
-- **O opencode não passa por vagas, orçamento nem limite do plano.** Só há prazo por tarefa (`--timeout`, padrão 600 s). Tarefa do opencode interrompida fica como falha no painel ao vivo (não no histórico da visão de agentes); sem resultado gravado, ela só aparece assim depois do prazo mais um minuto.
+- **O opencode não passa por vagas, orçamento nem limite do plano.** Só há prazo por tarefa (`--timeout`, padrão 600 s). Falha do opencode sai do painel quando a tarefa de mesmo id fica `done`; sem tarefa com o id (tentativa refeita), sai 5 minutos depois. O histórico da visão de agentes continua listando.
 - **A causa do `Agent not found` do opencode não foi verificada.** A falha mantém `fallback: true` e o motivo orienta usar um id novo.
 - **O sandbox do eval não deixa o `Bash` gravar.** Por isso a prova dos evals é a escolha da ferramenta e do comando, não o efeito em disco; o efeito em disco se prova na sessão real (`e2e.mjs --completo`).
 - **A escolha do full-stack pelo lead (critério 6) não tem prova em sessão real.**

@@ -489,6 +489,9 @@ const syncMission = async ($: EngineInterface) => {
 
 const PLAN_DIR = '.rethinking/plan'
 
+/** How long a failed opencode try that no mission task carries (a retry under a new id) stays on the pane. */
+const ORPHAN_FAILURE_MS = 5 * 60_000
+
 /**
  * Shows each opencode task as an agent row (`opencode:developer`, like `rthk:architect`). opencode runs as a
  * process behind `scripts/opencode.mjs`, so the engine does not list it: the script's result file is the source.
@@ -499,20 +502,24 @@ const syncOpencode = async ($: EngineInterface) => {
   if (!current) return
   const start = startOf(current.id)
   const tasks = (await read($, missionAtom))?.tasks ?? []
-  const doneIds = new Set(tasks.filter(t => t.state === 'done').map(t => t.id))
+  const now = await $.clock.now()
+  // A failed try is settled when its task is done, or, with no task of that id, once it is old news.
+  const settled = (id: string, endedAt: number) => {
+    const task = tasks.find(t => t.id === id)
+    return task ? task.state === 'done' : now - endedAt > ORPHAN_FAILURE_MS
+  }
   // Before drawing: task ids repeat across missions, so a new row would inherit the old one's files and result.
-  // A failed opencode attempt whose task is already done also leaves the pane.
+  // A settled failed opencode attempt also leaves the pane.
   await update($, agentsAtom, list => {
     const next = list.filter(a => {
       if (!a.id.startsWith('opencode-')) return true
       if (a.startedAt < start) return false
       const id = a.id.slice('opencode-'.length)
-      return !(doneIds.has(id) && isFailed(a.status))
+      return !(isFailed(a.status) && settled(id, a.endedAt ?? now))
     })
     return JSON.stringify(next) === JSON.stringify(list) ? list : next
   })
   const entries = await $.fs.list(await inProject($, PLAN_DIR)).catch(() => [])
-  const now = await $.clock.now()
   for (const e of entries) {
     if (!/^tarefa-[\w.-]+\.resultado\.json$/.test(e.name)) continue
     const text = await $.fs.read(await inProject($, `${PLAN_DIR}/${e.name}`)).catch(() => null)
@@ -523,7 +530,7 @@ const syncOpencode = async ($: EngineInterface) => {
     const task = raw ? tasks.find(t => t.id === raw?.id) : undefined
     const row = raw && raw.at >= start && opencodeAgent(raw, now, task?.title)
     if (!row) continue
-    if (task?.state === 'done' && row.patch.status === 'failed') continue
+    if (raw && row.patch.status === 'failed' && settled(raw.id ?? '', row.patch.endedAt ?? now)) continue
     const seen: { before?: Agent } = {}
     const agents = await update($, agentsAtom, cur => {
       seen.before = cur.find(a => a.id === row.id)
