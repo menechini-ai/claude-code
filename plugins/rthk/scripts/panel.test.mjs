@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -506,5 +506,184 @@ describe('panel.mjs: entradas inválidas do estado', () => {
     assert.equal(dados.missaoId, null)
     assert.equal(dados.execucao.ms, 0)
     assert.deepEqual(dados.execucao.tokens, {})
+  })
+})
+
+describe('panel.mjs: correções da revisão', () => {
+  const SPEC_ANTIGA = [
+    '# Spec: x',
+    '',
+    '- Status: confirmada pelo usuário',
+    '',
+    '## Critérios de aceitação',
+    '- CA1 (C1): critério antigo um',
+    '- CA2 (C2): critério antigo dois',
+    '',
+    '## Provas',
+    '- CA1 [unidade]: `node --test antigo1.test.mjs`',
+    '- CA2 [unidade]: `node --test antigo2.test.mjs`',
+    '',
+  ].join('\n')
+
+  const SPEC_ATUAL = [
+    '# Spec: x',
+    '',
+    '- Status: confirmada pelo usuário',
+    '',
+    '## Critérios de aceitação',
+    '- CA9 (C9): critério da missão atual',
+    '',
+    '## Provas',
+    '- CA9 [unidade]: `node --test atual.test.mjs`',
+    '',
+  ].join('\n')
+
+  test('missão antiga usa a própria evidência e spec, sem calcular vencida', () => {
+    const ctx = repo()
+    const ANTIGA = '20250101090000'
+    mkdirSync(join(ctx.dir, 'missions', ANTIGA), { recursive: true })
+    writeJson(join(ctx.dir, 'missions', ANTIGA, 'mission.json'), {
+      goal: 'objetivo antigo',
+      status: 'done',
+      tasks: [],
+    })
+    writeFileSync(join(ctx.dir, 'plan', `spec-${ANTIGA}.md`), SPEC_ANTIGA)
+    writeFileSync(join(ctx.dir, 'plan', `spec-${STAMP}.md`), SPEC_ATUAL)
+    writeFileSync(
+      join(ctx.dir, 'missions', ANTIGA, 'evidence.jsonl'),
+      [
+        { criterio: 'CA1', resultado: 'falhou', snapshot: 'velho', quando: '2025-01-01T09:00:00.000Z' },
+        { criterio: 'CA1', resultado: 'ok', snapshot: 'velho', quando: '2025-01-01T09:01:00.000Z' },
+        { criterio: 'CA2', resultado: 'ok', snapshot: 'velho', quando: '2025-01-01T09:02:00.000Z' },
+        { criterio: 'CA2', resultado: 'falhou', snapshot: 'velho', quando: '2025-01-01T09:03:00.000Z' },
+      ]
+        .map((l) => `${JSON.stringify(l)}\n`)
+        .join(''),
+    )
+
+    const dados = panelJson(ctx, '--missao', ANTIGA)
+
+    assert.equal(dados.missaoId, ANTIGA)
+    assert.equal(dados.goal, 'objetivo antigo')
+    assert.equal(dados.agentes.objetivo, 'objetivo antigo')
+    assert.equal(dados.missoes.status, 'done')
+    assert.deepEqual(
+      dados.missoes.criterios.map((c) => [c.id, c.estado]),
+      [
+        ['CA1', 'provado'],
+        ['CA2', 'falhou'],
+      ],
+    )
+  })
+
+  test('missão antiga sem mission.json não herda goal nem status da atual', () => {
+    const ctx = repo()
+    const ANTIGA = '20250101080000'
+    mkdirSync(join(ctx.dir, 'missions', ANTIGA), { recursive: true })
+
+    const dados = collect(ctx.dir, { missao: ANTIGA })
+
+    assert.equal(dados.missaoId, ANTIGA)
+    assert.equal(dados.goal, '')
+    assert.equal(dados.agentes.objetivo, '')
+    assert.equal(dados.missoes.status, '')
+  })
+
+  test('missão inexistente falha com saída 2 sem gravar arquivo', () => {
+    const ctx = repo()
+    const FALTA = '20250101090000'
+
+    const r = rodar(ctx, '--missao', FALTA)
+
+    assert.equal(r.status, 2, r.stdout)
+    assert.match(r.stderr, /missão inexistente/)
+    assert.equal(existsSync(join(ctx.dir, 'missions', FALTA)), false)
+    assert.throws(() => collect(ctx.dir, { missao: FALTA }), /missão inexistente/)
+  })
+
+  test('sem missão nem projeto emite aviso em vez de sair vazio em silêncio', () => {
+    const ctx = repo()
+    writeJson(join(ctx.dir, 'missions', 'current.json'), {})
+    writeJson(join(ctx.dir, 'mission.json'), {})
+
+    const r = rodar(ctx)
+    const dados = JSON.parse(r.stdout.trim())
+
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(String(dados.avisos.join('\n')), /sem missão/)
+  })
+
+  test('violation sem id não cria linha de agente e liga pelo tipo quando dá', () => {
+    const ctx = repo()
+    eventos(ctx, STAMP, [
+      { at: '2026-01-01T09:00:00.000Z', type: 'mission', goal: GOAL, status: 'running' },
+      { at: '2026-01-01T09:00:01.000Z', type: 'spawn', id: 'a1', agent: 'rthk:developer', task: 'tarefa 1' },
+      {
+        at: '2026-01-01T09:00:02.000Z',
+        type: 'violation',
+        agent: 'rthk:developer',
+        tool: 'Bash',
+        reason: 'comando proibido',
+      },
+      {
+        at: '2026-01-01T09:00:03.000Z',
+        type: 'violation',
+        agent: 'rthk:security',
+        tool: 'Agent',
+        reason: 'despacho recusado',
+      },
+    ])
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+    const historico = dados.agentes.historico
+
+    assert.equal(historico.length, 1)
+    assert.equal(historico[0].id, 'a1')
+    assert.equal(historico[0].status, 'running')
+    assert.deepEqual(historico[0].bloqueios, ['comando proibido'])
+    assert.ok(historico.every((h) => h.status !== 'bloqueado'))
+    assert.equal(dados.governanca.violacoes.length, 2)
+  })
+
+  test('worktrees em execução ignoram sobra de worktree de missão anterior', () => {
+    const ctx = repo()
+    writeJson(join(ctx.dir, 'plan', 'tarefa-1.wt.json'), {
+      id: '1',
+      goal: GOAL,
+      branch: 'rthk/1',
+      base: 'main',
+      files: ['app.js'],
+    })
+    writeFileSync(join(ctx.dir, 'plan', 'tarefa-1.patch'), 'diff 1\n')
+    writeJson(join(ctx.dir, 'plan', 'tarefa-2.wt.json'), {
+      id: '2',
+      goal: GOAL,
+      branch: 'rthk/2',
+      base: 'main',
+      files: [],
+    })
+    writeJson(join(ctx.dir, 'plan', 'tarefa-velha.wt.json'), {
+      id: 'velha',
+      goal: 'objetivo anterior',
+      branch: 'rthk/velha',
+      base: 'main',
+      files: ['velho.js'],
+    })
+    writeFileSync(join(ctx.dir, 'plan', 'tarefa-velha.patch'), 'diff velho\n')
+
+    const dados = collect(ctx.dir, { missao: STAMP })
+    const worktrees = dados.execucao.worktrees
+
+    assert.deepEqual(
+      worktrees.map((w) => w.id),
+      ['1', '2'],
+    )
+    const um = worktrees.find((w) => w.id === '1')
+    assert.equal(um?.branch, 'rthk/1')
+    assert.equal(um?.base, 'main')
+    assert.deepEqual(um?.arquivos, ['app.js'])
+    assert.ok(um?.patch?.endsWith('tarefa-1.patch'))
+    assert.equal(worktrees.find((w) => w.id === '2')?.patch, null)
+    assert.equal(worktrees.some((w) => w.id === 'velha'), false)
   })
 })

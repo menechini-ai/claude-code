@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { validApprovals } from './approval.mjs'
-import { proofRows } from './proof.mjs'
+import { parseSpec } from './checklist.mjs'
+import { parseProofs, proofRows } from './proof.mjs'
 import { loadProject } from './project.mjs'
 import { load } from './report.mjs'
 import { rethinkingDir } from './root.mjs'
@@ -100,6 +101,56 @@ const ondasDe = (tarefas) => {
   return { ondas, ciclo }
 }
 
+const specAntiga = (dir, missaoId, evidencias, avisos) => {
+  const plan = join(dir, 'plan')
+  let nomes = []
+  try {
+    nomes = readdirSync(plan)
+      .filter((n) => /^spec-\d{12,14}\.md$/.test(n))
+      .sort()
+  } catch (err) {
+    if (err.code !== 'ENOENT') avisos.push(`${plan}: ${err.message}`)
+  }
+  const ler = (nome) => ({ nome, text: readFileSync(join(plan, nome), 'utf8') })
+  const fechada = [...evidencias].reverse().find((e) => e.tipo === 'spec-fechada' && nomes.includes(e.nome))
+  if (fechada) return ler(fechada.nome)
+  const porId = [`spec-${missaoId}.md`, `spec-${missaoId.slice(0, 12)}.md`].find((n) => nomes.includes(n))
+  if (porId) return ler(porId)
+  const textos = nomes.map(ler)
+  const proprios = textos.filter((s) => s.nome.slice(5, -3).padEnd(14, '0') <= missaoId)
+  const candidatos = proprios.length ? proprios : textos
+  const chaves = new Set(evidencias.map((e) => e.chave).filter((c) => typeof c === 'string'))
+  const ids = new Set(evidencias.map((e) => e.criterio).filter((c) => typeof c === 'string'))
+  let melhor = null
+  let pontos = 0
+  for (const spec of candidatos) {
+    const total =
+      parseProofs(spec.text).filter((p) => chaves.has(p.chave)).length * 100 +
+      parseSpec(spec.text).cas.filter((ca) => ids.has(ca.id)).length
+    if (total >= pontos && total > 0) {
+      melhor = spec
+      pontos = total
+    }
+  }
+  return melhor ?? candidatos.at(-1) ?? null
+}
+
+const criteriosDaMissaoAntiga = (dir, missaoId, evidencias, avisos) => {
+  const spec = specAntiga(dir, missaoId, evidencias, avisos)
+  const ultimas = new Map()
+  for (const e of evidencias) {
+    if (typeof e.criterio === 'string') ultimas.set(e.criterio, e)
+  }
+  const estado = (e) => (e.resultado === 'ok' ? 'provado' : 'falhou')
+  if (!spec) {
+    return [...ultimas].map(([id, e]) => ({ id, texto: '', estado: estado(e) }))
+  }
+  return parseSpec(spec.text).cas.map((ca) => {
+    const registro = ultimas.get(ca.id)
+    return { id: ca.id, texto: ca.text.trim(), estado: registro ? estado(registro) : 'sem evidência' }
+  })
+}
+
 /** Lê o estado gravado de `.rethinking/` sem alterar arquivo, devolvendo os dados das seis visões. */
 export function collect(dir, { missao } = {}) {
   const avisos = []
@@ -113,11 +164,26 @@ export function collect(dir, { missao } = {}) {
     if (typeof missao === 'string' && MISSAO.test(missao)) missaoValida = missao
     else avisos.push(`missão inválida: ${JSON.stringify(missao)}`)
   }
+  if (missaoValida) {
+    let existe = false
+    try {
+      existe = statSync(join(dir, 'missions', missaoValida)).isDirectory()
+    } catch {}
+    if (!existe) {
+      const err = new Error(`missão inexistente: ${missaoValida}`)
+      err.code = 'ERR_PARSE_ARGS_MISSAO'
+      err.exitCode = 2
+      throw err
+    }
+  }
   const missaoId = missaoValida ?? idAtual
+  const ehAntiga = Boolean(missaoValida) && missaoValida !== idAtual
+  const eventos = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'events.jsonl'), avisos) : []
+  const evidencias = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'evidence.jsonl'), avisos) : []
 
   const candidatos = []
   const arquivoMissaoDir = missaoId ? join(dir, 'missions', missaoId, 'mission.json') : null
-  if (missaoValida && missaoValida !== idAtual) {
+  if (ehAntiga) {
     if (arquivoMissaoDir) candidatos.push(arquivoMissaoDir)
   } else {
     candidatos.push(join(dir, 'mission.json'))
@@ -134,9 +200,21 @@ export function collect(dir, { missao } = {}) {
       break
     }
   }
-  if (!mission && current && typeof current.goal === 'string') {
+  if (!mission && !ehAntiga && current && typeof current.goal === 'string') {
     mission = { goal: current.goal, status: current.status, tasks: [] }
     origemMissao = currentFile
+  }
+  if (!mission && ehAntiga) {
+    const eventoMissao = eventos.find((e) => e.type === 'mission' && typeof e.goal === 'string')
+    if (eventoMissao) {
+      const statusEvento = eventos.findLast((e) => e.type === 'status' && typeof e.to === 'string')
+      mission = {
+        goal: eventoMissao.goal,
+        status: typeof statusEvento?.to === 'string' ? statusEvento.to : eventoMissao.status,
+        tasks: [],
+      }
+      origemMissao = join(dir, 'missions', missaoId, 'events.jsonl')
+    }
   }
   if (ehObjeto(mission)) {
     mission = {
@@ -147,7 +225,12 @@ export function collect(dir, { missao } = {}) {
       }),
     }
   }
-  const goal = typeof mission?.goal === 'string' ? mission.goal : typeof current?.goal === 'string' ? current.goal : ''
+  const goal =
+    typeof mission?.goal === 'string'
+      ? mission.goal
+      : !ehAntiga && typeof current?.goal === 'string'
+        ? current.goal
+        : ''
 
   const estadosAtuais = current && idAtual === missaoId && ehObjeto(current.tasks) ? current.tasks : {}
   const tarefas = (Array.isArray(mission?.tasks) ? mission.tasks : []).map((t) => ({
@@ -161,10 +244,14 @@ export function collect(dir, { missao } = {}) {
   const lista = lerListaMissoes(dir, idAtual, current, avisos)
 
   let criterios = []
-  try {
-    criterios = proofRows(dir, mission)
-  } catch (err) {
-    avisos.push(`critérios: ${err.message}`)
+  if (ehAntiga) {
+    criterios = criteriosDaMissaoAntiga(dir, missaoId, evidencias, avisos)
+  } else {
+    try {
+      criterios = proofRows(dir, mission)
+    } catch (err) {
+      avisos.push(`critérios: ${err.message}`)
+    }
   }
 
   let projetos = null
@@ -207,7 +294,6 @@ export function collect(dir, { missao } = {}) {
     avisos.push(err.message)
   }
 
-  const eventos = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'events.jsonl'), avisos) : []
   const historico = []
   const porId = new Map()
   const violacoes = []
@@ -249,27 +335,21 @@ export function collect(dir, { missao } = {}) {
       if (chave) ativos.delete(chave)
     } else if (e.type === 'violation') {
       const motivo = typeof e.reason === 'string' ? e.reason : ''
+      const agente = typeof e.agent === 'string' ? e.agent : ''
       violacoes.push({
-        agente: typeof e.agent === 'string' ? e.agent : '',
+        agente,
         ferramenta: typeof e.tool === 'string' ? e.tool : '',
         motivo,
       })
       const chave = e.id !== undefined ? String(e.id) : null
-      const row = chave ? porId.get(chave) : null
-      if (row) {
-        row.bloqueios.push(motivo)
-      } else {
-        const nova = {
-          id: chave ?? `violacao-${violacoes.length}`,
-          agente: typeof e.agent === 'string' ? e.agent : '',
-          status: 'bloqueado',
-          ms: 0,
-          tarefa: motivo,
-          bloqueios: [motivo],
-        }
-        if (chave) porId.set(chave, nova)
-        historico.push(nova)
+      let row = chave ? porId.get(chave) : null
+      if (!row && agente) {
+        row =
+          historico.findLast((h) => h.agente === agente && h.status === 'running') ??
+          historico.findLast((h) => h.agente === agente) ??
+          null
       }
+      if (row) row.bloqueios.push(motivo)
     }
   }
 
@@ -352,7 +432,9 @@ export function collect(dir, { missao } = {}) {
     owner: d.owner,
   }))
 
-  const evidencias = missaoId ? lerJsonl(join(dir, 'missions', missaoId, 'evidence.jsonl'), avisos) : []
+  if (!missaoId && !projetos) {
+    avisos.push('sem missão e sem projeto: nada a mostrar; rode /rthk:run ou /rthk:project')
+  }
 
   const artefatos = []
   const naoVerificado = []
@@ -413,7 +495,12 @@ export function collect(dir, { missao } = {}) {
     agentes: { owner: delegacao?.owner ?? 'lead', objetivo: goal, historico },
     missoes: {
       lista,
-      status: typeof mission?.status === 'string' ? mission.status : typeof current?.status === 'string' ? current.status : '',
+      status:
+        typeof mission?.status === 'string'
+          ? mission.status
+          : !ehAntiga && typeof current?.status === 'string'
+            ? current.status
+            : '',
       ondas,
       ciclo,
       criterios,
@@ -474,9 +561,14 @@ const main = (argv) => {
       i++
     }
   }
-  const dados = collect(rethinkingDir(), { missao })
-  process.stdout.write(`${JSON.stringify(dados, null, 2)}\n`)
-  return 0
+  try {
+    const dados = collect(rethinkingDir(), { missao })
+    process.stdout.write(`${JSON.stringify(dados, null, 2)}\n`)
+    return 0
+  } catch (err) {
+    process.stderr.write(`rthk: ${err.message}\n`)
+    return err.exitCode ?? 1
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main(process.argv.slice(2))
