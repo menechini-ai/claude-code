@@ -132,4 +132,42 @@ describe('delivery.mjs: relatórios de entrega', () => {
     assert.match(texto, /teste manual no navegador/)
     assert.ok(readFileSync(relatorioProjeto, 'utf8').trim().length > 0)
   })
+
+  test('CA17: relatorios recusa missão com path traversal sem gravar nada', () => {
+    const ctx = repo()
+    const alvo = resolve(ctx.dir, 'missions', '../../fora-m17')
+    assert.throws(() => relatorios(ctx.dir, { missao: '../../fora-m17' }), /missão inválida/)
+    assert.equal(existsSync(alvo), false)
+    assert.equal(existsSync(join(ctx.dir, 'projects', ctx.projeto, 'relatorio.md')), false)
+  })
+
+  test('CA17: relatorios recusa id de missão inválido lido do estado sem gravar nada', () => {
+    const ctx = repo()
+    const alvo = resolve(ctx.dir, 'missions', '../../fora-m17')
+    gravarJson(join(ctx.dir, 'missions', 'current.json'), {
+      id: '../../fora-m17',
+      goal: GOAL,
+      status: 'done',
+      tasks: {},
+      decided: [],
+    })
+    assert.throws(() => relatorios(ctx.dir), /missão inválida/)
+    assert.equal(existsSync(alvo), false)
+    assert.equal(existsSync(join(ctx.dir, 'projects', ctx.projeto, 'relatorio.md')), false)
+  })
+
+  test('CA17: relatorios escapa <, [, ] e ! do texto do estado no Markdown', () => {
+    const ctx = repo()
+    gravarJson(join(ctx.dir, 'mission.json'), {
+      goal: 'Entregar <script>alert(1)</script> [link](http://x) ![img](http://x)',
+      status: 'done',
+      tasks: [],
+    })
+    relatorios(ctx.dir, { missao: STAMP })
+    const texto = readFileSync(join(ctx.missao, 'relatorio.md'), 'utf8')
+    assert.match(texto, /Entregar/)
+    assert.ok(!texto.includes('<script>'), 'tag HTML não deve aparecer crua')
+    assert.ok(!texto.includes('[link]('), 'link Markdown não deve aparecer cru')
+    assert.ok(!texto.includes('![img]('), 'imagem Markdown não deve aparecer crua')
+  })
 })

@@ -4,6 +4,16 @@ import { collect } from './panel.mjs'
 
 const umaLinha = (valor) => String(valor ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim()
 
+const texto = (valor) =>
+  umaLinha(valor)
+    .replace(/</g, '&lt;')
+    .replace(/[!\[\]]/g, (c) => `\\${c}`)
+
+const ID_MISSAO = /^\d{14}$/
+const validaMissao = (id) => {
+  if (!ID_MISSAO.test(String(id))) throw new Error(`missão inválida: ${umaLinha(id)}`)
+}
+
 const secao = (titulo, linhas) => [`## ${titulo}`, '', ...(linhas.length ? linhas : ['- nenhum']), '']
 
 const cabecalho = (dados, linhas) => [
@@ -15,21 +25,21 @@ const cabecalho = (dados, linhas) => [
 
 function markdown(dados, linhasObjetivo) {
   const criterios = dados.missoes.criterios
-  const criteriosLinhas = criterios.map((c) => `- ${umaLinha(c.id)} [${umaLinha(c.estado)}] ${umaLinha(c.texto)}`)
+  const criteriosLinhas = criterios.map((c) => `- ${umaLinha(c.id)} [${umaLinha(c.estado)}] ${texto(c.texto)}`)
   const naoProvados = criterios
     .filter((c) => c.estado !== 'provado')
-    .map((c) => `- ${umaLinha(c.id)}: ${umaLinha(c.estado)} — ${umaLinha(c.texto)}`)
-  const arquivos = dados.entrega.artefatos.map((f) => `- ${umaLinha(f)}`)
-  const commits = dados.entrega.commits.map((c) => `- ${umaLinha(c)}`)
+    .map((c) => `- ${umaLinha(c.id)}: ${umaLinha(c.estado)} — ${texto(c.texto)}`)
+  const arquivos = dados.entrega.artefatos.map((f) => `- ${texto(f)}`)
+  const commits = dados.entrega.commits.map((c) => `- ${texto(c)}`)
   const decisoes = dados.governanca.decisoes.map(
-    (d) => `- ${umaLinha(d.id)} ${umaLinha(d.text)} (origem: ${umaLinha(d.origem)})`,
+    (d) => `- ${umaLinha(d.id)} ${texto(d.text)} (origem: ${texto(d.origem)})`,
   )
-  const riscos = dados.governanca.achados.map((r) => `- ${umaLinha(r.id)} [${umaLinha(r.nivel)}] ${umaLinha(r.texto)}`)
-  const naoVerificado = [...naoProvados, ...dados.entrega.naoVerificado.map((u) => `- ${umaLinha(u)}`)]
+  const riscos = dados.governanca.achados.map((r) => `- ${umaLinha(r.id)} [${umaLinha(r.nivel)}] ${texto(r.texto)}`)
+  const naoVerificado = [...naoProvados, ...dados.entrega.naoVerificado.map((u) => `- ${texto(u)}`)]
   return [
     ...cabecalho(dados, linhasObjetivo),
     ...secao('Objetivo', [
-      ...(dados.goal ? [`- Objetivo: ${umaLinha(dados.goal)}`] : []),
+      ...(dados.goal ? [`- Objetivo: ${texto(dados.goal)}`] : []),
       ...(dados.missoes.status ? [`- Estado: ${umaLinha(dados.missoes.status)}`] : []),
     ]),
     ...secao('Critérios e evidências', criteriosLinhas),
@@ -42,7 +52,9 @@ function markdown(dados, linhasObjetivo) {
 
 /** Gera os relatórios em Markdown da missão e, se houver, do projeto, devolvendo os caminhos gravados. */
 export function relatorios(dir, { missao } = {}) {
+  if (missao != null) validaMissao(missao)
   const dados = collect(dir, { missao })
+  if (dados.missaoId) validaMissao(dados.missaoId)
   const caminhos = []
   if (dados.missaoId) {
     const caminho = join(dir, 'missions', dados.missaoId, 'relatorio.md')
@@ -52,11 +64,11 @@ export function relatorios(dir, { missao } = {}) {
   if (dados.projetos) {
     const p = dados.projetos
     const caminho = join(dir, 'projects', p.id, 'relatorio.md')
-    const objetivos = p.objetivos.map((o) => `- ${umaLinha(o.id)} [${umaLinha(o.estado)}] ${umaLinha(o.texto)}`)
+    const objetivos = p.objetivos.map((o) => `- ${umaLinha(o.id)} [${umaLinha(o.estado)}] ${texto(o.texto)}`)
     atomicWrite(
       caminho,
       markdown(dados, [
-        `- Projeto: ${umaLinha(p.nome)} (${umaLinha(p.id)})`,
+        `- Projeto: ${texto(p.nome)} (${umaLinha(p.id)})`,
         `- Provados: ${p.provados} de ${p.total}`,
         ...objetivos,
       ]),
