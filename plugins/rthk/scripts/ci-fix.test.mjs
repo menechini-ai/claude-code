@@ -38,3 +38,46 @@ describe('ci-fix: autor do comentário de revisão', () => {
     assert.match(skill, /comentário de qualquer outro autor é mostrado ao usuário e só vira mudança com o sim dele/i)
   })
 })
+
+describe('ci-fix: paginação e revisões dos comentários', () => {
+  test('chamadas gh api a issues/<n>/comments e pulls/<n>/comments usam --paginate', () => {
+    const linhas = lerSkill().split('\n')
+    for (const endpoint of ['issues/<n>/comments', 'pulls/<n>/comments']) {
+      const chamadas = linhas.filter((l) => l.includes(endpoint) && (l.includes('gh api') || l.includes('repos/')))
+      assert.ok(chamadas.length > 0, `falta chamada gh api a ${endpoint}`)
+      for (const linha of chamadas) {
+        assert.ok(linha.includes('--paginate'), `chamada a ${endpoint} sem --paginate: ${linha}`)
+      }
+    }
+  })
+
+  test('lista pulls/<n>/reviews com --paginate e author_association, e o filtro vale para o corpo da revisão', () => {
+    const skill = lerSkill()
+    const linhasReviews = skill
+      .split('\n')
+      .filter((l) => l.includes('pulls/<n>/reviews') && (l.includes('gh api') || l.includes('repos/')))
+    assert.ok(linhasReviews.length > 0, 'falta chamada gh api a pulls/<n>/reviews')
+    for (const linha of linhasReviews) {
+      assert.ok(linha.includes('--paginate'), `pulls/<n>/reviews sem --paginate: ${linha}`)
+      assert.ok(linha.includes('author_association'), `pulls/<n>/reviews sem author_association: ${linha}`)
+    }
+    assert.match(
+      skill,
+      /(?:^|[.!?]\s+)O filtro por autor vale também para o corpo da revisão/,
+      'falta a frase afirmativa "O filtro por autor vale também para o corpo da revisão"',
+    )
+  })
+})
+
+describe('ci-fix: README cita os papéis autorizados', () => {
+  test('a seção do ci-fix no README cita OWNER, MEMBER e COLLABORATOR', () => {
+    const readme = readFileSync(join(PLUGIN_ROOT, 'README.md'), 'utf8')
+    const trecho = readme
+      .split(/\n\s*\n/)
+      .filter((b) => /ci-fix/i.test(b))
+      .join('\n\n')
+    for (const papel of ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+      assert.ok(trecho.includes(papel), `seção do ci-fix no README não cita ${papel}`)
+    }
+  })
+})
