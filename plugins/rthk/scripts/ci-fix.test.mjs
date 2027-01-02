@@ -66,6 +66,8 @@ describe('ci-fix: paginação e revisões dos comentários', () => {
       /(?:^|[.!?]\s+)O filtro por autor vale também para o corpo da revisão/,
       'falta a frase afirmativa "O filtro por autor vale também para o corpo da revisão"',
     )
+    assert.match(skill, /revisão `DISMISSED` não conta/, 'falta ignorar revisão DISMISSED')
+    assert.ok(linhasReviews.every((l) => l.includes('.state')), 'a coleta de revisões precisa trazer o estado (.state)')
   })
 })
 
