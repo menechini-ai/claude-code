@@ -10,7 +10,7 @@ Ciclo por tarefa: `scheduler` → `integrate criar` → `Agent` com `#<id>` → 
 node "${CLAUDE_PLUGIN_ROOT}/scripts/scheduler.mjs" [--spec <arquivo>] [--max <n>]
 ```
 
-Sem `--spec`, lê a spec mais nova de `.rethinking/plan/`. `--max` padrão é 2; com a aprovação `paralelo` em `approvals`, 4. A saída é uma linha JSON `{ ready, waiting }`: `ready` traz os ids prontos (maior cadeia de dependentes primeiro, empate pelo menor id) e `waiting` traz `{ id, reason }` para cada espera (`dependência pendente: ...`, `sem arquivos na spec`, `arquivo em comum com a tarefa ...`, `sem vaga`). O script só lê; o teto de despachos e a janela do plano continuam no mod.
+Sem `--spec`, lê a spec mais nova de `.rethinking/plan/`. `--max` padrão é 2; com a aprovação `paralelo` em `approvals`, 4. Com `executor: opencode` no `mission.json`, cabem até 10 tarefas no opencode ao mesmo tempo: o padrão sobe para 10 e o `--max` fica limitado a 10. A saída é uma linha JSON `{ ready, waiting }`: `ready` traz os ids prontos (maior cadeia de dependentes primeiro, empate pelo menor id) e `waiting` traz `{ id, reason }` para cada espera (`dependência pendente: ...`, `sem arquivos na spec`, `arquivo em comum com a tarefa ...`, `sem vaga`). O script só lê; o teto de despachos e a janela do plano continuam no mod.
 
 ## 2. Criar a worktree
 

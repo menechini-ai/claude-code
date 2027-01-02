@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Diz quais tarefas da spec podem ser despachadas agora e por que as outras esperam. Só lê.
 // Uso: node scheduler.mjs [--spec arquivo] [--max n]
-//   sem --spec, a spec mais nova de .rethinking/plan; sem --max, 2 (4 com a aprovação `paralelo`).
+//   sem --spec, a spec mais nova de .rethinking/plan; sem --max, 2 (4 com a aprovação `paralelo`),
+//   e com `executor: opencode` no mission.json, até 10.
 // Saída: uma linha JSON `{ ready, waiting }`; 0 ok, 1 entrada ilegível, 2 uso errado.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -87,11 +88,12 @@ function run(dir, { spec, max }) {
     .filter((f) => /^tarefa-.+\.wt\.json$/.test(f))
     .map((f) => readJson(join(planDir, f)))
   const approved = validApprovals(mission).some((a) => a.id === 'paralelo' && a.decision === 'approved')
+  const limit = mission.executor === 'opencode' ? Math.min(max ?? 10, 10) : max ?? (approved ? 4 : 2)
   return schedule({
     tasks,
     states: Object.fromEntries((mission.tasks ?? []).map((t) => [t.id, t.state])),
     records,
-    max: max ?? (approved ? 4 : 2),
+    max: limit,
   })
 }
 
