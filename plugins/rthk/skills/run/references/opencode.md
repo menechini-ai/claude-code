@@ -45,4 +45,4 @@ Rode `... opencode.mjs --status <id>` antes de qualquer outra coisa:
 - `done` com `fallback: true`, `perdido` (o processo morreu sem gravar) ou `ilegivel`: rode `... opencode.mjs --discard <id>` (o patch fica guardado em `.rethinking/plan/arquivo/`), passe a tarefa ao `rthk:developer` e anote o ruling.
 - `none`: não rodou.
 
-Se o Bash cortar o comando, o script mata o opencode, descarta a worktree e grava `fallback: true` ("interrompido").
+Se o Bash cortar o comando, o script mata o opencode, descarta a worktree e grava `fallback: true` ("interrompido"). Com a trava ocupada a worktree pode sobrar; `--discard <id>` remove a sobra.

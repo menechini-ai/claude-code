@@ -165,7 +165,24 @@ const paths = (root, id) => ({ wt: join(root, '.rethinking', 'wt', id), branch: 
 const resultFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.resultado.json`)
 const recordFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.wt.json`)
 // Serializa createWorktree, removeWorktree e applyPatch entre processos concorrentes. Não aninhar.
-const withWorktreeLock = (root, fn) => withLock(join(root, '.rethinking', 'worktree'), fn, { ttlMs: 60000, waitMs: 300000 })
+const WORKTREE_LOCK_TTL_MS = 60000
+const WORKTREE_LOCK_WAIT_MS = 300000
+const WORKTREE_LOCK_POLL_MS = 50
+const withWorktreeLock = (root, fn, waitMs = WORKTREE_LOCK_WAIT_MS) =>
+  withLock(join(root, '.rethinking', 'worktree'), fn, { ttlMs: WORKTREE_LOCK_TTL_MS, waitMs })
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function withWorktreeLockAsync(root, fn, waitMs = WORKTREE_LOCK_WAIT_MS) {
+  const inicio = Date.now()
+  for (;;) {
+    try {
+      return withWorktreeLock(root, fn, 0)
+    } catch (e) {
+      if (!String(e.message).startsWith('trava ocupada:') || Date.now() - inicio >= waitMs) throw e
+      await sleep(WORKTREE_LOCK_POLL_MS)
+    }
+  }
+}
 
 function readRecord(root, id) {
   try {
@@ -197,32 +214,51 @@ export function readStatus(root, id) {
   return r
 }
 
-/** Remove a worktree e a branch da tarefa. Não lança: devolve o que sobrou no estado final. */
-export function removeWorktree(root, id) {
+function worktreeLeftovers(root, id) {
   const { wt, branch } = paths(root, id)
   const tentar = (fn) => { try { return fn() } catch {} }
-  const travada = () => tentar(() => git(root, ['worktree', 'list', '--porcelain']).split('\n\n').some((b) => b.split('\n')[0].endsWith(`/.rethinking/wt/${id}`) && /^locked/m.test(b)))
-  const remover = () => {
-    // Travada: o `remove --force` falha e a pasta fica, para aparecer na sobra.
-    tentar(() => git(root, ['worktree', 'remove', '--force', wt]))
-    if (!travada()) tentar(() => rmSync(wt, { recursive: true, force: true }))
-    tentar(() => git(root, ['worktree', 'prune']))
-    tentar(() => git(root, ['branch', '-D', branch]))
-  }
-  try {
-    withWorktreeLock(root, remover)
-  } catch {}
-  const leftovers = [
+  return [
     ...(existsSync(wt) ? [wt] : []),
     ...(tentar(() => git(root, ['branch', '--list', branch]).trim()) ? [branch] : []),
   ]
-  return { ok: leftovers.length === 0, leftovers }
+}
+
+function removeWorktreeInside(root, id) {
+  const { wt, branch } = paths(root, id)
+  const tentar = (fn) => { try { return fn() } catch {} }
+  const travada = () => tentar(() => git(root, ['worktree', 'list', '--porcelain']).split('\n\n').some((b) => b.split('\n')[0].endsWith(`/.rethinking/wt/${id}`) && /^locked/m.test(b)))
+  // Travada: o `remove --force` falha e a pasta fica, para aparecer na sobra.
+  tentar(() => git(root, ['worktree', 'remove', '--force', wt]))
+  if (!travada()) tentar(() => rmSync(wt, { recursive: true, force: true }))
+  tentar(() => git(root, ['worktree', 'prune']))
+  tentar(() => git(root, ['branch', '-D', branch]))
+}
+
+const resultadoSobra = (leftovers) => ({ ok: leftovers.length === 0, leftovers })
+
+/** Remove a worktree e a branch da tarefa. Não lança: devolve o que sobrou no estado final. */
+export function removeWorktree(root, id, { waitMs = WORKTREE_LOCK_WAIT_MS } = {}) {
+  try {
+    withWorktreeLock(root, () => removeWorktreeInside(root, id), waitMs)
+  } catch {}
+  return resultadoSobra(worktreeLeftovers(root, id))
+}
+
+async function removeWorktreeAsync(root, id, { waitMs = WORKTREE_LOCK_WAIT_MS } = {}) {
+  try {
+    await withWorktreeLockAsync(root, () => removeWorktreeInside(root, id), waitMs)
+  } catch {}
+  return resultadoSobra(worktreeLeftovers(root, id))
 }
 
 const sobrou = (leftovers) => `sobrou: ${leftovers.join(', ')}`
 /** Remove a worktree e, se algo ficar, anexa a sobra ao `reason`. */
-function limparComMotivo(root, id, reason) {
-  const { leftovers } = cleanTask(root, id)
+function limparComMotivo(root, id, reason, opts) {
+  const { leftovers } = cleanTask(root, id, opts)
+  return leftovers.length ? `${reason} (${sobrou(leftovers)})` : reason
+}
+async function limparComMotivoAsync(root, id, reason) {
+  const { leftovers } = await cleanTaskAsync(root, id)
   return leftovers.length ? `${reason} (${sobrou(leftovers)})` : reason
 }
 
@@ -351,12 +387,20 @@ function archivePatch(root, id) {
   return dest
 }
 
-/** Remove worktree, branch, patch e registro da tarefa. Não lança: devolve sobras. */
-export function cleanTask(root, id) {
-  const { patch } = paths(root, id)
-  rmSync(patch, { force: true })
+const apagarArquivosTarefa = (root, id) => {
+  rmSync(paths(root, id).patch, { force: true })
   rmSync(recordFile(root, id), { force: true })
-  return removeWorktree(root, id)
+}
+
+/** Remove worktree, branch, patch e registro da tarefa. Não lança: devolve sobras. */
+export function cleanTask(root, id, opts) {
+  apagarArquivosTarefa(root, id)
+  return removeWorktree(root, id, opts)
+}
+
+async function cleanTaskAsync(root, id) {
+  apagarArquivosTarefa(root, id)
+  return removeWorktreeAsync(root, id)
 }
 
 export function applyTask(root, id) {
@@ -403,7 +447,7 @@ function lerReservas(valor, principal) {
   return lista
 }
 
-export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode', fallbackModels = [], onRetry }) {
+export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode', fallbackModels = [], onRetry, onState }) {
   const task = readFileSync(file, 'utf8')
   const tentativas = [model, ...fallbackModels]
   const motivos = []
@@ -412,23 +456,29 @@ export async function delegate({ file, id, root = process.cwd(), model, agent, t
     const atual = tentativas[i]
     const label = atual ?? 'padrão'
     if (i > 0) onRetry?.(label)
+    onState?.({ retried: [...retried], worktreeCriada: false })
     let wt
     try {
-      wt = createWorktree(root, id, { goal: missionGoal(root), files: allowedFiles(task) ?? [] })
+      wt = await withWorktreeLockAsync(root, () => createWorktreeInside(root, id, { goal: missionGoal(root), files: allowedFiles(task) ?? [] }))
     } catch (e) {
       return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id, model: label, retried, log: [] }
     }
+    onState?.({ worktreeCriada: true })
     let name
     try {
       name = pickAgent(task, agent)
       installAgents(wt)
     } catch (e) {
-      return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui instalar os agentes: ${e.message}`), text: '', id, model: label, retried, log: [] }
+      const reason = await limparComMotivoAsync(root, id, `não consegui instalar os agentes: ${e.message}`)
+      onState?.({ worktreeCriada: false })
+      return { ok: false, fallback: true, reason, text: '', id, model: label, retried, log: [] }
     }
+    onState?.({ model: label })
     const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${task}`, model: atual, agent: `${AGENT_PREFIX}${name}`, timeoutS, cwd: wt, bin })
     if (r.fallback) {
       const { spawnError, ...saida } = r
-      const { leftovers } = cleanTask(root, id)
+      const { leftovers } = await cleanTaskAsync(root, id)
+      onState?.({ worktreeCriada: false })
       const reason = leftovers.length ? `${r.reason} (${sobrou(leftovers)})` : r.reason
       motivos.push({ model: label, reason })
       if (spawnError || leftovers.length || i === tentativas.length - 1) {
@@ -440,10 +490,11 @@ export async function delegate({ file, id, root = process.cwd(), model, agent, t
     }
     try {
       const collected = collect(root, id)
-      if (i > 0) removeWorktree(root, id)
       return { ...r, id, agent: name, model: label, retried, ...collected }
     } catch (e) {
-      return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui coletar o diff: ${e.message}`), text: r.text, id, model: label, retried, log: r.log ?? [] }
+      const reason = await limparComMotivoAsync(root, id, `não consegui coletar o diff: ${e.message}`)
+      onState?.({ worktreeCriada: false })
+      return { ok: false, fallback: true, reason, text: r.text, id, model: label, retried, log: r.log ?? [] }
     }
   }
 }
@@ -490,12 +541,18 @@ async function main(argv) {
   const model = argv.includes('--model') ? opt('--model') : undefined
   const meta = { id, agent, ...(model ? { model } : {}), at: Date.now(), timeoutS: Number.isFinite(timeoutS) && timeoutS > 0 ? timeoutS : DEFAULT_TIMEOUT_S }
   write({ status: 'running', pid: process.pid, ...meta })
+  const estado = { model: model ?? 'padrão', retried: [], worktreeCriada: false }
   // Cortado (timeout do Bash, Ctrl+C, fim da sessão): mata o opencode, limpa a worktree e deixa o fallback gravado.
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {
       for (const c of children) killTree(c, 'SIGKILL')
-      const reason = limparComMotivo(root, id, `interrompido (${sig}): passe a tarefa ao rthk:developer`)
-      const o = { ...meta, status: 'done', endedAt: Date.now(), ok: false, fallback: true, reason, text: '', log: [] }
+      const base = `interrompido (${sig}): passe a tarefa ao rthk:developer`
+      let reason = base
+      if (estado.worktreeCriada) {
+        reason = limparComMotivo(root, id, base, { waitMs: 1000 })
+        estado.worktreeCriada = false
+      }
+      const o = { ...meta, model: estado.model, retried: estado.retried, status: 'done', endedAt: Date.now(), ok: false, fallback: true, reason, text: '', log: [] }
       write(o)
       out(o)
       process.exit(0)
@@ -504,6 +561,7 @@ async function main(argv) {
   const fallbackModels = lerReservas(process.env.RTHK_OPENCODE_FALLBACK_MODELS, model)
   const res = await delegate({
     file, id, root, model, agent, timeoutS: meta.timeoutS, fallbackModels,
+    onState: (s) => Object.assign(estado, s),
     onRetry: (m) => write({ status: 'running', pid: process.pid, ...meta, model: m, timeoutS: (Date.now() - meta.at) / 1000 + meta.timeoutS }),
   })
   write({ ...meta, status: 'done', endedAt: Date.now(), ...res })
