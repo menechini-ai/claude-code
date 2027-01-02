@@ -5,15 +5,17 @@
 //      node opencode.mjs --discard <id>   (descarta a worktree e o patch)
 //      node opencode.mjs --status <id>    (lê o resultado gravado: running | done | perdido | none)
 // Rode em segundo plano (run_in_background) ou com timeout do Bash de 600000: o padrão do Bash é 120 s e o opencode demora mais.
+// O prazo de --timeout vale por tentativa: cada modelo reserva de RTHK_OPENCODE_FALLBACK_MODELS ganha um prazo novo.
 // O resultado também fica em .rethinking/plan/tarefa-<id>.resultado.json, para o lead retomar se perder a saída.
 // O arquivo da tarefa tem o contexto, os arquivos permitidos e os critérios (o lead passa caminho, não texto colado).
 // O agente (architect, developer, docs, pr-audit, reviewer, search, security, tester) vem de --agent ou da linha `agente: <nome>` da tarefa
 //   (padrão developer). Os agentes do opencode são gerados de agents/ e skills/ do plugin e gravados na worktree.
-// Saída (JSON em uma linha): { ok, text, fallback, reason, id, agent, files, patch }.
+// Saída (JSON em uma linha): { ok, text, fallback, reason, id, agent, files, patch, model, retried }.
 //   exit 0 sempre (um exit != 0 vira falha de ferramenta no Claude Code e o hook de sincronia não roda).
 //   `fallback: false`: o opencode terminou; `files` e `patch` mostram o que ele mexeu, ainda fora da árvore principal.
-//   `fallback: true`: falhou (429, limite, erro, timeout, resposta vazia, worktree): a worktree é descartada e o lead
-//   passa a tarefa ao rthk:developer.
+//   `fallback: true`: falhou (429, limite, erro, timeout, resposta vazia, worktree): a worktree é descartada, o script tenta o
+//   próximo modelo de RTHK_OPENCODE_FALLBACK_MODELS (em ordem, sem repetir) e, depois do último, o lead passa a tarefa ao rthk:developer.
+//   `model`: quem entregou ou o último tentado; `retried`: [{ model, reason }] das falhas anteriores.
 //   exit 2: uso errado.
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
@@ -22,6 +24,7 @@ import { pathToFileURL } from 'node:url'
 
 import { atomicWrite } from './atomic.mjs'
 import { globToRegex } from './dispatch.mjs'
+import { withLock } from './lock.mjs'
 import { AGENT_PREFIX, DEFAULT_AGENT, installAgents, listAgents } from './opencode-agents.mjs'
 
 export { atomicWrite }
@@ -94,7 +97,7 @@ export function classify({ code, stdout, stderr, timedOut = false, spawnError = 
   const noise = `${eventError}\n${stderr}`
   const dica = (reason) =>
     AGENT_NOT_FOUND.test([reason, eventError, stderr, text].join('\n')) && !reason.includes(DICA_AGENTE) ? `${reason} (${DICA_AGENTE})` : reason
-  if (spawnError) return { ok: false, fallback: true, reason: dica(spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`), text: '', log }
+  if (spawnError) return { ok: false, fallback: true, spawnError: true, reason: dica(spawnError.code === 'ENOENT' ? 'opencode não encontrado no PATH' : `não consegui iniciar o opencode: ${spawnError.message}`), text: '', log }
   if (timedOut) return { ok: false, fallback: true, reason: dica('timeout'), text: '', log }
   if (eventError) return { ok: false, fallback: true, reason: dica(RATE.test(noise) ? `429/limite: ${eventError}` : `erro: ${eventError}`), text, log }
   if (code !== 0) {
@@ -161,6 +164,8 @@ const paths = (root, id) => ({ wt: join(root, '.rethinking', 'wt', id), branch: 
 
 const resultFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.resultado.json`)
 const recordFile = (root, id) => join(root, '.rethinking', 'plan', `tarefa-${id}.wt.json`)
+// Serializa createWorktree, removeWorktree e applyPatch entre processos concorrentes. Não aninhar.
+const withWorktreeLock = (root, fn) => withLock(join(root, '.rethinking', 'worktree'), fn, { ttlMs: 60000, waitMs: 300000 })
 
 function readRecord(root, id) {
   try {
@@ -197,11 +202,16 @@ export function removeWorktree(root, id) {
   const { wt, branch } = paths(root, id)
   const tentar = (fn) => { try { return fn() } catch {} }
   const travada = () => tentar(() => git(root, ['worktree', 'list', '--porcelain']).split('\n\n').some((b) => b.split('\n')[0].endsWith(`/.rethinking/wt/${id}`) && /^locked/m.test(b)))
-  // Travada: o `remove --force` falha e a pasta fica, para aparecer na sobra.
-  tentar(() => git(root, ['worktree', 'remove', '--force', wt]))
-  if (!travada()) tentar(() => rmSync(wt, { recursive: true, force: true }))
-  tentar(() => git(root, ['worktree', 'prune']))
-  tentar(() => git(root, ['branch', '-D', branch]))
+  const remover = () => {
+    // Travada: o `remove --force` falha e a pasta fica, para aparecer na sobra.
+    tentar(() => git(root, ['worktree', 'remove', '--force', wt]))
+    if (!travada()) tentar(() => rmSync(wt, { recursive: true, force: true }))
+    tentar(() => git(root, ['worktree', 'prune']))
+    tentar(() => git(root, ['branch', '-D', branch]))
+  }
+  try {
+    withWorktreeLock(root, remover)
+  } catch {}
   const leftovers = [
     ...(existsSync(wt) ? [wt] : []),
     ...(tentar(() => git(root, ['branch', '--list', branch]).trim()) ? [branch] : []),
@@ -218,6 +228,10 @@ function limparComMotivo(root, id, reason) {
 
 /** Worktree numa branch descartável, já com o que está sem commit na árvore principal (testes e tarefas anteriores). */
 export function createWorktree(root, id, meta = {}) {
+  return withWorktreeLock(root, () => createWorktreeInside(root, id, meta))
+}
+
+function createWorktreeInside(root, id, meta = {}) {
   const { wt, branch, patch } = paths(root, id)
   if (existsSync(wt)) throw new Error(`worktree da tarefa ${id} já existe`)
   if (git(root, ['branch', '--list', branch]).trim()) throw new Error(`branch ${branch} já existe`)
@@ -292,6 +306,14 @@ const patchFiles = (root, patch) => git(root, ['apply', '--numstat', '-z', patch
 
 /** Confere e aplica o patch da tarefa na árvore principal, sem limpar worktree nem registro. */
 export function applyPatch(root, id, { allowed } = {}) {
+  try {
+    return withWorktreeLock(root, () => applyPatchInside(root, id, { allowed }))
+  } catch (e) {
+    return { ok: false, reason: String(e.message).trim().slice(0, 300) }
+  }
+}
+
+function applyPatchInside(root, id, { allowed } = {}) {
   const { patch } = paths(root, id)
   if (!existsSync(patch)) return { ok: false, reason: `sem patch da tarefa ${id}` }
   if (allowed === undefined) {
@@ -362,29 +384,67 @@ const missionGoal = (root) => {
   }
 }
 
-export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode' }) {
+const RESERVA = /^[\w.-]+\/[\w.:/-]+$/
+
+function lerReservas(valor, principal) {
+  const vistos = new Set(principal ? [principal] : [])
+  const lista = []
+  for (const bruto of String(valor ?? '').split(',')) {
+    const item = bruto.trim()
+    if (!item) continue
+    if (!RESERVA.test(item)) {
+      process.stderr.write(`rthk: modelo reserva inválido ignorado: ${item}\n`)
+      continue
+    }
+    if (vistos.has(item)) continue
+    vistos.add(item)
+    lista.push(item)
+  }
+  return lista
+}
+
+export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode', fallbackModels = [], onRetry }) {
   const task = readFileSync(file, 'utf8')
-  let wt
-  try {
-    wt = createWorktree(root, id, { goal: missionGoal(root), files: allowedFiles(task) ?? [] })
-  } catch (e) {
-    return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id, log: [] }
-  }
-  let name
-  try {
-    name = pickAgent(task, agent)
-    installAgents(wt)
-  } catch (e) {
-    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui instalar os agentes: ${e.message}`), text: '', id, log: [] }
-  }
-  const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${task}`, model, agent: `${AGENT_PREFIX}${name}`, timeoutS, cwd: wt, bin })
-  if (r.fallback) {
-    return { ...r, reason: limparComMotivo(root, id, r.reason), id }
-  }
-  try {
-    return { ...r, id, agent: name, ...collect(root, id) }
-  } catch (e) {
-    return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui coletar o diff: ${e.message}`), text: r.text, id, log: r.log ?? [] }
+  const tentativas = [model, ...fallbackModels]
+  const motivos = []
+  const retried = []
+  for (let i = 0; i < tentativas.length; i++) {
+    const atual = tentativas[i]
+    const label = atual ?? 'padrão'
+    if (i > 0) onRetry?.(label)
+    let wt
+    try {
+      wt = createWorktree(root, id, { goal: missionGoal(root), files: allowedFiles(task) ?? [] })
+    } catch (e) {
+      return { ok: false, fallback: true, reason: `worktree falhou: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`, text: '', id, model: label, retried, log: [] }
+    }
+    let name
+    try {
+      name = pickAgent(task, agent)
+      installAgents(wt)
+    } catch (e) {
+      return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui instalar os agentes: ${e.message}`), text: '', id, model: label, retried, log: [] }
+    }
+    const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${task}`, model: atual, agent: `${AGENT_PREFIX}${name}`, timeoutS, cwd: wt, bin })
+    if (r.fallback) {
+      const { spawnError, ...saida } = r
+      const { leftovers } = cleanTask(root, id)
+      const reason = leftovers.length ? `${r.reason} (${sobrou(leftovers)})` : r.reason
+      motivos.push({ model: label, reason })
+      if (spawnError || leftovers.length || i === tentativas.length - 1) {
+        const texto = motivos.length === 1 ? motivos[0].reason : motivos.map((m) => `${m.model}: ${m.reason}`).join('; ')
+        return { ...saida, fallback: true, reason: texto, id, model: label, retried, log: saida.log ?? [] }
+      }
+      retried.push({ model: label, reason })
+      continue
+    }
+    try {
+      const collected = collect(root, id)
+      if (i > 0) removeWorktree(root, id)
+      return { ...r, id, agent: name, model: label, retried, ...collected }
+    } catch (e) {
+      return { ok: false, fallback: true, reason: limparComMotivo(root, id, `não consegui coletar o diff: ${e.message}`), text: r.text, id, model: label, retried, log: r.log ?? [] }
+    }
   }
 }
 
@@ -441,7 +501,11 @@ async function main(argv) {
       process.exit(0)
     })
   }
-  const res = await delegate({ file, id, root, model, agent, timeoutS: meta.timeoutS })
+  const fallbackModels = lerReservas(process.env.RTHK_OPENCODE_FALLBACK_MODELS, model)
+  const res = await delegate({
+    file, id, root, model, agent, timeoutS: meta.timeoutS, fallbackModels,
+    onRetry: (m) => write({ status: 'running', pid: process.pid, ...meta, model: m, timeoutS: (Date.now() - meta.at) / 1000 + meta.timeoutS }),
+  })
   write({ ...meta, status: 'done', endedAt: Date.now(), ...res })
   out(res)
   return 0

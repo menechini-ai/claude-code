@@ -24,8 +24,18 @@ A worktree do opencode não tem o plugin: com lente, copie o corpo da skill (sem
    - `--apply` com `aviso` (tarefa sem a linha `arquivos:`, ou sobra de worktree ou branch): o patch foi aplicado; confira o `git diff`.
    - `--discard` com `ok: true`: worktree e branch removidos; o patch é movido para `.rethinking/plan/arquivo/tarefa-<id>.patch` (com sufixo de data se já existir).
    - `--discard` com `ok: false`: sobrou worktree ou branch (`leftovers`); o patch fica guardado.
-4. O opencode não conta nos 2 subagentes em paralelo, mas dois no mesmo arquivo nunca rodam juntos. Ele não passa pelo guarda de gitflow: o prompt proíbe commit, push e apagar arquivos, e o `git diff` do passo 7 confere.
+4. Em paralelo com `executor: opencode`, cabem até 10 tarefas no opencode ao mesmo tempo, sem arquivo em comum e com dependências já `done`; o resto espera. Agende com `scheduler.mjs` (ele aplica o teto de 10), marque a tarefa como `running` no `mission.json` antes de agendar de novo e garanta que toda tarefa paralela tenha a linha `arquivos:`. O opencode não conta nos 2 subagentes do Claude. O `--apply` é um por vez, com o tester depois de cada um. Falha do opencode volta ao `rthk:developer`, que espera vaga do Claude (2 ao mesmo tempo, ou 4 com a aprovação `paralelo`); dois developers do Claude juntos usam worktree (`references/paralelo.md`). O opencode não passa pelo guarda de gitflow: o prompt proíbe commit, push e apagar arquivos, e o `git diff` do passo 7 confere.
 5. O hook `scripts/sync.mjs` lembra de tudo isso depois de cada chamada e cobra a atualização do `mission.json`.
+
+## Modelos reserva
+
+`RTHK_OPENCODE_FALLBACK_MODELS` é uma lista ordenada, separada por vírgula, de modelos que o opencode tenta quando o principal falha (429, limite, erro, timeout ou resposta vazia). Configure no `env` de `~/.claude/settings.json` ou no shell, com ids conferidos com `opencode models`:
+
+```
+RTHK_OPENCODE_FALLBACK_MODELS=acme/modelo-a,acme/modelo-b
+```
+
+Cada modelo é tentado no máximo uma vez, sem repetir o de `--model`; item fora do formato `provedor/modelo` é ignorado com aviso no stderr. Erro de worktree, de instalação dos agentes ou de coleta encerra sem tentar o próximo. Depois do último, a tarefa vai ao `rthk:developer`. Sem `--model`, todos os reservas são tentados e o primeiro aparece como `model: "padrão"`. O resultado traz `model` (quem entregou ou o último tentado) e `retried` (`[{ model, reason }]` das falhas anteriores); `--status` e o painel continuam iguais.
 
 ## Se perder a saída (corte, compactação, sessão nova)
 
