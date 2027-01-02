@@ -17,7 +17,9 @@ Propõe uma regra a partir de erro com evidência. **Só grave depois do sim** d
 
 ## 2. Leia antes de propor
 
-- Leia o playbook base em `${CLAUDE_PLUGIN_ROOT}/skills/security-review/references/playbook.md` e, se existir, `.claude/rthk-playbook.md`.
+Antes de ler ou gravar `.claude/rthk-playbook.md`, confira o destino: rode `ls -ld .claude .claude/rthk-playbook.md` e `realpath .claude/rthk-playbook.md .`, cada um em uma chamada própria, sem outro comando junto (se o `ls -ld` for negado, rode o `realpath` mesmo assim, que já mostra link para fora da raiz). Qualquer link simbólico, para dentro ou para fora da raiz, não é lido nem gravado: se o `ls -ld` mostrar link (linha que começa com `l` e traz `->`) em `.claude` ou em `.claude/rthk-playbook.md`, ou se o destino resolver para fora da raiz do projeto, não leia nem grave e avise o usuário. Só trate como projeto sem playbook quando o arquivo ou a pasta `.claude` não existe e não é link. Sem como executar comandos, declare `não verificado` e não leia o arquivo, a menos que o usuário informe o resultado do `ls -ld` e do `realpath`.
+
+- Leia o playbook base em `${CLAUDE_PLUGIN_ROOT}/skills/security-review/references/playbook.md` e, se existir e estiver dentro da raiz, `.claude/rthk-playbook.md`.
 - Não duplique: se já houver regra equivalente, mostre o id e pare. Se o pedido for mais específico que a regra base, não é duplicata: proponha a regra do projeto citando o id base (ex.: `PB-09`), porque a versão específica é mais fácil de conferir.
 
 ## 3. Formato da regra
@@ -38,6 +40,7 @@ Só grave depois do sim explícito. Sem tela, com silêncio ou resposta ambígua
 
 ## 5. Gravação
 
+- Antes de gravar, repita a conferência de `ls -ld` e `realpath` da seção 2; se `.claude` ou `.claude/rthk-playbook.md` for link simbólico (para dentro ou para fora da raiz) ou o destino resolver para fora da raiz, não leia nem grave e avise o usuário. Ao criar, confira com `realpath .claude` que a pasta `.claude` está dentro da raiz (ou a raiz, se a pasta ainda não existir); link que resolva para dentro ou para fora da raiz não é criado nem seguido.
 - Só depois do sim, acrescente a linha em `.claude/rthk-playbook.md`, criando o arquivo se faltar. Não faça commit.
 - Sugira teste ou linter já instalado no projeto que cobre a regra; não instale nada nem mude workflow.
 - No fim, diga o que gravou (ou que não gravou) e o que ficou em `não verificado`.

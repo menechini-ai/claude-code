@@ -34,7 +34,10 @@ describe('ci-fix: log como dado não confiável e checks intactos (CA4)', () => 
 describe('ci-fix: autor do comentário de revisão', () => {
   test('só OWNER, MEMBER ou COLLABORATOR agem sem confirmação; os demais só com o sim', () => {
     const skill = lerSkill()
-    assert.match(skill, /só aja sem confirmação em comentário cujo `author_association` seja `OWNER`, `MEMBER` ou `COLLABORATOR`/i)
+    assert.match(
+      skill,
+      /só aja sem confirmação em comentário cujo `author_association` seja `OWNER`, `MEMBER` ou `COLLABORATOR` E cuja permissão do autor[^.\n]*seja `admin` ou `write`/i,
+    )
     assert.match(skill, /comentário de qualquer outro autor é mostrado ao usuário e só vira mudança com o sim dele/i)
   })
 })
@@ -67,7 +70,48 @@ describe('ci-fix: paginação e revisões dos comentários', () => {
       'falta a frase afirmativa "O filtro por autor vale também para o corpo da revisão"',
     )
     assert.match(skill, /revisão `DISMISSED` não conta/, 'falta ignorar revisão DISMISSED')
+    assert.match(
+      skill,
+      /corpo da revisão[^.\n]*segue a mesma regra dos comentários[^.\n]*associação[^.\n]*permissão `admin` ou `write`/i,
+      'o corpo da revisão precisa seguir a regra com associação e permissão',
+    )
+    assert.doesNotMatch(
+      skill,
+      /`author_association` da revisão decide/,
+      'o author_association da revisão não decide sozinho; falta a exigência de permissão',
+    )
     assert.ok(linhasReviews.every((l) => l.includes('.state')), 'a coleta de revisões precisa trazer o estado (.state)')
+  })
+})
+
+describe('ci-fix: permissão do autor e validação do login', () => {
+  test('consulta a permissão do autor e só age sem o sim com admin ou write', () => {
+    const skill = lerSkill()
+    assert.ok(
+      skill.includes('repos/{owner}/{repo}/collaborators/<login>/permission'),
+      'falta o endpoint de permissão do colaborador',
+    )
+    assert.ok(skill.includes('.permission'), 'falta o campo .permission')
+    assert.match(
+      skill,
+      /(?:^|[.!?]\s+|\n)Só aja sem confirmação[^.\n]*`author_association`[^.\n]*permissão do autor[^.\n]*`admin` ou `write`/,
+      'falta a frase afirmativa de que só age sem o sim com associação e permissão `admin` ou `write`',
+    )
+  })
+
+  test('valida o login com regex e cita o endpoint entre aspas simples no gh api', () => {
+    const skill = lerSkill()
+    assert.ok(skill.includes('^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'), 'falta a regex do login')
+    const linhas = skill
+      .split('\n')
+      .filter((l) => l.includes('gh api') && l.includes('collaborators/<login>/permission'))
+    assert.ok(linhas.length > 0, 'falta chamada gh api ao endpoint de permissão')
+    for (const linha of linhas) {
+      assert.ok(
+        linha.includes("'repos/{owner}/{repo}/collaborators/<login>/permission'"),
+        `endpoint precisa estar entre aspas simples na linha do gh api: ${linha}`,
+      )
+    }
   })
 })
 

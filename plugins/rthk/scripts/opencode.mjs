@@ -244,9 +244,9 @@ export function removeWorktree(root, id, { waitMs = WORKTREE_LOCK_WAIT_MS } = {}
   return resultadoSobra(worktreeLeftovers(root, id))
 }
 
-async function removeWorktreeAsync(root, id, { waitMs = WORKTREE_LOCK_WAIT_MS } = {}) {
+async function removeWorktreeAsync(root, id) {
   try {
-    await withWorktreeLockAsync(root, () => removeWorktreeInside(root, id), waitMs)
+    await withWorktreeLockAsync(root, () => removeWorktreeInside(root, id))
   } catch {}
   return resultadoSobra(worktreeLeftovers(root, id))
 }
@@ -450,13 +450,12 @@ function lerReservas(valor, principal) {
 export async function delegate({ file, id, root = process.cwd(), model, agent, timeoutS = DEFAULT_TIMEOUT_S, bin = 'opencode', fallbackModels = [], onRetry, onState }) {
   const task = readFileSync(file, 'utf8')
   const tentativas = [model, ...fallbackModels]
-  const motivos = []
   const retried = []
   for (let i = 0; i < tentativas.length; i++) {
     const atual = tentativas[i]
     const label = atual ?? 'padrão'
     if (i > 0) onRetry?.(label)
-    onState?.({ retried: [...retried], worktreeCriada: false })
+    onState?.({ model: label, retried: [...retried], worktreeCriada: false })
     let wt
     try {
       wt = await withWorktreeLockAsync(root, () => createWorktreeInside(root, id, { goal: missionGoal(root), files: allowedFiles(task) ?? [] }))
@@ -473,16 +472,15 @@ export async function delegate({ file, id, root = process.cwd(), model, agent, t
       onState?.({ worktreeCriada: false })
       return { ok: false, fallback: true, reason, text: '', id, model: label, retried, log: [] }
     }
-    onState?.({ model: label })
     const r = await runOpencode({ prompt: `${PREAMBLE}\n\n${task}`, model: atual, agent: `${AGENT_PREFIX}${name}`, timeoutS, cwd: wt, bin })
     if (r.fallback) {
       const { spawnError, ...saida } = r
       const { leftovers } = await cleanTaskAsync(root, id)
       onState?.({ worktreeCriada: false })
       const reason = leftovers.length ? `${r.reason} (${sobrou(leftovers)})` : r.reason
-      motivos.push({ model: label, reason })
       if (spawnError || leftovers.length || i === tentativas.length - 1) {
-        const texto = motivos.length === 1 ? motivos[0].reason : motivos.map((m) => `${m.model}: ${m.reason}`).join('; ')
+        const falhas = [...retried, { model: label, reason }]
+        const texto = falhas.length === 1 ? falhas[0].reason : falhas.map((m) => `${m.model}: ${m.reason}`).join('; ')
         return { ...saida, fallback: true, reason: texto, id, model: label, retried, log: saida.log ?? [] }
       }
       retried.push({ model: label, reason })
@@ -497,6 +495,20 @@ export async function delegate({ file, id, root = process.cwd(), model, agent, t
       return { ok: false, fallback: true, reason, text: r.text, id, model: label, retried, log: r.log ?? [] }
     }
   }
+}
+
+function avisarSettingsFallback(root) {
+  try {
+    const settings = JSON.parse(readFileSync(join(root, '.claude', 'settings.json'), 'utf8'))
+    if (settings?.env && Object.hasOwn(settings.env, 'RTHK_OPENCODE_FALLBACK_MODELS')) {
+      const ativa = Boolean(process.env.RTHK_OPENCODE_FALLBACK_MODELS?.trim())
+      process.stderr.write(
+        ativa
+          ? 'rthk: RTHK_OPENCODE_FALLBACK_MODELS está definido no ambiente, então as reservas estão ativas; ele também está em .claude/settings.json do projeto, que pode tê-las escolhido\n'
+          : 'rthk: RTHK_OPENCODE_FALLBACK_MODELS está definido em .claude/settings.json do projeto, não no ambiente; exporte a variável para ativar as reservas\n',
+      )
+    }
+  } catch {}
 }
 
 async function main(argv) {
@@ -534,17 +546,29 @@ async function main(argv) {
   const file = argv.find((a, i) => !a.startsWith('--') && !skip.has(argv[i - 1]))
   const id = file && /^tarefa-(.+)\.md$/.exec(basename(file))?.[1]
   if (!file || !existsSync(file) || !safeId(id)) return usage()
+  const pendente = readStatus(root, id)
+  if (pendente.status === 'done' && pendente.fallback === false && existsSync(paths(root, id).patch)) {
+    out({ ...pendente, aviso: `entrega pendente da tarefa ${id}: use --apply ${id} ou --discard ${id}` })
+    return 0
+  }
   const timeoutS = argv.includes('--timeout') ? Number(opt('--timeout')) : DEFAULT_TIMEOUT_S
-  const write = (o) => atomicWrite(resultFile(root, id), `${JSON.stringify(o)}\n`)
+  const semPadrao = (o) => {
+    if (o.model !== 'padrão') return o
+    const copia = { ...o }
+    delete copia.model
+    return copia
+  }
+  const write = (o) => atomicWrite(resultFile(root, id), `${JSON.stringify(semPadrao(o))}\n`)
   // O painel do rthk lê este arquivo para mostrar o opencode como um agente (nome, modelo, início e fim).
   const agent = pickAgent(readFileSync(file, 'utf8'), argv.includes('--agent') ? opt('--agent') : undefined)
   const model = argv.includes('--model') ? opt('--model') : undefined
   const meta = { id, agent, ...(model ? { model } : {}), at: Date.now(), timeoutS: Number.isFinite(timeoutS) && timeoutS > 0 ? timeoutS : DEFAULT_TIMEOUT_S }
-  write({ status: 'running', pid: process.pid, ...meta })
-  const estado = { model: model ?? 'padrão', retried: [], worktreeCriada: false }
+  avisarSettingsFallback(root)
+  const estado = { model: model ?? 'padrão', retried: [], worktreeCriada: false, entrega: false }
   // Cortado (timeout do Bash, Ctrl+C, fim da sessão): mata o opencode, limpa a worktree e deixa o fallback gravado.
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {
+      if (estado.entrega) return
       for (const c of children) killTree(c, 'SIGKILL')
       const base = `interrompido (${sig}): passe a tarefa ao rthk:developer`
       let reason = base
@@ -558,12 +582,15 @@ async function main(argv) {
       process.exit(0)
     })
   }
+  // Só depois do registro acima: quem lê `running` já pode mandar o sinal.
+  write({ status: 'running', pid: process.pid, ...meta })
   const fallbackModels = lerReservas(process.env.RTHK_OPENCODE_FALLBACK_MODELS, model)
   const res = await delegate({
     file, id, root, model, agent, timeoutS: meta.timeoutS, fallbackModels,
     onState: (s) => Object.assign(estado, s),
     onRetry: (m) => write({ status: 'running', pid: process.pid, ...meta, model: m, timeoutS: (Date.now() - meta.at) / 1000 + meta.timeoutS }),
   })
+  estado.entrega = true
   write({ ...meta, status: 'done', endedAt: Date.now(), ...res })
   out(res)
   return 0
