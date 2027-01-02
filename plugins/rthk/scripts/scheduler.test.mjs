@@ -111,8 +111,19 @@ describe('scheduler.mjs CLI', () => {
     return d
   }
 
-  const rodar = (d) => {
-    const r = spawnSync(process.execPath, [SCRIPT], { cwd: d, encoding: 'utf8' })
+  const projetoOpencode = () => {
+    const d = mkdtempSync(join(tmpdir(), 'rthk-scheduler-'))
+    dirs.push(d)
+    mkdirSync(join(d, '.rethinking', 'plan'), { recursive: true })
+    const linhas = Array.from({ length: 12 }, (_, i) => `- [ ] ${i + 1}. Livre ${i + 1} — arquivos: \`src/f${i + 1}.js\` — depende de: nada — entrega: f${i + 1}`)
+    writeFileSync(join(d, '.rethinking', 'plan', 'spec-202612282100.md'), ['# Spec', '', '## Tarefas', ...linhas, ''].join('\n'))
+    const tasks = Array.from({ length: 12 }, (_, i) => ({ id: String(i + 1), state: 'pending' }))
+    writeFileSync(join(d, '.rethinking', 'mission.json'), JSON.stringify({ goal: 'g', status: 'running', executor: 'opencode', tasks }))
+    return d
+  }
+
+  const rodar = (d, args = []) => {
+    const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: d, encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     return JSON.parse(r.stdout.trim())
   }
@@ -180,5 +191,24 @@ describe('scheduler.mjs CLI', () => {
     assert.match(m['7'], /9/)
     assert.match(m['8'], /depend/i)
     assert.match(m['8'], /2/)
+  })
+
+  test('T7: com executor opencode, 12 livres devolvem 10 prontas sem --max e com --max 20', () => {
+    for (const args of [[], ['--max', '20']]) {
+      const r = rodar(projetoOpencode(), args)
+
+      assert.deepEqual(r.ready, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'], args.join(' '))
+      assert.deepEqual(Object.keys(motivos(r)).sort(), ['11', '12'])
+      for (const id of ['11', '12']) assert.match(motivos(r)[id], /sem vaga/i, id)
+    }
+  })
+
+  test('T8: com executor opencode, --max 3 libera 3 tarefas', () => {
+    const r = rodar(projetoOpencode(), ['--max', '3'])
+
+    assert.deepEqual(r.ready, ['1', '2', '3'])
+    const m = motivos(r)
+    assert.equal(Object.keys(m).length, 9)
+    for (let i = 4; i <= 12; i++) assert.match(m[String(i)], /sem vaga/i, String(i))
   })
 })
