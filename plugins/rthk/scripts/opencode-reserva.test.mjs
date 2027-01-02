@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { delegate } from './opencode.mjs'
+
 const SCRIPT = fileURLToPath(new URL('./opencode.mjs', import.meta.url))
 const dirs = []
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
@@ -52,7 +54,12 @@ done
 `
 
 function abrir(root, args, env = {}) {
-  const p = spawn(process.execPath, [SCRIPT, ...args], { cwd: root, env: { ...process.env, ...env } })
+  const childEnv = { ...process.env }
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) delete childEnv[k]
+    else childEnv[k] = v
+  }
+  const p = spawn(process.execPath, [SCRIPT, ...args], { cwd: root, env: childEnv })
   let stdout = ''
   let stderr = ''
   p.stdout.on('data', (d) => (stdout += d))
@@ -91,6 +98,8 @@ async function comPrazo(promessa, ms) {
     clearTimeout(timer)
   }
 }
+
+const pausar = (ms) => new Promise((res) => setTimeout(res, ms))
 
 function matarPids(arquivo) {
   if (!existsSync(arquivo)) return
@@ -448,6 +457,8 @@ exit 1`,
     let r
     try {
       await esperar(() => existsSync(resultPath), { msg: 'o script iniciar' })
+      await pausar(500)
+      assert.equal(p.exitCode, null, 'encerrou com a trava ocupada')
       p.kill('SIGTERM')
       r = await comPrazo(fim, 10000)
     } finally {
@@ -487,6 +498,8 @@ echo '{"type":"text","part":{"text":"feito"}}'`,
     try {
       await esperar(() => existsSync(resultPath), { msg: 'o script iniciar com a trava ocupada' })
       assert.equal(existsSync(calls), false, 'o opencode foi chamado com a trava ocupada')
+      await pausar(500)
+      assert.equal(p.exitCode, null, 'encerrou com a trava ocupada')
       rmSync(lock, { force: true })
       r = await comPrazo(fim, 10000)
     } finally {
@@ -565,6 +578,7 @@ exit 1`,
     const out = JSON.parse(r.stdout.trim())
     assert.equal(out.fallback, true)
     assert.match(out.reason, /interrompido \(SIGTERM\)/)
+    assert.match(out.reason, /sobrou:/)
     assert.equal(out.model, 'opencode/y')
   })
 
@@ -593,6 +607,7 @@ echo '{"type":"text","part":{"text":"feito"}}'`,
     assert.notEqual(sh('branch', '--list', 'rthk/tarefa-12').trim(), '')
     travarWorktree(root)
     const resultPath = join(root, '.rethinking', 'plan', 'tarefa-12.resultado.json')
+    rmSync(resultPath, { force: true })
     const { p, fim } = abrir(root, [file, '--model', 'opencode/y'], env)
     let r
     try {
@@ -623,5 +638,228 @@ echo '{"type":"text","part":{"text":"feito"}}'`,
     assert.equal(existsSync(record), true, 'apagou o registro da entrega existente')
     assert.notEqual(sh('branch', '--list', 'rthk/tarefa-12').trim(), '', 'apagou a branch da entrega existente')
     assert.equal(readFileSync(join(wt, 'b.txt'), 'utf8'), 'ok\n')
+  })
+
+  test('T4: entrega pendente do mesmo id é reaproveitada sem chamar o opencode', async () => {
+    const { root } = projeto('res4')
+    const tools = ferramentas('bin4')
+    const calls = join(tools, 'calls.txt')
+    binario(
+      tools,
+      `${LE_MODELO}
+echo "$modelo" >> "$CALLS"
+echo ok > b.txt
+echo '{"type":"tool_use"}'
+echo '{"type":"text","part":{"text":"feito"}}'`,
+    )
+    const file = tarefa(root, '14')
+    const env = { PATH: `${tools}:${process.env.PATH}`, CALLS: calls }
+    const resultPath = join(root, '.rethinking', 'plan', 'tarefa-14.resultado.json')
+    const patch = join(root, '.rethinking', 'plan', 'tarefa-14.patch')
+    const entrega = await rodar(root, [file, '--model', 'opencode/y'], env)
+    assert.equal(entrega.out.fallback, false, entrega.out.reason)
+    assert.equal(existsSync(patch), true)
+    const antes = readFileSync(resultPath)
+    const chamadasAntes = chamadas(calls)
+
+    const repetida = await rodar(root, [file, '--model', 'opencode/y'], env)
+    assert.equal(typeof repetida.out.aviso, 'string', 'sem aviso da entrega pendente')
+    assert.ok(repetida.out.aviso.length > 0, 'aviso vazio')
+    assert.equal(readFileSync(resultPath).equals(antes), true, 'resultado mudou byte a byte')
+    assert.deepEqual(chamadas(calls), chamadasAntes, 'o opencode foi chamado de novo')
+    assert.equal(existsSync(patch), true)
+  })
+
+  test('T5: SIGTERM durante a coleta mantém patch, worktree e entrega', async () => {
+    const { root } = projeto('res5')
+    const tools = ferramentas('bin5')
+    const realGit = process.env.PATH.split(':')
+      .map((d) => join(d, 'git'))
+      .find((p) => existsSync(p))
+    assert.ok(realGit, 'git não encontrado no PATH')
+    const gitFalso = join(tools, 'git')
+    writeFileSync(
+      gitFalso,
+      `#!/bin/sh
+diff=0
+cached=0
+nome=0
+for a in "$@"; do
+  case "$a" in
+    diff) diff=1 ;;
+    --cached) cached=1 ;;
+    --name-only) nome=1 ;;
+  esac
+done
+if [ "$diff" = 1 ] && [ "$cached" = 1 ] && [ "$nome" = 1 ]; then
+  kill -TERM "$PPID"
+fi
+exec "${realGit}" "$@"
+`,
+    )
+    chmodSync(gitFalso, 0o755)
+    binario(
+      tools,
+      `echo ok > b.txt
+echo '{"type":"tool_use"}'
+echo '{"type":"text","part":{"text":"feito"}}'`,
+    )
+    const file = tarefa(root, '15')
+    await rodar(root, [file, '--model', 'opencode/y'], { PATH: `${tools}:${process.env.PATH}` })
+    const resultPath = join(root, '.rethinking', 'plan', 'tarefa-15.resultado.json')
+    const gravado = JSON.parse(readFileSync(resultPath, 'utf8'))
+    assert.equal(gravado.fallback, false, gravado.reason)
+    assert.equal(existsSync(join(root, '.rethinking', 'plan', 'tarefa-15.patch')), true)
+    assert.equal(existsSync(join(root, '.rethinking', 'wt', '15')), true)
+  })
+
+  test('T6: na espera da trava da reserva, o estado usa o modelo reserva sem repeti-lo em retried', async () => {
+    const { root } = projeto('res6')
+    const tools = ferramentas('bin6')
+    const bin = binario(
+      tools,
+      `${LE_MODELO}
+if [ "$modelo" = "lan/a" ]; then
+  echo ok > b.txt
+  echo '{"type":"tool_use"}'
+  echo '{"type":"text","part":{"text":"feito"}}'
+else
+  echo "429 Too Many Requests $modelo" >&2
+  exit 1
+fi`,
+    )
+    const file = tarefa(root, '16')
+    const lock = join(root, '.rethinking', 'worktree.lock')
+    const estado = { model: 'opencode/y', retried: [], worktreeCriada: false }
+    let capturado
+    let liberou = false
+    let timer
+    try {
+      const r = await delegate({
+        file,
+        id: '16',
+        root,
+        model: 'opencode/y',
+        fallbackModels: ['lan/a'],
+        bin,
+        onRetry: () => {
+          writeFileSync(lock, JSON.stringify({ pid: process.pid, until: Date.now() + 60000, token: 'teste' }))
+          timer = setTimeout(() => {
+            rmSync(lock, { force: true })
+            liberou = true
+          }, 400)
+        },
+        onState: (s) => {
+          Object.assign(estado, s)
+          if (s.worktreeCriada) {
+            if (estado.model === 'lan/a') assert.equal(liberou, true, 'a worktree foi criada antes de a trava ser liberada')
+          } else if (existsSync(lock) && estado.model === 'lan/a') {
+            capturado = { model: estado.model, retried: estado.retried.map((x) => x.model) }
+          }
+        },
+      })
+      assert.equal(r.fallback, false, r.reason)
+    } finally {
+      clearTimeout(timer)
+      rmSync(lock, { force: true })
+    }
+    assert.ok(capturado, 'não capturou o estado na espera da trava da reserva')
+    assert.equal(capturado.model, 'lan/a')
+    assert.equal(capturado.retried.includes('lan/a'), false)
+  })
+
+  test('T7: sucesso sem --model não grava model no resultado e mantém "padrão" no stdout', async () => {
+    const { root } = projeto('res7')
+    const tools = ferramentas('bin7')
+    binario(
+      tools,
+      `echo ok > b.txt
+echo '{"type":"tool_use"}'
+echo '{"type":"text","part":{"text":"feito"}}'`,
+    )
+    const file = tarefa(root, '17')
+    const r = await rodar(root, [file], { PATH: `${tools}:${process.env.PATH}` })
+    assert.equal(r.out.fallback, false, r.out.reason)
+    assert.equal(r.out.model, 'padrão')
+    assert.match(r.stdout, /"padrão"/)
+    const gravado = JSON.parse(readFileSync(join(root, '.rethinking', 'plan', 'tarefa-17.resultado.json'), 'utf8'))
+    assert.equal(gravado.status, 'done')
+    assert.equal(Object.hasOwn(gravado, 'model'), false)
+  })
+
+  test('T8: RTHK_OPENCODE_FALLBACK_MODELS só em .claude/settings.json avisa que não está no ambiente', async () => {
+    const { root } = projeto('res8')
+    const tools = ferramentas('bin8')
+    binario(
+      tools,
+      `echo ok > b.txt
+echo '{"type":"tool_use"}'
+echo '{"type":"text","part":{"text":"feito"}}'`,
+    )
+    mkdirSync(join(root, '.claude'), { recursive: true })
+    writeFileSync(
+      join(root, '.claude', 'settings.json'),
+      `${JSON.stringify({ env: { RTHK_OPENCODE_FALLBACK_MODELS: 'lan/a' } }, null, 2)}\n`,
+    )
+    const file = tarefa(root, '18')
+    const r = await rodar(root, [file, '--model', 'opencode/y'], {
+      PATH: `${tools}:${process.env.PATH}`,
+      RTHK_OPENCODE_FALLBACK_MODELS: undefined,
+    })
+    assert.equal(r.out.fallback, false, r.out.reason)
+    assert.match(r.stderr, /RTHK_OPENCODE_FALLBACK_MODELS/)
+    assert.match(r.stderr, /\.claude\/settings\.json/)
+    assert.match(r.stderr, /não no ambiente/)
+  })
+
+  test('T8: RTHK_OPENCODE_FALLBACK_MODELS no ambiente e em .claude/settings.json avisa que as reservas estão ativas', async () => {
+    const { root } = projeto('res8b')
+    const tools = ferramentas('bin8b')
+    binario(
+      tools,
+      `echo ok > b.txt
+echo '{"type":"tool_use"}'
+echo '{"type":"text","part":{"text":"feito"}}'`,
+    )
+    mkdirSync(join(root, '.claude'), { recursive: true })
+    writeFileSync(
+      join(root, '.claude', 'settings.json'),
+      `${JSON.stringify({ env: { RTHK_OPENCODE_FALLBACK_MODELS: 'lan/a' } }, null, 2)}\n`,
+    )
+    const file = tarefa(root, '18')
+    const r = await rodar(root, [file, '--model', 'opencode/y'], {
+      PATH: `${tools}:${process.env.PATH}`,
+      RTHK_OPENCODE_FALLBACK_MODELS: 'lan/a',
+    })
+    assert.equal(r.out.fallback, false, r.out.reason)
+    assert.match(r.stderr, /reservas estão ativas/)
+    assert.match(r.stderr, /\.claude\/settings\.json/)
+    assert.match(r.stderr, /pode tê-las escolhido/)
+    assert.doesNotMatch(r.stderr, /não no ambiente/)
+  })
+
+  test('T8: RTHK_OPENCODE_FALLBACK_MODELS vazio no ambiente não conta como reservas ativas', async () => {
+    const { root } = projeto('res8c')
+    const tools = ferramentas('bin8c')
+    binario(
+      tools,
+      `echo ok > b.txt
+echo '{"type":"tool_use"}'
+echo '{"type":"text","part":{"text":"feito"}}'`,
+    )
+    mkdirSync(join(root, '.claude'), { recursive: true })
+    writeFileSync(
+      join(root, '.claude', 'settings.json'),
+      `${JSON.stringify({ env: { RTHK_OPENCODE_FALLBACK_MODELS: 'lan/a' } }, null, 2)}\n`,
+    )
+    const file = tarefa(root, '18')
+    const r = await rodar(root, [file, '--model', 'opencode/y'], {
+      PATH: `${tools}:${process.env.PATH}`,
+      RTHK_OPENCODE_FALLBACK_MODELS: '',
+    })
+    assert.equal(r.out.fallback, false, r.out.reason)
+    assert.match(r.stderr, /\.claude\/settings\.json/)
+    assert.match(r.stderr, /não no ambiente/)
+    assert.doesNotMatch(r.stderr, /reservas estão ativas/)
   })
 })

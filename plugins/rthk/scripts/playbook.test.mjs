@@ -18,4 +18,17 @@ describe('playbook na revisão de segurança', () => {
     assert.match(skill, /\.claude\/rthk-playbook\.md/)
     assert.match(skill, /só acrescenta checagens/)
   })
+  test('a skill security-review confere o realpath do playbook do projeto e não lê nem grava fora da raiz', () => {
+    const skill = read('skills/security-review/SKILL.md')
+    assert.match(skill, /realpath/)
+    assert.match(skill, /fora da raiz/i)
+    assert.match(skill, /não leia nem grave/i)
+  })
+  test('a skill security-review recusa qualquer link simbólico, com ls -ld em .claude e no playbook', () => {
+    const skill = read('skills/security-review/SKILL.md')
+    assert.ok(skill.includes('`ls -ld .claude .claude/rthk-playbook.md`'), 'falta ls -ld em .claude e no playbook')
+    assert.match(skill, /cada um numa chamada de `Bash` própria/i)
+    assert.match(skill, /qualquer link simbólico, para dentro ou para fora/i)
+    assert.match(skill, /link[^.\n]*não é lido nem gravado/i)
+  })
 })

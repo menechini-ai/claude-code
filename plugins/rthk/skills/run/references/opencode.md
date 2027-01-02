@@ -24,6 +24,7 @@ A worktree do opencode não tem o plugin: com lente, copie o corpo da skill (sem
    - `--apply` com `aviso` (tarefa sem a linha `arquivos:`, ou sobra de worktree ou branch): o patch foi aplicado; confira o `git diff`.
    - `--discard` com `ok: true`: worktree e branch removidos; o patch é movido para `.rethinking/plan/arquivo/tarefa-<id>.patch` (com sufixo de data se já existir).
    - `--discard` com `ok: false`: sobrou worktree ou branch (`leftovers`); o patch fica guardado.
+   - Rodar de novo um id com entrega pendente (`done` e `fallback: false` com patch) não executa de novo: a saída traz a entrega gravada com `aviso`, e o lead escolhe `--apply <id>` ou `--discard <id>`.
 4. Em paralelo com `executor: opencode`, cabem até 10 tarefas no opencode ao mesmo tempo, sem arquivo em comum e com dependências já `done`; o resto espera. Agende com `scheduler.mjs` (ele aplica o teto de 10), marque a tarefa como `running` no `mission.json` antes de agendar de novo e garanta que toda tarefa paralela tenha a linha `arquivos:`. O opencode não conta nos 2 subagentes do Claude. O `--apply` é um por vez, com o tester depois de cada um. Falha do opencode volta ao `rthk:developer`, que espera vaga do Claude (2 ao mesmo tempo, ou 4 com a aprovação `paralelo`); dois developers do Claude juntos usam worktree (`references/paralelo.md`). O opencode não passa pelo guarda de gitflow: o prompt proíbe commit, push e apagar arquivos, e o `git diff` do passo 7 confere.
 5. O hook `scripts/sync.mjs` lembra de tudo isso depois de cada chamada e cobra a atualização do `mission.json`.
 
@@ -35,7 +36,7 @@ A worktree do opencode não tem o plugin: com lente, copie o corpo da skill (sem
 RTHK_OPENCODE_FALLBACK_MODELS=acme/modelo-a,acme/modelo-b
 ```
 
-Cada modelo é tentado no máximo uma vez, sem repetir o de `--model`; item fora do formato `provedor/modelo` é ignorado com aviso no stderr. Erro de worktree, de instalação dos agentes ou de coleta encerra sem tentar o próximo. Depois do último, a tarefa vai ao `rthk:developer`. Sem `--model`, todos os reservas são tentados e o primeiro aparece como `model: "padrão"`. O resultado traz `model` (quem entregou ou o último tentado) e `retried` (`[{ model, reason }]` das falhas anteriores); `--status` e o painel continuam iguais.
+Cada modelo é tentado no máximo uma vez, sem repetir o de `--model`; item fora do formato `provedor/modelo` é ignorado com aviso no stderr. Se a variável estiver no `.claude/settings.json` do projeto, o Claude Code aplica o `env` à sessão, mas o script confere o ambiente: quando `RTHK_OPENCODE_FALLBACK_MODELS` já está no ambiente (mesmo que também esteja no settings do projeto), avisa no stderr que as reservas estão ativas e que o settings pode tê-las escolhido; quando está só no settings do projeto, não no ambiente (ou vazia no ambiente), avisa que é preciso exportá-la para ativar as reservas. Erro de worktree, de instalação dos agentes ou de coleta encerra sem tentar o próximo. Depois do último, a tarefa vai ao `rthk:developer`. Sem `--model`, todos os reservas são tentados e o primeiro aparece como `model: "padrão"`. O resultado traz `model` (quem entregou ou o último tentado) e `retried` (`[{ model, reason }]` das falhas anteriores); `--status` e o painel continuam iguais.
 
 ## Se perder a saída (corte, compactação, sessão nova)
 
