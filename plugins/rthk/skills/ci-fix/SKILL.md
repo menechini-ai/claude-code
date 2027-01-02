@@ -40,7 +40,7 @@ Só aja sem confirmação em comentário cujo `author_association` seja `OWNER`,
 
 ## 6. Volta
 
-Corrija a causa do check e rode local o mesmo check. Só com o check local verde, faça `git add` só do que mexeu, um commit e envie com `git push origin 'HEAD:refs/heads/<branch>'`, trocando `<branch>` pela branch do PR. Antes de enviar, se o nome da branch não casar com `^[A-Za-z0-9._/-]+$`, pare e pergunte; o refspec vai entre aspas simples porque o git aceita `;`, `$()` e crase em nome de branch — nunca rode `git push origin HEAD:refs/heads/<branch>` sem aspas. Se o check local falhar ou não puder ser rodado, pare e pergunte antes de commit ou push. Confira que os checks pendentes são do SHA enviado; acompanhe em segundo plano e pare se passar de 15 minutos.
+Corrija a causa do check e rode local o mesmo check. Só com o check local verde, faça `git add` só do que mexeu, um commit e envie com `git push origin 'HEAD:refs/heads/<branch>'`, trocando `<branch>` pela branch do PR. Antes de enviar, se o nome da branch não casar com `^[A-Za-z0-9._/-]+$`, pare e pergunte; o refspec vai entre aspas simples porque o git aceita `;`, `$()` e crase em nome de branch. Se o check local falhar ou não puder ser rodado, pare e pergunte antes de commit ou push. Confira que os checks pendentes são do SHA enviado; acompanhe em segundo plano e pare se passar de 15 minutos.
 
 ## 7. No máximo 2 voltas
 
